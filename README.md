@@ -23,7 +23,7 @@ npm run dev
 
 Local development uses browser-local demo storage and deterministic sample AI replies. It does not call Firebase or OpenAI, so audio transcription requires the live deployment. Build the production app with `npm run build`.
 
-For a quick walkthrough, open a preview run with `?admin=1`. The **Admin skip** control advances through onboarding, yesterday's calendar, and each activity using clearly marked synthetic responses. It is unavailable on runs linked to a Prolific participant ID. Do not use preview responses in study analysis.
+For a quick walkthrough, open a preview run with `?admin=1`. The top-right **Admin** button opens a **Skip this phase** control that advances through onboarding, yesterday's calendar, and each activity using clearly marked synthetic responses. It is unavailable on runs linked to a Prolific participant ID. Do not use preview responses in study analysis.
 
 ## Firebase Functions
 

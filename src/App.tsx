@@ -473,6 +473,9 @@ export default function App() {
   const lastTrackedStep = useRef('');
   const startupStarted = useRef(false);
   const adminSkipInFlight = useRef(false);
+  const adminMenuRef = useRef<HTMLDivElement>(null);
+  const adminButtonRef = useRef<HTMLButtonElement>(null);
+  const [adminOpen, setAdminOpen] = useState(false);
   const [redirecting, setRedirecting] = useState(false);
 
   const ensureDraftOwner = (uid: string) => {
@@ -628,6 +631,28 @@ export default function App() {
   const adminRequested = new URLSearchParams(window.location.search).get('admin') === '1';
   const adminCanSkip = adminRequested && storedLaunch?.source !== 'prolific' && launch?.source !== 'prolific' && !launchError && step.kind !== 'complete';
 
+  useEffect(() => {
+    if (!adminCanSkip) setAdminOpen(false);
+  }, [adminCanSkip]);
+
+  useEffect(() => {
+    if (!adminOpen) return;
+    const closeOnOutsideClick = (event: PointerEvent) => {
+      if (!adminMenuRef.current?.contains(event.target as Node)) setAdminOpen(false);
+    };
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      setAdminOpen(false);
+      adminButtonRef.current?.focus();
+    };
+    document.addEventListener('pointerdown', closeOnOutsideClick);
+    document.addEventListener('keydown', closeOnEscape);
+    return () => {
+      document.removeEventListener('pointerdown', closeOnOutsideClick);
+      document.removeEventListener('keydown', closeOnEscape);
+    };
+  }, [adminOpen]);
+
   const handleAdminSkip = async () => {
     if (!adminCanSkip || !study || busy || audioBusy || adminSkipInFlight.current) return;
     adminSkipInFlight.current = true;
@@ -672,6 +697,7 @@ export default function App() {
         setStudy(next);
         trackSafe('admin_skip', { screen: 'survey', sessionKey: step.key });
       }
+      setAdminOpen(false);
     } catch (cause) {
       setError(errorText(cause));
     } finally {
@@ -702,7 +728,18 @@ export default function App() {
     <div className="app-shell">
       <header className="topbar">
         <a className="brand" href="#main" aria-label="Eudia study home"><span className="brand-mark"><img src={avatarUrl} alt="" /></span><span>eudia</span></a>
-        <div className="topbar-participant"><span className="topbar-note">Study participant</span>{launchError ? <span className="preview-pill">Link issue</span> : !prolificParticipant && <span className="preview-pill">Preview</span>}</div>
+        <div className="topbar-participant">
+          <span className="topbar-note">Study participant</span>
+          {launchError ? <span className="preview-pill">Link issue</span> : !prolificParticipant && <span className="preview-pill">Preview</span>}
+          {adminCanSkip && <div className="admin-menu" ref={adminMenuRef}>
+            <button ref={adminButtonRef} type="button" className="admin-trigger" aria-expanded={adminOpen} aria-controls="admin-controls" onClick={() => setAdminOpen((open) => !open)}>Admin</button>
+            <div id="admin-controls" className="admin-popover" role="region" aria-label="Preview admin controls" hidden={!adminOpen}>
+              <strong>Preview admin</strong>
+              <p>Saves synthetic data for this phase.</p>
+              <button type="button" className="admin-skip-button" disabled={busy || audioBusy} onClick={() => void handleAdminSkip()}>{busy ? 'Skipping…' : 'Skip this phase'}</button>
+            </div>
+          </div>}
+        </div>
       </header>
       <div className="page-wrap">
         {launchError && <div className="inline-error launch-warning" role="alert">{launchError}. Reopen the study from Prolific or contact the study team. Completion return is unavailable from this link.</div>}
@@ -711,7 +748,6 @@ export default function App() {
           <div className="progress-track"><div className="progress-fill" style={{ width: `${progress}%` }} /></div>
           <span className="progress-count">{completedSessions} / 6 done</span>
         </div>
-        {adminCanSkip && <div className="admin-toolbar"><span><strong>Preview admin</strong> · saves synthetic data for this phase</span><button className="admin-skip-button" disabled={busy || audioBusy} onClick={() => void handleAdminSkip()}>{busy ? 'Skipping…' : 'Skip this phase'}</button></div>}
         <div className="content-layout">
           <main id="main" className="content-main">
             <div className="card main-card">
