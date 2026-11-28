@@ -1,0 +1,97 @@
+// Persisted study design and text-free analysis summaries. Exercise types are
+// assigned once per run; each exercise always keeps baseline before active.
+export const EXERCISES = ['reflection', 'philosophy', 'challenge'] as const;
+export const SESSION_ORDER = [
+  'reflection_baseline',
+  'reflection_active',
+  'philosophy_baseline',
+  'philosophy_active',
+  'challenge_baseline',
+  'challenge_active',
+] as const;
+
+export type SessionKey = (typeof SESSION_ORDER)[number];
+export type Intervention = (typeof EXERCISES)[number];
+export type Condition = 'baseline' | 'active';
+export type AssignmentStrategy = 'randomized' | 'fixed_admin' | 'legacy_fixed';
+
+export interface StudyProtocol {
+  id: 'web-pilot-v1';
+  version: 1;
+  assignmentStrategy: AssignmentStrategy;
+  exerciseOrder: Intervention[];
+  conditionOrder: ['baseline', 'active'];
+  sessionOrder: SessionKey[];
+}
+
+export const ANALYSIS_SCHEMA_VERSION = 1 as const;
+export function buildProtocol(
+  exerciseOrder: readonly Intervention[],
+  assignmentStrategy: AssignmentStrategy,
+): StudyProtocol {
+  if (exerciseOrder.length !== EXERCISES.length ||
+    new Set(exerciseOrder).size !== EXERCISES.length ||
+    exerciseOrder.some((exercise) => !EXERCISES.includes(exercise))) {
+    throw new Error('Invalid exercise assignment');
+  }
+  return {
+    id: 'web-pilot-v1',
+    version: 1,
+    assignmentStrategy,
+    exerciseOrder: [...exerciseOrder],
+    conditionOrder: ['baseline', 'active'],
+    sessionOrder: exerciseOrder.flatMap((exercise) => [
+      `${exercise}_baseline`, `${exercise}_active`,
+    ]) as SessionKey[],
+  };
+}
+
+export const PROTOCOL = buildProtocol(EXERCISES, 'legacy_fixed');
+
+export interface RatingSummary {
+  helpful: number;
+  relevant: number;
+  clarity: number;
+  motivation: number;
+}
+
+export interface SessionAnalysis {
+  sessionKey: SessionKey;
+  intervention: Intervention;
+  condition: Condition;
+  orderIndex: number;
+  protocolVersion: 1;
+  completedAt: string;
+  surveySubmittedAt?: string;
+  survey?: RatingSummary;
+  adminSkipped: boolean;
+}
+
+export function summarizeSession(
+  key: SessionKey,
+  completedAt: string,
+  data: unknown,
+  survey?: RatingSummary,
+  surveySubmittedAt?: string,
+  protocol: StudyProtocol = PROTOCOL,
+): SessionAnalysis {
+  const [intervention, condition] = key.split('_') as [Intervention, Condition];
+  const record = data && typeof data === 'object' && !Array.isArray(data)
+    ? data as Record<string, unknown> : {};
+  return {
+    sessionKey: key,
+    intervention,
+    condition,
+    orderIndex: protocol.sessionOrder.indexOf(key),
+    protocolVersion: protocol.version,
+    completedAt,
+    ...(surveySubmittedAt ? { surveySubmittedAt } : {}),
+    ...(survey ? { survey: {
+      helpful: survey.helpful,
+      relevant: survey.relevant,
+      clarity: survey.clarity,
+      motivation: survey.motivation,
+    } } : {}),
+    adminSkipped: record['adminSkipped'] === true || record['preview'] === true,
+  };
+}

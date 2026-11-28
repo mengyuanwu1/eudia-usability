@@ -1,5 +1,5 @@
 import { getApp, getApps, initializeApp } from 'firebase/app';
-import { getAuth, onAuthStateChanged, signInAnonymously, signOut, type User } from 'firebase/auth';
+import { getAuth, onAuthStateChanged, signInAnonymously, signInWithCustomToken, signOut, type User } from 'firebase/auth';
 import { getFunctions, httpsCallable } from 'firebase/functions';
 
 export const DOMAINS = [
@@ -32,6 +32,8 @@ export interface ParticipantProfile {
   essay: string;
   domains: DomainSummaries;
   goal?: string;
+  currentSelf?: { essay: string; domains: DomainSummaries };
+  quadrantGap?: { alignment: Record<Domain, number>; largestGap: string };
   adminSkipped?: true;
 }
 
@@ -52,6 +54,51 @@ export interface SurveyAnswers {
   comment?: string;
 }
 
+export type ExerciseKind = 'reflection' | 'philosophy' | 'challenge';
+export type ConditionPreference = 'baseline' | 'active' | 'same';
+
+export interface StudyProtocol {
+  id: 'web-pilot-v1';
+  version: 1;
+  assignmentStrategy: 'randomized' | 'fixed_admin' | 'legacy_fixed';
+  exerciseOrder: ExerciseKind[];
+  conditionOrder: ['baseline', 'active'];
+  sessionOrder: SessionKey[];
+}
+
+const fixedProtocol = (): StudyProtocol => ({
+  id: 'web-pilot-v1',
+  version: 1,
+  assignmentStrategy: 'legacy_fixed',
+  exerciseOrder: ['reflection', 'philosophy', 'challenge'],
+  conditionOrder: ['baseline', 'active'],
+  sessionOrder: [...SESSION_ORDER],
+});
+
+function randomizedDemoProtocol(): StudyProtocol {
+  const exerciseOrder: ExerciseKind[] = ['reflection', 'philosophy', 'challenge'];
+  for (let index = exerciseOrder.length - 1; index > 0; index -= 1) {
+    const swap = Math.floor(Math.random() * (index + 1));
+    [exerciseOrder[index], exerciseOrder[swap]] = [exerciseOrder[swap], exerciseOrder[index]];
+  }
+  return {
+    ...fixedProtocol(), assignmentStrategy: 'randomized', exerciseOrder,
+    sessionOrder: exerciseOrder.flatMap((exercise) =>
+      [`${exercise}_baseline`, `${exercise}_active`] as SessionKey[]),
+  };
+}
+
+export interface ComparativeFeedbackInput {
+  preferredExercise: ExerciseKind;
+  preferredConditionByExercise: Record<ExerciseKind, ConditionPreference>;
+  comment?: string;
+  adminSkipped?: true;
+}
+
+export interface ComparativeFeedback extends ComparativeFeedbackInput {
+  submittedAt: string;
+}
+
 export interface StudySession {
   data: unknown;
   completedAt: string;
@@ -61,9 +108,11 @@ export interface StudySession {
 
 export interface StudyState {
   protocolVersion: number;
+  protocol: StudyProtocol;
   onboarding?: ParticipantProfile;
   calendarEvents: CalendarEvent[];
   sessions: Partial<Record<SessionKey, StudySession>>;
+  comparativeFeedback?: ComparativeFeedback;
   launchContext?: StoredLaunchContext;
 }
 
@@ -93,11 +142,13 @@ export type StudyEventName =
   | 'completion_redirect'
   | 'study_resumed'
   | 'visibility_changed'
-  | 'admin_skip';
+  | 'admin_skip'
+  | 'comparative_feedback_submitted';
 
 export interface StudyEventMetadata {
   screen?: 'signin' | 'onboarding' | 'onboarding_intro' | 'onboarding_imagery' |
-    'onboarding_essay' | 'onboarding_domains' | 'calendar' | 'session' | 'survey' | 'complete';
+    'onboarding_essay' | 'onboarding_domains' | 'onboarding_current_self' |
+    'onboarding_quadrant_gap' | 'calendar' | 'session' | 'survey' | 'comparative' | 'complete';
   sessionKey?: SessionKey;
   count?: number;
   operation?: 'categorize_bps' | 'recommend_philosopher' | 'philosophy_turn' |
@@ -135,6 +186,7 @@ export interface StudyUser {
   displayName: string | null;
   email: string | null;
   photoURL: string | null;
+  isAdmin: boolean;
 }
 
 export const PHILOSOPHERS: Philosopher[] = [
@@ -234,6 +286,7 @@ export function getLaunchContext(): LaunchContext {
 }
 const emptyState = (): StudyState => ({
   protocolVersion: 1,
+  protocol: randomizedDemoProtocol(),
   calendarEvents: [],
   sessions: {},
 });
@@ -241,17 +294,19 @@ const emptyState = (): StudyState => ({
 function demoState(): StudyState {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return emptyState();
+    if (!raw) return saveDemoState(emptyState());
     const parsed = JSON.parse(raw) as Partial<StudyState>;
     return {
       protocolVersion: 1,
+      protocol: parsed.protocol ?? fixedProtocol(),
       onboarding: parsed.onboarding,
       calendarEvents: Array.isArray(parsed.calendarEvents) ? parsed.calendarEvents : [],
       sessions: parsed.sessions ?? {},
+      comparativeFeedback: parsed.comparativeFeedback,
       launchContext: parsed.launchContext,
     };
   } catch {
-    return emptyState();
+    return saveDemoState(emptyState());
   }
 }
 
@@ -274,12 +329,13 @@ function authInstance() {
     return getAuth(app);
 }
 
-function publicUser(user: User): StudyUser {
+function publicUser(user: User, isAdmin = false): StudyUser {
   return {
     uid: user.uid,
     displayName: user.displayName,
     email: user.email,
     photoURL: user.photoURL,
+    isAdmin,
   };
 }
 
@@ -287,7 +343,7 @@ let resolvingUser: Promise<StudyUser | null> | null = null;
 
 export async function getCurrentUser(): Promise<StudyUser | null> {
   if (backendMode === 'demo') {
-    return { uid: 'demo', displayName: 'Demo participant', email: null, photoURL: null };
+    return { uid: 'demo', displayName: 'Demo participant', email: null, photoURL: null, isAdmin: false };
   }
   if (!resolvingUser) {
     resolvingUser = (async () => {
@@ -303,6 +359,12 @@ export async function getCurrentUser(): Promise<StudyUser | null> {
         });
       });
       if (user?.isAnonymous) return publicUser(user);
+      if (user) {
+        const token = await user.getIdTokenResult();
+        if (token.signInProvider === 'custom' && token.claims.studyAdmin === true) {
+          return publicUser(user, true);
+        }
+      }
       if (user) await signOut(auth);
       return publicUser((await signInAnonymously(auth)).user);
     })().finally(() => {
@@ -315,6 +377,22 @@ export async function getCurrentUser(): Promise<StudyUser | null> {
 export async function signIn(): Promise<StudyUser> {
   if (backendMode === 'demo') return (await getCurrentUser())!;
   return (await getCurrentUser())!;
+}
+
+export async function signInStudyAdmin(username: string, password: string): Promise<StudyUser> {
+  if (backendMode === 'demo') {
+    throw new Error('Admin sign-in is available in the live preview only.');
+  }
+  const credentials = await callStudy<{ token: string }>('studyAdminLogin', { username, password });
+  if (!credentials.token) throw new Error('Admin sign-in did not return a session.');
+  const auth = authInstance();
+  const signedIn = await signInWithCustomToken(auth, credentials.token);
+  const token = await signedIn.user.getIdTokenResult();
+  if (token.signInProvider !== 'custom' || token.claims.studyAdmin !== true) {
+    await signOut(auth);
+    throw new Error('Admin sign-in could not be verified.');
+  }
+  return publicUser(signedIn.user, true);
 }
 
 export async function signOutStudy(): Promise<void> {
@@ -339,9 +417,11 @@ async function callStudy<T>(name: string, data: unknown): Promise<T> {
 function cleanState(value: StudyState): StudyState {
   return {
     protocolVersion: 1,
+    protocol: value.protocol ?? fixedProtocol(),
     onboarding: value.onboarding,
     calendarEvents: Array.isArray(value.calendarEvents) ? value.calendarEvents : [],
     sessions: value.sessions ?? {},
+    comparativeFeedback: value.comparativeFeedback,
     launchContext: value.launchContext,
   };
 }
@@ -406,6 +486,18 @@ export async function saveSurvey(key: SessionKey, answers: SurveyAnswers): Promi
     });
   }
   return cleanState(await callStudy<StudyState>('studySaveSurvey', { key, answers }));
+}
+
+export async function saveComparativeFeedback(data: ComparativeFeedbackInput): Promise<StudyState> {
+  if (backendMode === 'demo') {
+    const state = demoState();
+    if (SESSION_ORDER.some((key) => !state.sessions[key]?.surveySubmittedAt)) {
+      throw new Error('Finish all six check-ins before comparative feedback.');
+    }
+    if (state.comparativeFeedback) return state;
+    return saveDemoState({ ...state, comparativeFeedback: { ...data, submittedAt: new Date().toISOString() } });
+  }
+  return cleanState(await callStudy<StudyState>('studySaveComparativeFeedback', { data }));
 }
 
 function demoCategories(essay: string): DomainSummaries {

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import './App.css';
+import { CurrentSelfScreen, QuadrantGapScreen, type CurrentSelfDraft, type QuadrantGapDraft } from './OnboardingGap';
 import {
   DOMAINS,
   SESSION_ORDER,
@@ -12,20 +13,27 @@ import {
   recommendPhilosopher,
   runPhilosophy,
   saveCalendarEvents,
+  saveComparativeFeedback,
   saveOnboarding,
   saveSession,
   saveSurvey,
+  signInStudyAdmin,
+  signOutStudy,
   trackEvent,
   transcribeBpsAudio,
   type CalendarEvent,
   type ChatMessage,
+  type ComparativeFeedbackInput,
+  type ConditionPreference,
   type Domain,
   type DomainSummaries,
+  type ExerciseKind,
   type GeneratedChallenge,
   type ParticipantProfile,
   type PhilosopherRecommendation,
   type SessionKey,
   type StudyState,
+  type StudyUser,
   type SurveyAnswers,
 } from './studyApi';
 
@@ -49,25 +57,58 @@ const SESSION_LABELS: Record<SessionKey, string> = {
   challenge_baseline: 'Choice point',
   challenge_active: 'Five-minute challenge',
 };
-const SESSION_GROUPS = ['Reflection', 'Philosophy', 'Five-minute action'];
+const EXERCISE_LABELS: Record<ExerciseKind, string> = {
+  reflection: 'Reflection',
+  philosophy: 'Philosophical conversation',
+  challenge: 'Five-minute action',
+};
+const COMPARISON_PAIRS: Record<ExerciseKind, { baseline: string; active: string }> = {
+  reflection: { baseline: 'Calendar reflection', active: 'Affect & meaning reflection' },
+  philosophy: { baseline: 'Philosophy questions', active: 'Philosophical conversation' },
+  challenge: { baseline: 'Choice point', active: 'Five-minute challenge' },
+};
 
-type OnboardingStage = 'intro' | 'imagery' | 'essay' | 'domains';
+type OnboardingStage = 'intro' | 'imagery' | 'essay' | 'domains' | 'current_self' | 'quadrant_gap';
 type MainStep =
   | { kind: 'onboarding' }
   | { kind: 'calendar' }
   | { kind: 'session'; key: SessionKey; index: number }
   | { kind: 'survey'; key: SessionKey; index: number }
+  | { kind: 'comparative' }
   | { kind: 'complete' };
 type OnboardingDraft = {
   essay: string;
   domains: DomainSummaries;
   goal: string;
   imageryEndsAt: number | null;
+  currentSelf: CurrentSelfDraft;
+  quadrantGap: QuadrantGapDraft;
 };
 type DraftRecord = Record<string, Record<string, unknown>>;
+type ComparativeDraft = {
+  preferredExercise: ExerciseKind | '';
+  preferredConditionByExercise: Record<ExerciseKind, ConditionPreference | ''>;
+  comment: string;
+};
+
+function emptyComparativeDraft(): ComparativeDraft {
+  return {
+    preferredExercise: '',
+    preferredConditionByExercise: { reflection: '', philosophy: '', challenge: '' },
+    comment: '',
+  };
+}
 
 function emptyDomains(): DomainSummaries {
   return Object.fromEntries(DOMAINS.map((domain) => [domain, ''])) as DomainSummaries;
+}
+
+function emptyCurrentSelf(): CurrentSelfDraft {
+  return { essay: '', domains: emptyDomains() };
+}
+
+function emptyQuadrantGap(): QuadrantGapDraft {
+  return { alignment: Object.fromEntries(DOMAINS.map((domain) => [domain, 0])) as Record<Domain, number>, largestGap: '' };
 }
 
 function useStoredState<T>(key: string, initial: T): [T, (value: T | ((prior: T) => T)) => void] {
@@ -88,12 +129,14 @@ function useStoredState<T>(key: string, initial: T): [T, (value: T | ((prior: T)
 function deriveStep(state: StudyState): MainStep {
   if (!state.onboarding?.essay) return { kind: 'onboarding' };
   if (!state.calendarEvents.length) return { kind: 'calendar' };
-  for (let index = 0; index < SESSION_ORDER.length; index += 1) {
-    const key = SESSION_ORDER[index];
+  const order = state.protocol?.sessionOrder ?? SESSION_ORDER;
+  for (let index = 0; index < order.length; index += 1) {
+    const key = order[index];
     const saved = state.sessions[key];
     if (!saved?.completedAt) return { kind: 'session', key, index };
     if (!saved.surveySubmittedAt) return { kind: 'survey', key, index };
   }
+  if (!state.comparativeFeedback?.submittedAt) return { kind: 'comparative' };
   return { kind: 'complete' };
 }
 
@@ -426,6 +469,56 @@ function SurveyScreen({ sessionKey, initial, busy, onChange, onSubmit }: {
   );
 }
 
+function ComparativeFeedbackScreen({ order, draft, busy, onChange, onSubmit }: {
+  order: ExerciseKind[];
+  draft: ComparativeDraft;
+  busy: boolean;
+  onChange: (next: ComparativeDraft) => void;
+  onSubmit: (data: ComparativeFeedbackInput) => void;
+}) {
+  const reflection = draft.preferredConditionByExercise.reflection;
+  const philosophy = draft.preferredConditionByExercise.philosophy;
+  const challenge = draft.preferredConditionByExercise.challenge;
+  const ready = !!draft.preferredExercise && !!reflection && !!philosophy && !!challenge;
+  const submit = () => {
+    if (!draft.preferredExercise || !reflection || !philosophy || !challenge) return;
+    onSubmit({
+      preferredExercise: draft.preferredExercise,
+      preferredConditionByExercise: { reflection, philosophy, challenge },
+      ...(draft.comment.trim() ? { comment: draft.comment.trim() } : {}),
+    });
+  };
+  return <>
+    <p className="eyebrow">Final check-in</p>
+    <h1>Looking back across your experiences</h1>
+    <p className="lead">For each pair, choose the version that felt more helpful to you.</p>
+    {order.map((exercise, index) => <fieldset className="comparison-group" key={exercise}>
+      <legend><span className="comparison-number">{index + 1}</span>{EXERCISE_LABELS[exercise]}</legend>
+      <p>Which version was more helpful?</p>
+      <div className="comparison-options">
+        {(['baseline', 'active', 'same'] as const).map((preference) => <label key={preference}>
+          <input type="radio" name={`compare-${exercise}`} value={preference} checked={draft.preferredConditionByExercise[exercise] === preference} onChange={() => onChange({ ...draft, preferredConditionByExercise: { ...draft.preferredConditionByExercise, [exercise]: preference } })} />
+          <span>{preference === 'same' ? 'About the same' : COMPARISON_PAIRS[exercise][preference]}</span>
+        </label>)}
+      </div>
+    </fieldset>)}
+    <fieldset className="comparison-group">
+      <legend>Which exercise would you choose to do again?</legend>
+      <div className="comparison-options">
+        {order.map((exercise) => <label key={exercise}>
+          <input type="radio" name="preferred-exercise" value={exercise} checked={draft.preferredExercise === exercise} onChange={() => onChange({ ...draft, preferredExercise: exercise })} />
+          <span>{EXERCISE_LABELS[exercise]}</span>
+        </label>)}
+      </div>
+    </fieldset>
+    <label className="field comparison-comment">
+      <span className="field-label">What influenced your choices? <span className="muted small">Optional</span></span>
+      <textarea className="textarea" maxLength={1000} value={draft.comment} onChange={(event) => onChange({ ...draft, comment: event.target.value })} placeholder="Tell us what stood out to you." />
+    </label>
+    <div className="actions"><button type="button" className="btn" disabled={!ready || busy} onClick={submit}>{busy ? 'Saving…' : 'Submit final feedback'}</button></div>
+  </>;
+}
+
 function SessionContent({
   sessionKey, state, draft, update, busy, skipMode, onComplete,
 }: {
@@ -449,6 +542,7 @@ function SessionContent({
 
 export default function App() {
   const [study, setStudy] = useState<StudyState | null>(null);
+  const [authUser, setAuthUser] = useState<StudyUser | null>(null);
   const [launch, setLaunch] = useState<ReturnType<typeof getLaunchContext> | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
@@ -458,11 +552,13 @@ export default function App() {
   const [onboardingStage, setOnboardingStage] = useStoredState<OnboardingStage>('eudia-study-onboarding-stage', 'intro');
   const [onboarding, setOnboarding] = useStoredState<OnboardingDraft>('eudia-study-onboarding-draft', {
     essay: '', domains: emptyDomains(), goal: '', imageryEndsAt: null,
+    currentSelf: emptyCurrentSelf(), quadrantGap: emptyQuadrantGap(),
   });
   const [targetDay, setTargetDay] = useStoredState('eudia-study-target-day', yesterdayDateKey());
   const [calendarDraft, setCalendarDraft] = useStoredState<CalendarEvent[]>('eudia-study-calendar-draft', []);
   const [sessionDrafts, setSessionDrafts] = useStoredState<DraftRecord>('eudia-study-session-drafts', {});
   const [surveyDrafts, setSurveyDrafts] = useStoredState<Record<string, Partial<SurveyAnswers>>>('eudia-study-survey-drafts', {});
+  const [comparativeDraft, setComparativeDraft] = useStoredState<ComparativeDraft>('eudia-study-comparative-draft', emptyComparativeDraft());
   const [now, setNow] = useState(Date.now());
   const [eventTitle, setEventTitle] = useState('');
   const [eventStart, setEventStart] = useState('09:00');
@@ -476,17 +572,23 @@ export default function App() {
   const adminMenuRef = useRef<HTMLDivElement>(null);
   const adminButtonRef = useRef<HTMLButtonElement>(null);
   const [adminOpen, setAdminOpen] = useState(false);
+  const [adminUsername, setAdminUsername] = useState('eudia-admin');
+  const [adminPassword, setAdminPassword] = useState('');
+  const [adminAuthBusy, setAdminAuthBusy] = useState(false);
+  const [adminError, setAdminError] = useState('');
   const [redirecting, setRedirecting] = useState(false);
 
   const ensureDraftOwner = (uid: string) => {
     const prior = localStorage.getItem('eudia-study-draft-owner');
     if (prior !== uid) {
       setOnboardingStage('intro');
-      setOnboarding({ essay: '', domains: emptyDomains(), goal: '', imageryEndsAt: null });
+      setOnboarding({ essay: '', domains: emptyDomains(), goal: '', imageryEndsAt: null,
+        currentSelf: emptyCurrentSelf(), quadrantGap: emptyQuadrantGap() });
       setTargetDay(yesterdayDateKey());
       setCalendarDraft([]);
       setSessionDrafts({});
       setSurveyDrafts({});
+      setComparativeDraft(emptyComparativeDraft());
     }
     localStorage.setItem('eudia-study-draft-owner', uid);
   };
@@ -495,10 +597,16 @@ export default function App() {
     setLoading(true);
     setLoadError('');
     try {
-      const current = await getCurrentUser();
+      const context = getLaunchContext();
+      let current = await getCurrentUser();
+      if (current?.isAdmin && context.source === 'prolific') {
+        await signOutStudy();
+        current = await getCurrentUser();
+      }
       if (!current) throw new Error('Could not start your study session. Please reload this page.');
+      setAuthUser(current);
       ensureDraftOwner(current.uid);
-      setLaunch(getLaunchContext());
+      setLaunch(context);
       const loaded = await getStudy();
       setStudy(loaded);
       if (loaded.onboarding || loaded.calendarEvents.length || Object.keys(loaded.sessions).length) trackSafe('study_resumed');
@@ -581,10 +689,17 @@ export default function App() {
   };
 
   const handleSaveOnboarding = () => {
+    const currentSelf = onboarding.currentSelf ?? emptyCurrentSelf();
+    const quadrantGap = onboarding.quadrantGap ?? emptyQuadrantGap();
     const profile: ParticipantProfile = {
       essay: onboarding.essay.trim(),
       domains: Object.fromEntries(DOMAINS.map((domain) => [domain, onboarding.domains[domain].trim()])) as DomainSummaries,
       goal: onboarding.goal.trim(),
+      currentSelf: {
+        essay: currentSelf.essay.trim(),
+        domains: Object.fromEntries(DOMAINS.map((domain) => [domain, currentSelf.domains[domain].trim()])) as DomainSummaries,
+      },
+      quadrantGap: { alignment: quadrantGap.alignment, largestGap: quadrantGap.largestGap.trim() },
     };
     void commit(() => saveOnboarding(profile), () => trackSafe('onboarding_saved'));
   };
@@ -620,20 +735,22 @@ export default function App() {
   };
 
   const currentGroup = step.kind === 'session' || step.kind === 'survey' ? Math.floor(step.index / 2) : -1;
-  const completedSessions = study ? SESSION_ORDER.filter((key) => !!study.sessions[key]?.surveySubmittedAt).length : 0;
-  const progress = step.kind === 'complete' ? 100 : step.kind === 'onboarding' ? 4 : step.kind === 'calendar' ? 15 : 20 + (completedSessions / 6) * 80;
-  const progressTitle = step.kind === 'onboarding' ? 'Getting to know you' : step.kind === 'calendar' ? 'Yesterday’s calendar' : step.kind === 'complete' ? 'All complete' : `Experience ${step.index + 1} of 6`;
+  const sessionOrder = study?.protocol?.sessionOrder ?? SESSION_ORDER;
+  const exerciseOrder = study?.protocol?.exerciseOrder ?? (['reflection', 'philosophy', 'challenge'] as ExerciseKind[]);
+  const completedSessions = study ? sessionOrder.filter((key) => !!study.sessions[key]?.surveySubmittedAt).length : 0;
+  const progress = step.kind === 'complete' ? 100 : step.kind === 'comparative' ? 96 : step.kind === 'onboarding' ? 4 : step.kind === 'calendar' ? 15 : 20 + (completedSessions / 6) * 75;
+  const progressTitle = step.kind === 'onboarding' ? 'Getting to know you' : step.kind === 'calendar' ? 'Yesterday’s calendar' : step.kind === 'comparative' ? 'Final comparison' : step.kind === 'complete' ? 'All complete' : `Experience ${step.index + 1} of 6`;
   const launchError = launch && 'error' in launch && typeof launch.error === 'string' ? launch.error : '';
   const storedLaunch = study?.launchContext;
   const paidRun = storedLaunch?.source === 'prolific' && /^[A-Za-z0-9]{24}$/.test(storedLaunch.prolificPid ?? '');
   const prolificParticipant = paidRun && !launchError;
   const completionUrl = safeProlificCompletionUrl(import.meta.env.VITE_PROLIFIC_COMPLETION_URL);
-  const adminRequested = new URLSearchParams(window.location.search).get('admin') === '1';
-  const adminCanSkip = adminRequested && storedLaunch?.source !== 'prolific' && launch?.source !== 'prolific' && !launchError && step.kind !== 'complete';
+  const adminAvailable = storedLaunch?.source !== 'prolific' && launch?.source !== 'prolific' && !launchError;
+  const adminCanSkip = adminAvailable && authUser?.isAdmin === true && step.kind !== 'complete';
 
   useEffect(() => {
-    if (!adminCanSkip) setAdminOpen(false);
-  }, [adminCanSkip]);
+    if (!adminAvailable) setAdminOpen(false);
+  }, [adminAvailable]);
 
   useEffect(() => {
     if (!adminOpen) return;
@@ -653,6 +770,39 @@ export default function App() {
     };
   }, [adminOpen]);
 
+  const handleAdminLogin = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!adminAvailable || adminAuthBusy || !adminUsername.trim() || !adminPassword) return;
+    setAdminAuthBusy(true);
+    setAdminError('');
+    try {
+      await signInStudyAdmin(adminUsername.trim(), adminPassword);
+      setAdminOpen(false);
+      await reload();
+    } catch (cause) {
+      setAdminError(errorText(cause));
+    } finally {
+      setAdminPassword('');
+      setAdminAuthBusy(false);
+    }
+  };
+
+  const handleAdminSignOut = async () => {
+    if (adminAuthBusy || busy) return;
+    setAdminAuthBusy(true);
+    setAdminError('');
+    try {
+      await signOutStudy();
+      setAuthUser(null);
+      setAdminOpen(false);
+      await reload();
+    } catch (cause) {
+      setAdminError(errorText(cause));
+    } finally {
+      setAdminAuthBusy(false);
+    }
+  };
+
   const handleAdminSkip = async () => {
     if (!adminCanSkip || !study || busy || audioBusy || adminSkipInFlight.current) return;
     adminSkipInFlight.current = true;
@@ -665,6 +815,11 @@ export default function App() {
           essay: 'Preview admin skip: synthetic Best Possible Self response for interface testing.',
           domains: Object.fromEntries(DOMAINS.map((domain) => [domain, `Synthetic preview summary for ${domain}.`])) as DomainSummaries,
           goal: 'Try one small meaningful action',
+          currentSelf: {
+            essay: 'Synthetic current self response for preview testing.',
+            domains: Object.fromEntries(DOMAINS.map((domain) => [domain, `Synthetic current situation for ${domain}.`])) as DomainSummaries,
+          },
+          quadrantGap: { alignment: Object.fromEntries(DOMAINS.map((domain) => [domain, 3])) as Record<Domain, number>, largestGap: 'Synthetic preview values gap.' },
           adminSkipped: true,
         };
         next = await saveOnboarding(profile);
@@ -696,6 +851,14 @@ export default function App() {
         });
         setStudy(next);
         trackSafe('admin_skip', { screen: 'survey', sessionKey: step.key });
+      } else if (step.kind === 'comparative') {
+        next = await saveComparativeFeedback({
+          preferredExercise: 'reflection',
+          preferredConditionByExercise: { reflection: 'same', philosophy: 'same', challenge: 'same' },
+          adminSkipped: true,
+        });
+        setStudy(next);
+        trackSafe('admin_skip', { screen: 'comparative' });
       }
       setAdminOpen(false);
     } catch (cause) {
@@ -721,7 +884,7 @@ export default function App() {
     return <div className="app-shell loading-wrap"><div className="card loading-card"><div className="spinner" aria-label="Loading" /><strong>Opening your Eudia study…</strong></div></div>;
   }
   if (loadError || !study) {
-    return <div className="app-shell loading-wrap"><div className="card loading-card"><h2>We couldn’t open your study.</h2><p className="body-copy">{loadError}</p><button className="btn" onClick={() => void reload()}>Try again</button></div></div>;
+    return <div className="app-shell loading-wrap"><div className="card loading-card"><h2>We couldn’t open your study.</h2><p className="body-copy">{loadError}</p>{adminError && <p className="field-error" role="alert">{adminError}</p>}<button className="btn" onClick={() => void reload()}>Try again</button>{authUser?.isAdmin && <button className="btn ghost" disabled={adminAuthBusy} onClick={() => void handleAdminSignOut()}>{adminAuthBusy ? 'Signing out…' : 'Leave admin preview'}</button>}</div></div>;
   }
 
   return (
@@ -731,12 +894,22 @@ export default function App() {
         <div className="topbar-participant">
           <span className="topbar-note">Study participant</span>
           {launchError ? <span className="preview-pill">Link issue</span> : !prolificParticipant && <span className="preview-pill">Preview</span>}
-          {adminCanSkip && <div className="admin-menu" ref={adminMenuRef}>
+          {adminAvailable && <div className="admin-menu" ref={adminMenuRef}>
             <button ref={adminButtonRef} type="button" className="admin-trigger" aria-expanded={adminOpen} aria-controls="admin-controls" onClick={() => setAdminOpen((open) => !open)}>Admin</button>
             <div id="admin-controls" className="admin-popover" role="region" aria-label="Preview admin controls" hidden={!adminOpen}>
-              <strong>Preview admin</strong>
-              <p>Saves synthetic data for this phase.</p>
-              <button type="button" className="admin-skip-button" disabled={busy || audioBusy} onClick={() => void handleAdminSkip()}>{busy ? 'Skipping…' : 'Skip this phase'}</button>
+              {authUser?.isAdmin ? <>
+                <strong>Admin preview</strong>
+                {adminCanSkip ? <><p>Skip this phase with synthetic data.</p><button type="button" className="admin-skip-button" disabled={busy || audioBusy || adminAuthBusy} onClick={() => void handleAdminSkip()}>{busy ? 'Skipping…' : 'Skip this phase'}</button></> : <p>All preview phases are complete.</p>}
+                <button type="button" className="admin-signout-button" disabled={busy || adminAuthBusy} onClick={() => void handleAdminSignOut()}>{adminAuthBusy ? 'Signing out…' : 'Leave admin preview'}</button>
+              </> : <form className="admin-login-form" onSubmit={(event) => void handleAdminLogin(event)} autoComplete="off">
+                <strong>Admin sign-in</strong>
+                <label htmlFor="admin-username">Username</label>
+                <input id="admin-username" name="admin-username" value={adminUsername} onChange={(event) => setAdminUsername(event.target.value)} autoComplete="username" required />
+                <label htmlFor="admin-password">Password</label>
+                <input id="admin-password" name="admin-password" type="password" value={adminPassword} onChange={(event) => setAdminPassword(event.target.value)} autoComplete="off" required />
+                {adminError && <span className="admin-auth-error" role="alert">{adminError}</span>}
+                <button type="submit" className="admin-skip-button" disabled={adminAuthBusy || !adminUsername.trim() || !adminPassword}>{adminAuthBusy ? 'Signing in…' : 'Sign in'}</button>
+              </form>}
             </div>
           </div>}
         </div>
@@ -762,17 +935,18 @@ export default function App() {
                 })} />
               )}
               {step.kind === 'survey' && <SurveyScreen key={step.key} sessionKey={step.key} initial={surveyDrafts[step.key] ?? {}} busy={busy} onChange={(answers) => setSurveyDrafts((previous) => ({ ...previous, [step.key]: answers }))} onSubmit={(answers) => handleSurvey(step.key, answers)} />}
+              {step.kind === 'comparative' && <ComparativeFeedbackScreen order={exerciseOrder} draft={comparativeDraft} busy={busy} onChange={setComparativeDraft} onSubmit={(data) => void commit(() => saveComparativeFeedback(data), () => trackSafe('comparative_feedback_submitted'))} />}
               {step.kind === 'complete' && <><div className="complete-mark"><IconCheck /></div><p className="eyebrow">Journey complete</p><h1>Thank you for exploring with Eudia.</h1><p className="lead">You completed all six experiences and their check-ins. Your responses have been saved.</p>{launchError ? <div className="panel tint"><p className="body-copy">Completion return is blocked because this link is invalid. Reopen the study from Prolific or contact the study team.</p></div> : prolificParticipant ? completionUrl ? <a className="btn completion-link" href={completionUrl} onClick={(event) => void handleCompletionClick(event)} aria-disabled={redirecting}>{redirecting ? 'Returning to Prolific…' : 'Return to Prolific'}</a> : <div className="panel tint"><p className="body-copy">Prolific completion link is not configured yet. Keep this page open and contact the study team for completion instructions.</p></div> : <div className="panel tint"><p className="body-copy">Preview complete. This run is not linked to a Prolific submission.</p></div>}</>}
             </div>
           </main>
           <aside className="content-side" aria-label="Study overview">
             <div className="card side-card"><p className="side-title">Your path</p><ul className="side-list">
-              <li className={step.kind === 'onboarding' ? 'current' : 'done'}><span className="side-dot">{step.kind === 'onboarding' ? '1' : '✓'}</span>Best possible self</li>
-              <li className={step.kind === 'calendar' ? 'current' : study.calendarEvents.length ? 'done' : ''}><span className="side-dot">{study.calendarEvents.length ? '✓' : '2'}</span>Yesterday’s calendar</li>
-              {SESSION_GROUPS.map((label, index) => {
-                const done = !!study.sessions[SESSION_ORDER[index * 2 + 1]]?.surveySubmittedAt;
-                return <li key={label} className={done ? 'done' : currentGroup === index ? 'current' : ''}><span className="side-dot">{done ? '✓' : index + 3}</span>{label}</li>;
+              <li className={step.kind === 'onboarding' || step.kind === 'calendar' ? 'current' : 'done'}><span className="side-dot">{study.calendarEvents.length ? '✓' : '1'}</span><span className="side-item-copy"><strong>Onboarding</strong><small>Best possible self · Current realistic self · ACT quadrant gap · Calendar</small></span></li>
+              {exerciseOrder.map((exercise, index) => {
+                const done = !!study.sessions[sessionOrder[index * 2 + 1]]?.surveySubmittedAt;
+                return <li key={exercise} className={done ? 'done' : currentGroup === index ? 'current' : ''}><span className="side-dot">{done ? '✓' : index + 2}</span><span className="side-item-copy"><strong>Eudaimonic Exercise {index + 1}</strong><small>{EXERCISE_LABELS[exercise]}</small></span></li>;
               })}
+              <li className={step.kind === 'complete' ? 'done' : step.kind === 'comparative' ? 'current' : ''}><span className="side-dot">{step.kind === 'complete' ? '✓' : '5'}</span><span className="side-item-copy"><strong>Comparative feedback</strong></span></li>
             </ul></div>
             <div className="card side-card eudia-side"><img src={avatarUrl} alt="" /><p>Take your time. Return with this browser to continue your saved progress.</p></div>
           </aside>
@@ -787,7 +961,7 @@ export default function App() {
       case 'intro': return <>
         <p className="eyebrow">Welcome to Eudia</p>
         <h1>Imagine the life you want to grow into.</h1>
-        <p className="lead">We’ll begin with your best possible self, then look back at yesterday and try a few short experiences together.</p>
+        <p className="lead">We’ll imagine your best possible self, explore where you are today, then look back at yesterday before trying a few short experiences.</p>
         <div className="hero-illustration"><img src={avatarUrl} alt="Eudia, your reflection companion" /></div>
         <EudiaMessage><p>Hii, I’m Eudia. Let’s start with the person you hope to become. There are no perfect answers here.</p></EudiaMessage>
         <div className="actions"><button className="btn" onClick={() => setOnboardingStage('imagery')}>Begin</button></div>
@@ -819,8 +993,10 @@ export default function App() {
         <p className="lead">Eudia grouped your writing. Edit each area until it sounds like you. Add anything that belongs.</p>
         <div className="domain-grid">{DOMAINS.map((domain, index) => <div className="domain-card" key={domain}><span className="domain-number">{index + 1}</span><label className="field"><span className="field-label">{domain}</span><textarea className="textarea" value={onboarding.domains[domain]} onChange={(event) => setOnboarding((previous) => ({ ...previous, domains: { ...previous.domains, [domain]: event.target.value } }))} placeholder={`What does your best possible self look like in ${domain.toLowerCase()}?`} /></label></div>)}</div>
         <label className="field" style={{ marginTop: 22 }}><span className="field-label">One goal that matters to you <span className="muted small">Optional</span></span><input className="text-input" value={onboarding.goal} onChange={(event) => setOnboarding((previous) => ({ ...previous, goal: event.target.value }))} placeholder="For example, reconnect with a friend" /></label>
-        <div className="actions"><button className="btn" disabled={busy || DOMAINS.some((domain) => !onboarding.domains[domain].trim())} onClick={handleSaveOnboarding}>{busy ? 'Saving…' : 'Save and continue'}</button><button className="btn ghost" onClick={() => setOnboardingStage('essay')}>Back</button></div>
+        <div className="actions"><button className="btn" disabled={busy || DOMAINS.some((domain) => !onboarding.domains[domain].trim())} onClick={() => setOnboardingStage('current_self')}>Continue to your current self</button><button className="btn ghost" onClick={() => setOnboardingStage('essay')}>Back</button></div>
       </>;
+      case 'current_self': return <CurrentSelfScreen value={onboarding.currentSelf ?? emptyCurrentSelf()} onChange={(value) => setOnboarding((previous) => ({ ...previous, currentSelf: value }))} busy={busy} onBack={() => setOnboardingStage('domains')} onNext={() => setOnboardingStage('quadrant_gap')} />;
+      case 'quadrant_gap': return <QuadrantGapScreen value={onboarding.quadrantGap ?? emptyQuadrantGap()} onChange={(value) => setOnboarding((previous) => ({ ...previous, quadrantGap: value }))} busy={busy} onBack={() => setOnboardingStage('current_self')} onNext={handleSaveOnboarding} />;
     }
   }
 
@@ -837,7 +1013,7 @@ export default function App() {
         <label className="field"><span className="field-label">Notes <span className="muted small">Optional</span></span><input className="text-input" value={eventNotes} onChange={(event) => setEventNotes(event.target.value)} placeholder="Anything you want to remember" /></label>
         {eventError && <p className="field-error" role="alert">{eventError}</p>}<button className="btn secondary small" onClick={addEvent}>{editingEventId ? 'Save changes' : 'Add event'}</button>{editingEventId && <button className="btn ghost small" onClick={() => { setEditingEventId(null); setEventTitle(''); setEventNotes(''); }}>Cancel</button>}
       </div>
-      <div className="actions"><button className="btn" disabled={!calendarDraft.length || busy} onClick={() => void commit(() => saveCalendarEvents(calendarDraft), () => trackSafe('calendar_saved', { count: calendarDraft.length }))}>{busy ? 'Saving…' : 'Continue to reflection'}</button></div>
+      <div className="actions"><button className="btn" disabled={!calendarDraft.length || busy} onClick={() => void commit(() => saveCalendarEvents(calendarDraft), () => trackSafe('calendar_saved', { count: calendarDraft.length }))}>{busy ? 'Saving…' : 'Continue to experiences'}</button></div>
     </>;
   }
 }

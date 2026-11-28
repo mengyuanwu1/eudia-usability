@@ -1,0 +1,28 @@
+const assert = require('node:assert/strict');
+const test = require('node:test');
+const { SESSION_ORDER, PROTOCOL, summarizeSession } = require('../lib/studyAnalysis.js');
+
+test('protocol fixes all six baseline then active sessions', () => {
+  assert.deepEqual(SESSION_ORDER, [
+    'reflection_baseline', 'reflection_active',
+    'philosophy_baseline', 'philosophy_active',
+    'challenge_baseline', 'challenge_active',
+  ]);
+  assert.deepEqual(PROTOCOL.conditionOrder, ['baseline', 'active']);
+});
+
+test('session summary preserves ratings but omits reflective text and comments', () => {
+  const summary = summarizeSession(
+    'philosophy_active', '2026-11-28T12:00:00Z',
+    { userMessage: 'SECRET REFLECTION', adminSkipped: true },
+    { helpful: 7, relevant: 6, clarity: 5, motivation: 4,
+      comment: 'SECRET COMMENT' },
+    '2026-11-28T12:02:00Z',
+  );
+  assert.equal(summary.intervention, 'philosophy');
+  assert.equal(summary.condition, 'active');
+  assert.equal(summary.orderIndex, 3);
+  assert.equal(summary.adminSkipped, true);
+  assert.equal(summary.survey.helpful, 7);
+  assert.equal(JSON.stringify(summary).includes('SECRET'), false);
+});

@@ -16,5 +16,8 @@ export {
   studySaveCalendarEvents,
   studySaveSession,
   studySaveSurvey,
+  studySaveComparativeFeedback,
   studyLogEvent,
 } from './studyState';
+
+export { studyAdminLogin } from './studyAdmin';

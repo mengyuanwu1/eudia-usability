@@ -65,7 +65,17 @@ function requireUid(request: CallableRequest<unknown>): string {
   const uid = request.auth?.uid;
   if (!uid) throw new HttpsError('unauthenticated', 'Sign in to continue.');
   const firebaseClaims = asObject(asObject(request.auth?.token)['firebase']);
-  if (!['anonymous', 'google.com'].includes(String(firebaseClaims['sign_in_provider'] ?? ''))) {
+  const provider = String(firebaseClaims['sign_in_provider'] ?? '');
+  const authTime = typeof request.auth?.token['auth_time'] === 'number'
+    ? request.auth.token['auth_time'] : Number.NaN;
+  const ageSeconds = Date.now() / 1000 - authTime;
+  const studyAdmin = uid === 'eudia-study-admin' &&
+    request.auth?.token['studyAdmin'] === true && provider === 'custom' &&
+    Number.isFinite(ageSeconds) && ageSeconds >= -60 && ageSeconds < 8 * 60 * 60;
+  if (uid === 'eudia-study-admin' && !studyAdmin) {
+    throw new HttpsError('unauthenticated', 'Admin session expired or invalid. Sign in again.');
+  }
+  if (provider !== 'anonymous' && !studyAdmin) {
     throw new HttpsError('permission-denied', 'Use the study sign-in to continue.');
   }
   return uid;

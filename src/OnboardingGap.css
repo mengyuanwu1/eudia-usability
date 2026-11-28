@@ -1,0 +1,22 @@
+.current-self-domains { margin-top: 26px; }
+.current-self-domains .body-copy { margin: 3px 0 18px; }
+.gap-panel { display: grid; grid-template-columns: minmax(220px, 280px) minmax(0, 1fr); gap: 28px; align-items: start; margin: 8px 0 24px; padding: 22px; border: 1px solid #d4e8e9; border-radius: 16px; background: #f6fbfb; }
+.gap-bullseye-wrap { display: grid; justify-items: center; }
+.gap-bullseye { display: block; width: min(100%, 240px); height: auto; border: 1px solid #bbd3d5; border-radius: 50%; }
+.gap-chart-labels { width: min(100%, 240px); display: grid; grid-template-columns: 1fr 1fr; gap: 5px 8px; margin-top: 8px; color: #557176; font-size: 11px; font-weight: 700; }
+.gap-chart-labels span:nth-child(even) { text-align: right; }
+.gap-chart-hint { margin: 12px 0 0; color: #5a797b; font-size: 12px; text-align: center; line-height: 1.4; }
+.gap-ratings { display: grid; gap: 14px; }
+.gap-rating { min-width: 0; margin: 0; padding: 0; border: 0; }
+.gap-rating legend { display: flex; align-items: center; gap: 8px; padding: 0; margin-bottom: 7px; color: #244f53; font-size: 14px; font-weight: 700; }
+.gap-domain-dot { display: inline-block; width: 10px; height: 10px; flex: none; border-radius: 50%; }
+.gap-scale { display: flex; gap: 5px; }
+.gap-scale label { flex: 1; min-width: 0; cursor: pointer; }
+.gap-scale input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+.gap-scale span { display: grid; place-items: center; min-height: 34px; border: 1px solid #c5dddd; border-radius: 7px; background: white; color: #4d7275; font-size: 13px; font-weight: 700; }
+.gap-scale input:checked + span { background: #c5ece8; border-color: #5ebbb3; color: #155c5b; }
+.gap-scale input:focus-visible + span { outline: 3px solid #3baaa2; outline-offset: 2px; }
+.gap-scale-ends { display: flex; justify-content: space-between; margin-top: 5px; color: #718c8f; font-size: 11px; }
+.gap-reflection { margin-top: 16px; }
+@media (max-width: 780px) { .gap-panel { grid-template-columns: 1fr; } }
+@media (max-width: 420px) { .gap-panel { padding: 15px; } }
