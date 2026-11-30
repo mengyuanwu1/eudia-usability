@@ -12,8 +12,9 @@ import {
   getStudy,
   recommendPhilosopher,
   runPhilosophy,
-  saveCalendarEvents,
+  saveCalendarDate,
   saveComparativeFeedback,
+  saveDemographics,
   saveOnboarding,
   saveSession,
   saveSurvey,
@@ -25,6 +26,7 @@ import {
   type ChatMessage,
   type ComparativeFeedbackInput,
   type ConditionPreference,
+  type Demographics,
   type Domain,
   type DomainSummaries,
   type ExerciseKind,
@@ -38,6 +40,8 @@ import {
 } from './studyApi';
 
 const avatarUrl = `${import.meta.env.BASE_URL}eudia.png`;
+const MAX_CALENDAR_DATES = 7;
+const MAX_EVENTS_PER_DATE = 15;
 const FIXED_PHILOSOPHY_QUESTIONS = [
   'What does it mean to live a good life?',
   'Can a difficult experience still be meaningful? Why?',
@@ -70,6 +74,7 @@ const COMPARISON_PAIRS: Record<ExerciseKind, { baseline: string; active: string 
 
 type OnboardingStage = 'intro' | 'imagery' | 'essay' | 'domains' | 'current_self' | 'quadrant_gap';
 type MainStep =
+  | { kind: 'details' }
   | { kind: 'onboarding' }
   | { kind: 'calendar' }
   | { kind: 'session'; key: SessionKey; index: number }
@@ -111,6 +116,19 @@ function emptyQuadrantGap(): QuadrantGapDraft {
   return { alignment: Object.fromEntries(DOMAINS.map((domain) => [domain, 0])) as Record<Domain, number>, largestGap: '' };
 }
 
+function initialCalendarDrafts(): Record<string, CalendarEvent[]> {
+  try {
+    const oldEvents = JSON.parse(localStorage.getItem('eudia-study-calendar-draft') ?? '[]') as unknown;
+    const oldDay = JSON.parse(localStorage.getItem('eudia-study-target-day') ?? 'null') as unknown;
+    if (Array.isArray(oldEvents) && oldEvents.length && typeof oldDay === 'string') {
+      return { [oldDay]: oldEvents as CalendarEvent[] };
+    }
+  } catch {
+    // An invalid old draft is ignored.
+  }
+  return {};
+}
+
 function useStoredState<T>(key: string, initial: T): [T, (value: T | ((prior: T) => T)) => void] {
   const [value, setValue] = useState<T>(() => {
     try {
@@ -126,9 +144,12 @@ function useStoredState<T>(key: string, initial: T): [T, (value: T | ((prior: T)
   return [value, setValue];
 }
 
-function deriveStep(state: StudyState): MainStep {
+function deriveStep(state: StudyState, isAdmin: boolean): MainStep {
+  const details = state.participant?.demographics;
+  const legacySessionStarted = Object.keys(state.sessions).length > 0;
+  if (!isAdmin && !legacySessionStarted && (!details?.ageRange || !details.gender || !details.country || !details.education)) return { kind: 'details' };
   if (!state.onboarding?.essay) return { kind: 'onboarding' };
-  if (!state.calendarEvents.length) return { kind: 'calendar' };
+  if (!availableCalendarDates(state).length) return { kind: 'calendar' };
   const order = state.protocol?.sessionOrder ?? SESSION_ORDER;
   for (let index = 0; index < order.length; index += 1) {
     const key = order[index];
@@ -146,14 +167,54 @@ function yesterdayDateKey(): string {
   return [date.getFullYear(), String(date.getMonth() + 1).padStart(2, '0'), String(date.getDate()).padStart(2, '0')].join('-');
 }
 
+function todayDateKey(): string {
+  const date = new Date();
+  return [date.getFullYear(), String(date.getMonth() + 1).padStart(2, '0'), String(date.getDate()).padStart(2, '0')].join('-');
+}
+
 function localDateKey(iso: string): string {
   const date = new Date(iso);
   return [date.getFullYear(), String(date.getMonth() + 1).padStart(2, '0'), String(date.getDate()).padStart(2, '0')].join('-');
 }
 
-function reflectionDay(state: StudyState): { text: string; key: string } {
-  const key = state.calendarEvents[0] ? localDateKey(state.calendarEvents[0].start) : yesterdayDateKey();
-  return { key, text: key === yesterdayDateKey() ? 'yesterday' : dayLabel(key) };
+type CalendarDateEntry = { events: CalendarEvent[]; savedAt: string };
+
+function calendarDates(state: StudyState): Record<string, CalendarDateEntry> {
+  const dated = state.onboarding?.calendarByDate ?? {};
+  if (!state.calendarEvents.length) return dated;
+  const legacyDay = localDateKey(state.calendarEvents[0].start);
+  return dated[legacyDay] ? dated : { ...dated, [legacyDay]: { events: state.calendarEvents, savedAt: '' } };
+}
+
+function availableCalendarDates(state: StudyState): string[] {
+  const dated = calendarDates(state);
+  return Object.keys(dated).filter((key) => dated[key].events.length > 0).sort((a, b) => b.localeCompare(a));
+}
+
+function firstUnsavedCalendarDate(state: StudyState): string {
+  const saved = calendarDates(state);
+  const date = new Date();
+  date.setDate(date.getDate() - 1);
+  for (let attempt = 0; attempt < 365; attempt += 1) {
+    const key = [date.getFullYear(), String(date.getMonth() + 1).padStart(2, '0'), String(date.getDate()).padStart(2, '0')].join('-');
+    if (!saved[key]?.events.length) return key;
+    date.setDate(date.getDate() - 1);
+  }
+  return yesterdayDateKey();
+}
+
+function selectedReflectionDate(state: StudyState, key: SessionKey, draft: Record<string, unknown>): string {
+  const dates = availableCalendarDates(state);
+  if (typeof draft.day === 'string' && dates.includes(draft.day)) return draft.day;
+  if (key === 'reflection_active') {
+    const baseline = state.sessions.reflection_baseline?.data as { day?: unknown } | undefined;
+    if (typeof baseline?.day === 'string' && dates.includes(baseline.day)) return baseline.day;
+  }
+  return dates[0] ?? '';
+}
+
+function reflectionDay(dateKey: string): { text: string; key: string } {
+  return { key: dateKey, text: dateKey === yesterdayDateKey() ? 'yesterday' : dayLabel(dateKey) };
 }
 
 function dayLabel(dateKey: string): string {
@@ -520,7 +581,7 @@ function ComparativeFeedbackScreen({ order, draft, busy, onChange, onSubmit }: {
 }
 
 function SessionContent({
-  sessionKey, state, draft, update, busy, skipMode, onComplete,
+  sessionKey, state, draft, update, busy, skipMode, calendarControls, onComplete,
 }: {
   sessionKey: SessionKey;
   state: StudyState;
@@ -528,11 +589,12 @@ function SessionContent({
   update: (patch: Record<string, unknown>) => void;
   busy: boolean;
   skipMode: boolean;
+  calendarControls?: React.ReactNode;
   onComplete: (data: unknown) => void;
 }) {
   switch (sessionKey) {
-    case 'reflection_baseline': return <ReflectionBaseline state={state} draft={draft} update={update} busy={busy} onComplete={onComplete} />;
-    case 'reflection_active': return <ReflectionActive state={state} draft={draft} update={update} busy={busy} onComplete={onComplete} />;
+    case 'reflection_baseline': return <ReflectionBaseline state={state} draft={draft} update={update} busy={busy} calendarControls={calendarControls} onComplete={onComplete} />;
+    case 'reflection_active': return <ReflectionActive state={state} draft={draft} update={update} busy={busy} calendarControls={calendarControls} onComplete={onComplete} />;
     case 'philosophy_baseline': return <PhilosophyBaseline draft={draft} update={update} busy={busy} onComplete={onComplete} />;
     case 'philosophy_active': return <PhilosophyActive profile={state.onboarding!} draft={draft} update={update} busy={busy} skipMode={skipMode} onComplete={onComplete} />;
     case 'challenge_baseline': return <ChallengeBaseline state={state} draft={draft} update={update} busy={busy} onComplete={onComplete} />;
@@ -549,13 +611,17 @@ export default function App() {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [audioBusy, setAudioBusy] = useState(false);
+  const [demographics, setDemographics] = useState<Demographics>({ ageRange: '', gender: '', country: '', education: '' });
+  const [manualProlificPid, setManualProlificPid] = useState('');
+  const [detailsError, setDetailsError] = useState('');
   const [onboardingStage, setOnboardingStage] = useStoredState<OnboardingStage>('eudia-study-onboarding-stage', 'intro');
   const [onboarding, setOnboarding] = useStoredState<OnboardingDraft>('eudia-study-onboarding-draft', {
     essay: '', domains: emptyDomains(), goal: '', imageryEndsAt: null,
     currentSelf: emptyCurrentSelf(), quadrantGap: emptyQuadrantGap(),
   });
   const [targetDay, setTargetDay] = useStoredState('eudia-study-target-day', yesterdayDateKey());
-  const [calendarDraft, setCalendarDraft] = useStoredState<CalendarEvent[]>('eudia-study-calendar-draft', []);
+  const [calendarDrafts, setCalendarDrafts] = useStoredState<Record<string, CalendarEvent[]>>('eudia-study-calendar-drafts-v2', initialCalendarDrafts());
+  const [calendarEditorOpen, setCalendarEditorOpen] = useState(false);
   const [sessionDrafts, setSessionDrafts] = useStoredState<DraftRecord>('eudia-study-session-drafts', {});
   const [surveyDrafts, setSurveyDrafts] = useStoredState<Record<string, Partial<SurveyAnswers>>>('eudia-study-survey-drafts', {});
   const [comparativeDraft, setComparativeDraft] = useStoredState<ComparativeDraft>('eudia-study-comparative-draft', emptyComparativeDraft());
@@ -585,7 +651,7 @@ export default function App() {
       setOnboarding({ essay: '', domains: emptyDomains(), goal: '', imageryEndsAt: null,
         currentSelf: emptyCurrentSelf(), quadrantGap: emptyQuadrantGap() });
       setTargetDay(yesterdayDateKey());
-      setCalendarDraft([]);
+      setCalendarDrafts({});
       setSessionDrafts({});
       setSurveyDrafts({});
       setComparativeDraft(emptyComparativeDraft());
@@ -609,7 +675,7 @@ export default function App() {
       setLaunch(context);
       const loaded = await getStudy();
       setStudy(loaded);
-      if (loaded.onboarding || loaded.calendarEvents.length || Object.keys(loaded.sessions).length) trackSafe('study_resumed');
+      if (loaded.onboarding || availableCalendarDates(loaded).length || Object.keys(loaded.sessions).length) trackSafe('study_resumed');
     } catch (cause) {
       setLoadError(errorText(cause));
     } finally {
@@ -633,16 +699,21 @@ export default function App() {
     return () => document.removeEventListener('visibilitychange', onVisibility);
   }, [!!study]);
 
-  const step = useMemo(() => study ? deriveStep(study) : { kind: 'onboarding' } as MainStep, [study]);
-  const calendarDay = step.kind === 'calendar' && !calendarDraft.length ? yesterdayDateKey() : targetDay;
-  useEffect(() => {
-    if (step.kind === 'calendar' && !calendarDraft.length && targetDay !== yesterdayDateKey()) {
-      setTargetDay(yesterdayDateKey());
-    }
-  }, [step.kind, calendarDraft.length, targetDay]);
+  const step = useMemo(() => study ? deriveStep(study, authUser?.isAdmin === true) : { kind: 'details' } as MainStep, [study, authUser?.isAdmin]);
+  const calendarDay = targetDay;
+  const calendarDraft = calendarDrafts[calendarDay] ?? (study ? calendarDates(study)[calendarDay]?.events : undefined) ?? [];
+  const setCalendarDraft = (value: CalendarEvent[] | ((prior: CalendarEvent[]) => CalendarEvent[])) => {
+    setCalendarDrafts((previous) => {
+      const prior = previous[calendarDay] ?? (study ? calendarDates(study)[calendarDay]?.events : undefined) ?? [];
+      return { ...previous, [calendarDay]: typeof value === 'function' ? value(prior) : value };
+    });
+  };
   useEffect(() => {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }, [step.kind, step.kind === 'session' || step.kind === 'survey' ? step.key : '', onboardingStage]);
+  useEffect(() => {
+    setCalendarEditorOpen(false);
+  }, [step.kind, step.kind === 'session' || step.kind === 'survey' ? step.key : '']);
   useEffect(() => {
     if (!study) return;
     const screen = step.kind === 'onboarding' ? (`onboarding_${onboardingStage}` as const) : step.kind;
@@ -704,17 +775,67 @@ export default function App() {
     void commit(() => saveOnboarding(profile), () => trackSafe('onboarding_saved'));
   };
 
+  const changeCalendarDay = (day: string) => {
+    setTargetDay(day);
+    setEditingEventId(null);
+    setEventTitle('');
+    setEventNotes('');
+    setEventError('');
+  };
+
+  const handleSaveCalendar = async () => {
+    if (!study || busy || !calendarDraft.length) return;
+    if (calendarDraft.length > MAX_EVENTS_PER_DATE) {
+      setEventError(`You can save up to ${MAX_EVENTS_PER_DATE} events for one date.`);
+      return;
+    }
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(calendarDay) || calendarDay > todayDateKey()) {
+      setEventError('Choose a valid date that is not in the future.');
+      return;
+    }
+    if (!calendarDates(study)[calendarDay] && availableCalendarDates(study).length >= MAX_CALENDAR_DATES) {
+      setEventError(`You can save up to ${MAX_CALENDAR_DATES} calendar dates. Choose a saved date for this reflection.`);
+      return;
+    }
+    setBusy(true);
+    setError('');
+    setEventError('');
+    try {
+      const events = calendarDraft.map((event) => ({ ...event, dateKey: calendarDay }));
+      const next = await saveCalendarDate(calendarDay, events);
+      setStudy(next);
+      setCalendarDrafts((previous) => {
+        const drafts = { ...previous };
+        delete drafts[calendarDay];
+        return drafts;
+      });
+      trackSafe('calendar_saved', { count: events.length });
+      if (step.kind === 'session' && (step.key === 'reflection_baseline' || step.key === 'reflection_active')) {
+        updateSessionDraft(step.key, { day: calendarDay, eventId: '', selectedIds: [], eventReflections: {} });
+        setCalendarEditorOpen(false);
+      }
+    } catch (cause) {
+      setError(errorText(cause));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const addEvent = () => {
     const title = eventTitle.trim();
     const start = new Date(`${calendarDay}T${eventStart}:00`);
     const end = new Date(`${calendarDay}T${eventEnd}:00`);
     if (!title) { setEventError('Give this event a name.'); return; }
+    if (!editingEventId && calendarDraft.length >= MAX_EVENTS_PER_DATE) {
+      setEventError(`You can add up to ${MAX_EVENTS_PER_DATE} events for one date.`);
+      return;
+    }
     if (Number.isNaN(start.valueOf()) || Number.isNaN(end.valueOf()) || end <= start) {
       setEventError('Choose an end time after the start time.'); return;
     }
     const event: CalendarEvent = {
       id: editingEventId ?? (globalThis.crypto?.randomUUID?.() ?? `event-${Date.now()}-${Math.random()}`),
-      title, start: start.toISOString(), end: end.toISOString(), notes: eventNotes.trim(),
+      title, start: start.toISOString(), end: end.toISOString(), notes: eventNotes.trim(), dateKey: calendarDay,
     };
     setCalendarDraft((previous) => (editingEventId ? previous.map((item) => item.id === editingEventId ? event : item) : [...previous, event]).sort((a, b) => a.start.localeCompare(b.start)));
     setEventTitle(''); setEventNotes(''); setEventError(''); setEditingEventId(null);
@@ -738,8 +859,8 @@ export default function App() {
   const sessionOrder = study?.protocol?.sessionOrder ?? SESSION_ORDER;
   const exerciseOrder = study?.protocol?.exerciseOrder ?? (['reflection', 'philosophy', 'challenge'] as ExerciseKind[]);
   const completedSessions = study ? sessionOrder.filter((key) => !!study.sessions[key]?.surveySubmittedAt).length : 0;
-  const progress = step.kind === 'complete' ? 100 : step.kind === 'comparative' ? 96 : step.kind === 'onboarding' ? 4 : step.kind === 'calendar' ? 15 : 20 + (completedSessions / 6) * 75;
-  const progressTitle = step.kind === 'onboarding' ? 'Getting to know you' : step.kind === 'calendar' ? 'Yesterday’s calendar' : step.kind === 'comparative' ? 'Final comparison' : step.kind === 'complete' ? 'All complete' : `Experience ${step.index + 1} of 6`;
+  const progress = step.kind === 'complete' ? 100 : step.kind === 'comparative' ? 96 : step.kind === 'details' ? 1 : step.kind === 'onboarding' ? 4 : step.kind === 'calendar' ? 15 : 20 + (completedSessions / 6) * 75;
+  const progressTitle = step.kind === 'details' ? 'Participant details' : step.kind === 'onboarding' ? 'Getting to know you' : step.kind === 'calendar' ? 'Calendar date' : step.kind === 'comparative' ? 'Final comparison' : step.kind === 'complete' ? 'All complete' : `Experience ${step.index + 1} of 6`;
   const launchError = launch && 'error' in launch && typeof launch.error === 'string' ? launch.error : '';
   const storedLaunch = study?.launchContext;
   const paidRun = storedLaunch?.source === 'prolific' && /^[A-Za-z0-9]{24}$/.test(storedLaunch.prolificPid ?? '');
@@ -832,13 +953,17 @@ export default function App() {
           title: 'Preview calendar event',
           start: new Date(`${day}T12:00:00`).toISOString(),
           end: new Date(`${day}T12:30:00`).toISOString(),
+          dateKey: day,
           adminSkipped: true,
         };
-        next = await saveCalendarEvents([event]);
+        next = await saveCalendarDate(day, [event]);
         setStudy(next);
         trackSafe('admin_skip', { screen: 'calendar' });
       } else if (step.kind === 'session') {
-        next = await saveSession(step.key, { adminSkipped: true, preview: true, sessionKey: step.key });
+        const reflectionDayKey = step.key === 'reflection_baseline' || step.key === 'reflection_active'
+          ? selectedReflectionDate(study, step.key, sessionDrafts[step.key] ?? {}) : undefined;
+        next = await saveSession(step.key, { adminSkipped: true, preview: true, sessionKey: step.key,
+          ...(reflectionDayKey ? { day: reflectionDayKey } : {}) });
         setStudy(next);
         next = await saveSurvey(step.key, {
           helpful: 4, relevant: 4, clarity: 4, motivation: 4, comment: 'Preview admin skip',
@@ -925,10 +1050,11 @@ export default function App() {
           <main id="main" className="content-main">
             <div className="card main-card">
               {error && <div className="inline-error" role="alert">{error}</div>}
+              {step.kind === 'details' && renderDetails()}
               {step.kind === 'onboarding' && renderOnboarding()}
               {step.kind === 'calendar' && renderCalendar()}
               {step.kind === 'session' && (
-                <SessionContent key={step.key} sessionKey={step.key} state={study} draft={sessionDrafts[step.key] ?? {}} update={(patch) => updateSessionDraft(step.key, patch)} busy={busy} skipMode={adminCanSkip} onComplete={(data) => void commit(() => saveSession(step.key, data), () => {
+                <SessionContent key={step.key} sessionKey={step.key} state={study} draft={sessionDrafts[step.key] ?? {}} update={(patch) => updateSessionDraft(step.key, patch)} busy={busy} skipMode={adminCanSkip} calendarControls={(step.key === 'reflection_baseline' || step.key === 'reflection_active') ? renderReflectionCalendarPicker() : undefined} onComplete={(data) => void commit(() => saveSession(step.key, data), () => {
                   const outcome = data && typeof data === 'object' && 'outcome' in data ? (data as { outcome: unknown }).outcome : undefined;
                   const validOutcome = outcome === 'done' || outcome === 'partly' || outcome === 'not_today' ? outcome : undefined;
                   trackSafe('activity_completed', { sessionKey: step.key, ...(validOutcome ? { outcome: validOutcome } : {}) });
@@ -941,7 +1067,7 @@ export default function App() {
           </main>
           <aside className="content-side" aria-label="Study overview">
             <div className="card side-card"><p className="side-title">Your path</p><ul className="side-list">
-              <li className={step.kind === 'onboarding' || step.kind === 'calendar' ? 'current' : 'done'}><span className="side-dot">{study.calendarEvents.length ? '✓' : '1'}</span><span className="side-item-copy"><strong>Onboarding</strong><small>Best possible self · Current realistic self · ACT quadrant gap · Calendar</small></span></li>
+              <li className={step.kind === 'details' || step.kind === 'onboarding' || step.kind === 'calendar' ? 'current' : 'done'}><span className="side-dot">{availableCalendarDates(study).length ? '✓' : '1'}</span><span className="side-item-copy"><strong>Onboarding</strong><small>Best possible self · Current realistic self · ACT quadrant gap · Calendar</small></span></li>
               {exerciseOrder.map((exercise, index) => {
                 const done = !!study.sessions[sessionOrder[index * 2 + 1]]?.surveySubmittedAt;
                 return <li key={exercise} className={done ? 'done' : currentGroup === index ? 'current' : ''}><span className="side-dot">{done ? '✓' : index + 2}</span><span className="side-item-copy"><strong>Eudaimonic Exercise {index + 1}</strong><small>{EXERCISE_LABELS[exercise]}</small></span></li>;
@@ -955,13 +1081,50 @@ export default function App() {
     </div>
   );
 
+  function renderDetails() {
+    const linkedPid = launch?.prolificPid ?? study?.participant?.prolificPid ?? '';
+    const lockedPid = !!linkedPid && (launch?.source === 'prolific' || study?.participant?.source === 'prolific');
+    const pid = lockedPid ? linkedPid : manualProlificPid.trim();
+    const complete = !!demographics.ageRange && !!demographics.gender && !!demographics.country.trim() && !!demographics.education;
+    const submit = (event: React.FormEvent<HTMLFormElement>) => {
+      event.preventDefault();
+      setDetailsError('');
+      if (!complete) return;
+      if (pid && !/^[A-Za-z0-9]{24}$/.test(pid)) {
+        setDetailsError('Prolific ID must be 24 letters or numbers.');
+        return;
+      }
+      void commit(() => saveDemographics({ ...demographics, country: demographics.country.trim() }, pid || undefined));
+    };
+    return <form className="participant-details" onSubmit={submit}>
+      <p className="eyebrow">Before we begin</p>
+      <h1>A few details about you</h1>
+      <p className="lead">These brief questions help us describe who took part in the study. You can choose “Prefer not to say.”</p>
+      <label className="field"><span className="field-label">Age range</span><select className="select-input" value={demographics.ageRange} onChange={(event) => setDemographics((previous) => ({ ...previous, ageRange: event.target.value }))} required>
+        <option value="">Select an age range</option><option value="18-24">18–24</option><option value="25-34">25–34</option><option value="35-44">35–44</option><option value="45-54">45–54</option><option value="55-64">55–64</option><option value="65+">65 or older</option><option value="prefer_not_to_say">Prefer not to say</option>
+      </select></label>
+      <label className="field"><span className="field-label">Gender</span><select className="select-input" value={demographics.gender} onChange={(event) => setDemographics((previous) => ({ ...previous, gender: event.target.value }))} required>
+        <option value="">Select an option</option><option value="woman">Woman</option><option value="man">Man</option><option value="nonbinary">Nonbinary</option><option value="another_identity">Another identity</option><option value="prefer_not_to_say">Prefer not to say</option>
+      </select></label>
+      <label className="field country-field"><span className="field-label">Country</span><input className="text-input" maxLength={80} value={demographics.country === 'prefer_not_to_say' ? '' : demographics.country} disabled={demographics.country === 'prefer_not_to_say'} onChange={(event) => setDemographics((previous) => ({ ...previous, country: event.target.value }))} placeholder="Country where you live" /></label>
+      <label className="details-check"><input type="checkbox" checked={demographics.country === 'prefer_not_to_say'} onChange={(event) => setDemographics((previous) => ({ ...previous, country: event.target.checked ? 'prefer_not_to_say' : '' }))} />Prefer not to say</label>
+      <label className="field"><span className="field-label">Highest level of education</span><select className="select-input" value={demographics.education} onChange={(event) => setDemographics((previous) => ({ ...previous, education: event.target.value }))} required>
+        <option value="">Select an option</option><option value="high_school_or_less">High school or less</option><option value="some_college">Some college</option><option value="bachelors">Bachelor’s degree</option><option value="masters">Master’s degree</option><option value="doctorate">Doctorate</option><option value="other">Other</option><option value="prefer_not_to_say">Prefer not to say</option>
+      </select></label>
+      <label className="field"><span className="field-label">Prolific ID {lockedPid ? '' : <span className="muted small">Optional for preview</span>}</span><input className="text-input" value={pid} readOnly={lockedPid} maxLength={24} onChange={(event) => setManualProlificPid(event.target.value)} placeholder="24-character Prolific ID" /></label>
+      {!lockedPid && <p className="field-hint">A preview run stays a preview even if you enter an ID. For a paid study, open the link from Prolific.</p>}
+      {detailsError && <p className="field-error" role="alert">{detailsError}</p>}
+      <div className="actions"><button className="btn" type="submit" disabled={!complete || busy}>{busy ? 'Saving…' : 'Continue to onboarding'}</button></div>
+    </form>;
+  }
+
   function renderOnboarding() {
     const remaining = onboarding.imageryEndsAt ? Math.max(0, Math.min(60, Math.ceil((onboarding.imageryEndsAt - now) / 1000))) : 60;
     switch (onboardingStage) {
       case 'intro': return <>
         <p className="eyebrow">Welcome to Eudia</p>
         <h1>Imagine the life you want to grow into.</h1>
-        <p className="lead">We’ll imagine your best possible self, explore where you are today, then look back at yesterday before trying a few short experiences.</p>
+        <p className="lead">We’ll imagine your best possible self, explore where you are today, then recall a day you choose before trying a few short experiences.</p>
         <div className="hero-illustration"><img src={avatarUrl} alt="Eudia, your reflection companion" /></div>
         <EudiaMessage><p>Hii, I’m Eudia. Let’s start with the person you hope to become. There are no perfect answers here.</p></EudiaMessage>
         <div className="actions"><button className="btn" onClick={() => setOnboardingStage('imagery')}>Begin</button></div>
@@ -1000,37 +1163,65 @@ export default function App() {
     }
   }
 
-  function renderCalendar() {
+  function renderReflectionCalendarPicker() {
+    if (!study || step.kind !== 'session' || (step.key !== 'reflection_baseline' && step.key !== 'reflection_active')) return null;
+    const dates = availableCalendarDates(study);
+    const selectedDay = selectedReflectionDate(study, step.key, sessionDrafts[step.key] ?? {});
+    return <div className="reflection-calendar-panel">
+      <label className="field"><span className="field-label">Calendar date for this reflection</span>
+        <select className="select-input" value={selectedDay} disabled={busy} onChange={(event) => {
+          updateSessionDraft(step.key, { day: event.target.value, eventId: '', selectedIds: [], eventReflections: {} });
+          setCalendarEditorOpen(false);
+        }}>
+          {dates.map((day) => <option key={day} value={day}>{dayLabel(day)} · {calendarDates(study)[day].events.length} event{calendarDates(study)[day].events.length === 1 ? '' : 's'}</option>)}
+        </select>
+      </label>
+      <button className="btn secondary small" type="button" disabled={busy || (dates.length >= MAX_CALENDAR_DATES && !calendarEditorOpen)} aria-expanded={calendarEditorOpen} aria-controls="inline-calendar-editor" onClick={() => {
+        if (!calendarEditorOpen) changeCalendarDay(calendarDrafts[targetDay]?.length && !calendarDates(study)[targetDay]?.events.length ? targetDay : firstUnsavedCalendarDate(study));
+        setCalendarEditorOpen((open) => !open);
+      }}>{calendarEditorOpen ? 'Close calendar editor' : 'Add another calendar date'}</button>
+      {dates.length >= MAX_CALENDAR_DATES && !calendarEditorOpen && <p className="calendar-limit-note">You’ve saved {MAX_CALENDAR_DATES} dates. Choose one of them to continue.</p>}
+      <div id="inline-calendar-editor" className="inline-calendar-editor" hidden={!calendarEditorOpen}>{calendarEditorOpen && renderCalendar(true)}</div>
+    </div>;
+  }
+
+  function renderCalendar(inline = false) {
+    const savedDate = study ? calendarDates(study)[calendarDay] : undefined;
+    const chooseNewDate = inline && !!savedDate?.events.length;
     return <>
-      <p className="eyebrow">{calendarDay === yesterdayDateKey() ? 'Yesterday’s calendar' : `Calendar for ${dayLabel(calendarDay)}`}</p>
-      <h2>What filled your day?</h2>
-      <p className="lead">Add the events you remember from {dayLabel(calendarDay)}. You’ll use this same list for both reflection activities.</p>
-      <EudiaMessage><p>A meal, a conversation, work, a quiet moment—anything that felt part of your day can go here.</p></EudiaMessage>
+      {inline ? <h3>Add a calendar date</h3> : <><p className="eyebrow">Onboarding · calendar</p><h2>Choose a day to reflect on.</h2><p className="lead">Choose a date and add at least one event. You can use this date in either reflection, or add another date later.</p><EudiaMessage><p>A meal, a conversation, work, a quiet moment—anything that felt part of your day can go here.</p></EudiaMessage></>}
+      <label className="field calendar-date-field"><span className="field-label">Date</span><input className="text-input" type="date" value={calendarDay} max={todayDateKey()} onInput={(event) => changeCalendarDay(event.currentTarget.value)} onChange={(event) => changeCalendarDay(event.target.value)} /></label>
+      {chooseNewDate ? <p className="body-copy">This date is already saved. Select it above to reflect on it, or choose a different date here.</p> : <>
       {calendarDraft.length > 0 && <div className="event-list" style={{ marginBottom: 25 }}>{calendarDraft.map((event) => <div className="event-card" key={event.id}><span className="event-icon" aria-hidden="true">▦</span><span className="event-info"><strong>{event.title}</strong><span>{clockTime(event.start)}–{clockTime(event.end)}</span></span><button className="btn ghost small" aria-label={`Edit ${event.title}`} onClick={() => editEvent(event)}>Edit</button><button className="event-remove" aria-label={`Remove ${event.title}`} onClick={() => setCalendarDraft((previous) => previous.filter((item) => item.id !== event.id))}>×</button></div>)}</div>}
-      <div className="panel"><h3>{editingEventId ? 'Edit event' : 'Add an event'}</h3><p className="body-copy" style={{ marginTop: 0 }}>Only a title and time needed. Add as many as you want.</p>
+      <div className="panel"><h3>{editingEventId ? 'Edit event' : 'Add an event'}</h3><p className="body-copy" style={{ marginTop: 0 }}>Only a title and time are needed. {calendarDraft.length} of {MAX_EVENTS_PER_DATE} events added.</p>
+        {!editingEventId && calendarDraft.length >= MAX_EVENTS_PER_DATE && <p className="calendar-limit-note">This date has {MAX_EVENTS_PER_DATE} events. Save it now, or remove an event to add another.</p>}
         <label className="field"><span className="field-label">What happened?</span><input className="text-input" value={eventTitle} onChange={(event) => setEventTitle(event.target.value)} placeholder="For example, lunch with a friend" /></label>
         <div className="two-cols"><label className="field"><span className="field-label">Start</span><input className="text-input" type="time" value={eventStart} onChange={(event) => setEventStart(event.target.value)} /></label><label className="field"><span className="field-label">End</span><input className="text-input" type="time" value={eventEnd} onChange={(event) => setEventEnd(event.target.value)} /></label></div>
         <label className="field"><span className="field-label">Notes <span className="muted small">Optional</span></span><input className="text-input" value={eventNotes} onChange={(event) => setEventNotes(event.target.value)} placeholder="Anything you want to remember" /></label>
-        {eventError && <p className="field-error" role="alert">{eventError}</p>}<button className="btn secondary small" onClick={addEvent}>{editingEventId ? 'Save changes' : 'Add event'}</button>{editingEventId && <button className="btn ghost small" onClick={() => { setEditingEventId(null); setEventTitle(''); setEventNotes(''); }}>Cancel</button>}
+        {eventError && <p className="field-error" role="alert">{eventError}</p>}<button className="btn secondary small" disabled={!editingEventId && calendarDraft.length >= MAX_EVENTS_PER_DATE} onClick={addEvent}>{editingEventId ? 'Save changes' : 'Add event'}</button>{editingEventId && <button className="btn ghost small" onClick={() => { setEditingEventId(null); setEventTitle(''); setEventNotes(''); }}>Cancel</button>}
       </div>
-      <div className="actions"><button className="btn" disabled={!calendarDraft.length || busy} onClick={() => void commit(() => saveCalendarEvents(calendarDraft), () => trackSafe('calendar_saved', { count: calendarDraft.length }))}>{busy ? 'Saving…' : 'Continue to experiences'}</button></div>
+      <div className="actions"><button className="btn" disabled={!calendarDraft.length || !calendarDay || busy} onClick={() => void handleSaveCalendar()}>{busy ? 'Saving…' : inline ? 'Save date and use it' : 'Save date and continue'}</button></div>
+      </>}
     </>;
   }
 }
 
-function ReflectionBaseline({ state, draft, update, busy, onComplete }: {
+function ReflectionBaseline({ state, draft, update, busy, calendarControls, onComplete }: {
   state: StudyState; draft: Record<string, unknown>; update: (patch: Record<string, unknown>) => void;
-  busy: boolean; onComplete: (data: unknown) => void;
+  busy: boolean; calendarControls?: React.ReactNode; onComplete: (data: unknown) => void;
 }) {
+  const dayKey = selectedReflectionDate(state, 'reflection_baseline', draft);
+  const events = calendarDates(state)[dayKey]?.events ?? [];
   const eventId = typeof draft.eventId === 'string' ? draft.eventId : '';
   const reflection = typeof draft.reflection === 'string' ? draft.reflection : '';
-  const selected = state.calendarEvents.find((event) => event.id === eventId);
-  const day = reflectionDay(state);
+  const selected = events.find((event) => event.id === eventId);
+  const day = reflectionDay(dayKey);
   return <>
     <p className="eyebrow">Reflection · first activity</p>
     <h2>Look back at {day.text}.</h2>
     <p className="lead">Choose a calendar event. Write any additional reflection about it in your own way.</p>
-    <EventPicker events={state.calendarEvents} selectedId={eventId} onSelect={(id) => update({ eventId: id })} label="Which event would you like to write about?" />
+    {calendarControls}
+    <EventPicker events={events} selectedId={eventId} onSelect={(id) => update({ eventId: id })} label="Which event would you like to write about?" />
     {selected && <label className="field"><span className="field-label">Your reflection on {selected.title}</span><span className="field-hint">Whatever comes to mind is fine.</span><textarea className="textarea lined" value={reflection} onChange={(event) => update({ reflection: event.target.value })} placeholder="Looking back, I remember…" /></label>}
     <div className="actions"><button className="btn" disabled={!selected || !reflection.trim() || busy} onClick={() => onComplete({ day: day.key, eventId, eventTitle: selected?.title, reflection: reflection.trim() })}>{busy ? 'Saving…' : 'Finish reflection'}</button></div>
   </>;
@@ -1052,14 +1243,16 @@ function getEventReflections(draft: Record<string, unknown>): Record<string, Eve
   return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, EventReflection> : {};
 }
 
-function ReflectionActive({ state, draft, update, busy, onComplete }: {
+function ReflectionActive({ state, draft, update, busy, calendarControls, onComplete }: {
   state: StudyState; draft: Record<string, unknown>; update: (patch: Record<string, unknown>) => void;
-  busy: boolean; onComplete: (data: unknown) => void;
+  busy: boolean; calendarControls?: React.ReactNode; onComplete: (data: unknown) => void;
 }) {
+  const dayKey = selectedReflectionDate(state, 'reflection_active', draft);
+  const events = calendarDates(state)[dayKey]?.events ?? [];
   const selectedIds = Array.isArray(draft.selectedIds) ? draft.selectedIds.filter((id): id is string => typeof id === 'string') : [];
   const reflections = getEventReflections(draft);
-  const selected = state.calendarEvents.filter((event) => selectedIds.includes(event.id));
-  const day = reflectionDay(state);
+  const selected = events.filter((event) => selectedIds.includes(event.id));
+  const day = reflectionDay(dayKey);
   const updateEvent = (id: string, patch: Partial<EventReflection>) => update({ eventReflections: { ...reflections, [id]: { ...reflections[id], ...patch } } });
   const toggleEvent = (id: string) => update({ selectedIds: selectedIds.includes(id) ? selectedIds.filter((value) => value !== id) : [...selectedIds, id] });
   const complete = selected.length > 0 && selected.every((event) => {
@@ -1070,9 +1263,10 @@ function ReflectionActive({ state, draft, update, busy, onComplete }: {
     <p className="eyebrow">Reflection · second activity</p>
     <h2>How did {day.text} feel—and what mattered?</h2>
     <p className="lead">Choose one or more moments from {day.text}. For each, notice both its emotional feel and its meaning to you.</p>
+    {calendarControls}
     <div className="bullseye-card"><div className="bullseye" aria-hidden="true"><span className="bullseye-center" /></div><div className="bullseye-copy"><h3>Two ways to see a moment</h3><p>Something can feel difficult and still move you toward what matters. Or it can feel pleasant without feeling meaningful.</p></div></div>
     <fieldset className="rating"><legend>Which moments stand out?</legend><p className="rating-desc">Choose at least one. You can reflect on several.</p><div className="event-list">
-      {state.calendarEvents.map((event) => <label className="event-pick" key={event.id}><input type="checkbox" checked={selectedIds.includes(event.id)} onChange={() => toggleEvent(event.id)} /><span className="event-card"><span className="event-icon" aria-hidden="true">▦</span><span className="event-info"><strong>{event.title}</strong><span>{clockTime(event.start)}–{clockTime(event.end)}</span></span><span className="event-radio" aria-hidden="true" /></span></label>)}
+      {events.map((event) => <label className="event-pick" key={event.id}><input type="checkbox" checked={selectedIds.includes(event.id)} onChange={() => toggleEvent(event.id)} /><span className="event-card"><span className="event-icon" aria-hidden="true">▦</span><span className="event-info"><strong>{event.title}</strong><span>{clockTime(event.start)}–{clockTime(event.end)}</span></span><span className="event-radio" aria-hidden="true" /></span></label>)}
     </div></fieldset>
     {selected.map((event) => {
       const item = reflections[event.id] ?? {};

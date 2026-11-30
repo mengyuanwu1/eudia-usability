@@ -2,8 +2,8 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
     // The study web client reads and writes through authenticated callables.
-    // Only the Admin SDK may access run responses, append-only events,
-    // participant links, and quotas in this dedicated study project.
+    // Only the Admin SDK may access participant responses, append-only
+    // behavior events, and operational rate limits in this study project.
     match /{document=**} {
       allow read, write: if false;
     }

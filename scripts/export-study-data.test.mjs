@@ -2,26 +2,50 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { projectRun, SESSION_ORDER } from './export-study-data.mjs';
 
-const runPath = 'users/disposableAnonymousUid/studyRuns/web-pilot-v1';
+const runPath = 'users/disposableAnonymousUid';
 const paid = {
+  schemaVersion: 2,
   analysisRunId: '0123456789abcdef0123456789abcdef',
   analysisSchemaVersion: 1,
   protocolVersion: 1,
-  launchContext: {
+  startedAt: '2026-11-28T08:00:00Z',
+  completedAt: '2026-11-28T13:30:00Z',
+  participant: {
     source: 'prolific', prolificPid: 'A1B2C3D4E5F6G7H8I9J0K1L2',
-    verified: false,
+    demographics: {
+      ageRange: '25-34', gender: 'woman', country: 'United States',
+      education: 'bachelors', age: 'PRIVATE DEMOGRAPHIC',
+    },
   },
-  onboarding: { essay: 'PRIVATE ESSAY', domains: {}, goal: 'PRIVATE GOAL' },
-  calendarEvents: [{ id: 'one', title: 'PRIVATE CALENDAR', notes: 'PRIVATE NOTES' }],
+  onboarding: { essay: 'PRIVATE ESSAY', domains: {}, goal: 'PRIVATE GOAL',
+    calendarByDate: {
+      '2026-11-26': { events: [{ id: 'first', title: 'PRIVATE FIRST DAY' },
+        { id: 'second', title: 'PRIVATE SECOND EVENT' }],
+      savedAt: '2026-11-27T02:00:00Z' },
+      '2026-11-27': { events: [{ id: 'third', title: 'PRIVATE THIRD EVENT' }],
+        savedAt: '2026-11-28T02:00:00Z' },
+    },
+  },
+  calendarByDate: { '2026-11-25': { events: [
+    { id: 'outdated', title: 'PRIVATE TOP LEVEL DAY' },
+  ] } },
+  calendarEvents: [{ id: 'old', title: 'PRIVATE LEGACY CALENDAR',
+    start: '2026-11-27T12:00:00Z', notes: 'PRIVATE NOTES' }],
   sessions: {
     reflection_baseline: {
-      data: { reflection: 'PRIVATE REFLECTION', answer: 'PRIVATE RESPONSE' },
+      data: { day: '2026-11-27', reflection: 'PRIVATE REFLECTION',
+        answer: 'PRIVATE RESPONSE' },
       completedAt: '2026-11-28T12:00:00Z',
       survey: { helpful: 6, relevant: 5, clarity: 4, motivation: 3,
         comment: 'PRIVATE COMMENT' },
       surveySubmittedAt: '2026-11-28T12:02:00Z',
     },
   },
+  surveys: { postIntervention: { reflection_baseline: {
+    answers: { helpful: 7, relevant: 6, clarity: 5, motivation: 4,
+      comment: 'PRIVATE CANONICAL COMMENT' },
+    submittedAt: '2026-11-28T12:03:00Z',
+  } } },
 };
 const events = [{ id: 'event123', data: {
   name: 'activity_completed', recordedAt: '2026-11-28T12:00:00Z',
@@ -32,15 +56,33 @@ const events = [{ id: 'event123', data: {
 test('default paid export is joinable and contains only metadata and ratings', () => {
   const projected = projectRun(runPath, paid, events);
   assert.equal(projected.run.analysis_run_id, paid.analysisRunId);
+  assert.equal(projected.run.schema_version, 2);
+  assert.equal(projected.run.started_at, '2026-11-28T08:00:00.000Z');
+  assert.equal(projected.run.completed_at, '2026-11-28T13:30:00.000Z');
   assert.equal(projected.run.condition_order, 'baseline|active');
   assert.equal(projected.run.session_order, SESSION_ORDER.join('|'));
+  assert.equal(projected.run.participant_age_range, '25-34');
+  assert.equal(projected.run.participant_gender, 'woman');
+  assert.equal(projected.run.participant_country, 'United States');
+  assert.equal(projected.run.participant_education, 'bachelors');
+  assert.equal(projected.run.calendar_day_count, 2);
+  assert.equal(projected.run.calendar_dates, '2026-11-26|2026-11-27');
+  assert.equal(projected.run.calendar_event_count, 3);
+  assert.equal(projected.run.calendar_saved_at, '2026-11-28T02:00:00.000Z');
+  assert.deepEqual(projected.calendarDays.map((day) => [day.calendar_date,
+    day.event_count, day.date_source]), [
+    ['2026-11-26', 2, 'saved_date'],
+    ['2026-11-27', 1, 'saved_date'],
+  ]);
   assert.equal(projected.sessions[0].condition, 'baseline');
   assert.equal(projected.sessions[0].order_index, 0);
-  assert.equal(projected.sessions[0].helpful, 6);
+  assert.equal(projected.sessions[0].reflection_day, '2026-11-27');
+  assert.equal(projected.sessions[0].helpful, 7);
+  assert.equal(projected.sessions[0].survey_submitted_at, '2026-11-28T12:03:00.000Z');
   assert.equal(projected.events[0].session_key, 'reflection_baseline');
   assert.equal(projected.events[0].screen, '');
   const serialized = JSON.stringify(projected);
-  for (const secret of ['PRIVATE', paid.launchContext.prolificPid,
+  for (const secret of ['PRIVATE', paid.participant.prolificPid,
     'disposableAnonymousUid']) {
     assert.equal(serialized.includes(secret), false, `${secret} leaked`);
   }
@@ -49,11 +91,52 @@ test('default paid export is joinable and contains only metadata and ratings', (
 test('reflective responses appear only under explicit response option', () => {
   const projected = projectRun(runPath, paid, events, { includeResponses: true });
   assert.match(JSON.stringify(projected.responses), /PRIVATE ESSAY/);
-  assert.equal(JSON.stringify(projected.responses).includes(paid.launchContext.prolificPid), false);
+  assert.match(JSON.stringify(projected.responses), /PRIVATE FIRST DAY/);
+  assert.match(JSON.stringify(projected.responses), /PRIVATE DEMOGRAPHIC/);
+  assert.deepEqual(projected.responses.calendar_by_date,
+    paid.onboarding.calendarByDate);
+  assert.equal(JSON.stringify(projected.responses).includes(paid.participant.prolificPid), false);
+});
+
+test('demographic fields reject unapproved values and CSV formula text', () => {
+  const malformed = { ...paid, participant: { ...paid.participant,
+    demographics: {
+      ageRange: '21', gender: 'PRIVATE GENDER', country: '=HYPERLINK("bad")',
+      education: 'PRIVATE EDUCATION',
+    },
+  } };
+  const run = projectRun(runPath, malformed, events).run;
+  assert.equal(run.participant_age_range, '');
+  assert.equal(run.participant_gender, '');
+  assert.equal(run.participant_country, '');
+  assert.equal(run.participant_education, '');
+  assert.equal(JSON.stringify(run).includes('PRIVATE'), false);
+});
+
+test('Prolific link appears only under explicit link option', () => {
+  const normal = projectRun(runPath, paid, events);
+  const linked = projectRun(runPath, paid, events, { includeProlificLinks: true });
+  assert.equal('participantLink' in normal, false);
+  assert.deepEqual(linked.participantLink, {
+    prolificPid: paid.participant.prolificPid,
+  });
+});
+
+test('canonical preview source overrides old launch context', () => {
+  const conflicted = { ...paid, participant: { source: 'preview' },
+    launchContext: { source: 'prolific', prolificPid: paid.participant.prolificPid } };
+  assert.equal(projectRun(runPath, conflicted, events).excluded, 'preview');
+});
+
+test('participant details screen is retained as a safe event code', () => {
+  const result = projectRun(runPath, paid, [{ id: 'details1', data: {
+    name: 'study_screen_view', metadata: { screen: 'details' },
+  } }]);
+  assert.equal(result.events[0].screen, 'details');
 });
 
 test('preview and admin skip runs are excluded unless explicitly included', () => {
-  assert.equal(projectRun(runPath, { ...paid, launchContext: undefined }, events).excluded, 'preview');
+  assert.equal(projectRun(runPath, { ...paid, participant: { source: 'preview' } }, events).excluded, 'preview');
   assert.equal(projectRun(runPath, { ...paid, onboarding: {
     ...paid.onboarding, adminSkipped: true,
   } }, events).excluded, 'admin_skip');
@@ -63,15 +146,45 @@ test('preview and admin skip runs are excluded unless explicitly included', () =
 });
 
 test('legacy runs have a stable path-derived pseudonym and survey fallback', () => {
-  const legacy = { ...paid, analysisRunId: undefined, analysisSchemaVersion: undefined };
+  const legacy = { ...paid, analysisRunId: undefined, analysisSchemaVersion: undefined,
+    onboarding: { essay: 'PRIVATE ESSAY' }, calendarByDate: undefined,
+    surveys: undefined };
   const first = projectRun(runPath, legacy, events);
   const second = projectRun(runPath, legacy, events);
   assert.equal(first.run.analysis_id_source, 'derived_legacy');
   assert.equal(first.run.analysis_run_id, second.run.analysis_run_id);
   assert.equal(first.sessions[0].relevant, 5);
+  assert.equal(first.run.calendar_day_count, 1);
+  assert.equal(first.run.calendar_event_count, 1);
+  assert.equal(first.calendarDays[0].calendar_date, '2026-11-27');
+  assert.equal(first.calendarDays[0].date_source, 'legacy_reflection_day');
 });
 
-test('saved participant assignment drives exported order and comparative ratings', () => {
+test('legacy date falls back to UTC event date when reflection day is absent', () => {
+  const legacy = { ...paid, onboarding: { essay: 'PRIVATE ESSAY' },
+    calendarByDate: undefined,
+    sessions: { reflection_baseline: { ...paid.sessions.reflection_baseline,
+      data: { reflection: 'PRIVATE REFLECTION' } } } };
+  const result = projectRun(runPath, legacy, events);
+  assert.equal(result.calendarDays[0].calendar_date, '2026-11-27');
+  assert.equal(result.calendarDays[0].date_source, 'legacy_event_utc');
+  assert.equal(result.sessions[0].reflection_day, '');
+});
+
+test('dated calendar admin marker excludes run and private event text stays out', () => {
+  const marked = { ...paid, onboarding: { ...paid.onboarding,
+    calendarByDate: { '2026-11-27': {
+      events: [{ id: 'preview-admin-event', title: 'PRIVATE SYNTHETIC' }],
+      savedAt: '2026-11-28T02:00:00Z',
+    } },
+  } };
+  assert.equal(projectRun(runPath, marked, events).excluded, 'admin_skip');
+  const included = projectRun(runPath, marked, events, { includeAdminSkips: true });
+  assert.equal(included.calendarDays[0].admin_skipped, true);
+  assert.equal(JSON.stringify(included).includes('PRIVATE SYNTHETIC'), false);
+});
+
+test('saved participant assignment drives exported order and nested comparative ratings', () => {
   const exerciseOrder = ['challenge', 'reflection', 'philosophy'];
   const sessionOrder = exerciseOrder.flatMap((exercise) =>
     [`${exercise}_baseline`, `${exercise}_active`]);
@@ -92,11 +205,15 @@ test('saved participant assignment drives exported order and comparative ratings
       ...paid.sessions,
       challenge_baseline: { completedAt: '2026-11-28T11:00:00Z', data: {} },
     },
-    comparativeFeedback: {
-      submittedAt: '2026-11-28T13:00:00Z', preferredExercise: 'challenge',
-      preferredConditionByExercise: {
-        reflection: 'same', philosophy: 'baseline', challenge: 'active',
-      }, comment: 'PRIVATE COMPARATIVE COMMENT',
+    surveys: {
+      ...paid.surveys,
+      comparative: {
+        submittedAt: '2026-11-28T13:00:00Z',
+        answers: { preferredExercise: 'challenge',
+          preferredConditionByExercise: {
+            reflection: 'same', philosophy: 'baseline', challenge: 'active',
+          }, comment: 'PRIVATE COMPARATIVE COMMENT' },
+      },
     },
   };
   const result = projectRun(runPath, assigned, events);

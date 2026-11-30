@@ -34,6 +34,7 @@ export interface ParticipantProfile {
   goal?: string;
   currentSelf?: { essay: string; domains: DomainSummaries };
   quadrantGap?: { alignment: Record<Domain, number>; largestGap: string };
+  calendarByDate?: Record<string, CalendarDay>;
   adminSkipped?: true;
 }
 
@@ -43,7 +44,20 @@ export interface CalendarEvent {
   start: string;
   end: string;
   notes?: string;
+  dateKey?: string;
   adminSkipped?: true;
+}
+
+export interface CalendarDay {
+  events: CalendarEvent[];
+  savedAt: string;
+}
+
+export interface Demographics {
+  ageRange: string;
+  gender: string;
+  country: string;
+  education: string;
 }
 
 export interface SurveyAnswers {
@@ -110,16 +124,25 @@ export interface StudyState {
   protocolVersion: number;
   protocol: StudyProtocol;
   onboarding?: ParticipantProfile;
+  participant?: {
+    source: 'prolific' | 'preview';
+    prolificPid?: string;
+    demographics?: Demographics;
+  };
+  startedAt?: string;
+  completedAt?: string;
   calendarEvents: CalendarEvent[];
   sessions: Partial<Record<SessionKey, StudySession>>;
+  surveys?: {
+    postIntervention?: Partial<Record<SessionKey, { answers: SurveyAnswers; submittedAt: string }>>;
+    comparative?: { answers: ComparativeFeedbackInput; submittedAt: string };
+  };
   comparativeFeedback?: ComparativeFeedback;
   launchContext?: StoredLaunchContext;
 }
 
 export interface LaunchContext {
   prolificPid?: string;
-  studyId?: string;
-  sessionId?: string;
   source: 'prolific' | 'preview';
   error?: string;
 }
@@ -146,7 +169,7 @@ export type StudyEventName =
   | 'comparative_feedback_submitted';
 
 export interface StudyEventMetadata {
-  screen?: 'signin' | 'onboarding' | 'onboarding_intro' | 'onboarding_imagery' |
+  screen?: 'signin' | 'details' | 'onboarding' | 'onboarding_intro' | 'onboarding_imagery' |
     'onboarding_essay' | 'onboarding_domains' | 'onboarding_current_self' |
     'onboarding_quadrant_gap' | 'calendar' | 'session' | 'survey' | 'comparative' | 'complete';
   sessionKey?: SessionKey;
@@ -223,11 +246,6 @@ const backendMode =
 const STORAGE_KEY = 'eudia-study-web-v1';
 const LAUNCH_KEY = 'eudia-study-prolific-launch-v1';
 
-function launchValue(value: string | null): string | undefined {
-  const trimmed = value?.trim();
-  return trimmed && /^[A-Za-z0-9_-]{1,128}$/.test(trimmed) ? trimmed : undefined;
-}
-
 function validProlificPid(value: string | null): string | undefined {
   const trimmed = value?.trim();
   return trimmed && /^[A-Za-z0-9]{24}$/.test(trimmed) ? trimmed : undefined;
@@ -240,14 +258,8 @@ function captureLaunchContext(): LaunchContext {
   const hasQuery = names.some((name) => url.searchParams.has(name));
   if (hasQuery) {
     const prolificPid = validProlificPid(url.searchParams.get('PROLIFIC_PID'));
-    const studyId = launchValue(url.searchParams.get('STUDY_ID'));
-    const sessionId = launchValue(url.searchParams.get('SESSION_ID'));
-    const optionalIdsValid =
-      (!url.searchParams.has('STUDY_ID') || !!studyId) &&
-      (!url.searchParams.has('SESSION_ID') || !!sessionId);
-    const context: LaunchContext = prolificPid && optionalIdsValid
-      ? { prolificPid, ...(studyId ? { studyId } : {}),
-          ...(sessionId ? { sessionId } : {}), source: 'prolific' }
+    const context: LaunchContext = prolificPid
+      ? { prolificPid, source: 'prolific' }
       : { source: 'preview', error: 'Invalid Prolific participant link.' };
     if (context.source === 'prolific') {
       sessionStorage.setItem(LAUNCH_KEY, JSON.stringify(context));
@@ -267,8 +279,6 @@ function captureLaunchContext(): LaunchContext {
       );
       const context: LaunchContext = {
         prolificPid,
-        studyId: launchValue(typeof parsed.studyId === 'string' ? parsed.studyId : null),
-        sessionId: launchValue(typeof parsed.sessionId === 'string' ? parsed.sessionId : null),
         source: 'prolific',
       };
       if (prolificPid) return context;
@@ -287,9 +297,21 @@ export function getLaunchContext(): LaunchContext {
 const emptyState = (): StudyState => ({
   protocolVersion: 1,
   protocol: randomizedDemoProtocol(),
+  participant: {
+    source: launchContext.source,
+    ...(launchContext.prolificPid ? { prolificPid: launchContext.prolificPid } : {}),
+  },
+  startedAt: new Date().toISOString(),
   calendarEvents: [],
   sessions: {},
 });
+
+function savedCalendarDays(value: unknown): Record<string, CalendarDay> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
+  return Object.fromEntries(Object.entries(value).filter(([dateKey, day]) =>
+    /^\d{4}-\d{2}-\d{2}$/.test(dateKey) && day && typeof day === 'object' &&
+    !Array.isArray(day) && Array.isArray((day as CalendarDay).events)));
+}
 
 function demoState(): StudyState {
   try {
@@ -300,8 +322,12 @@ function demoState(): StudyState {
       protocolVersion: 1,
       protocol: parsed.protocol ?? fixedProtocol(),
       onboarding: parsed.onboarding,
+      participant: parsed.participant,
+      startedAt: parsed.startedAt,
+      completedAt: parsed.completedAt,
       calendarEvents: Array.isArray(parsed.calendarEvents) ? parsed.calendarEvents : [],
       sessions: parsed.sessions ?? {},
+      surveys: parsed.surveys,
       comparativeFeedback: parsed.comparativeFeedback,
       launchContext: parsed.launchContext,
     };
@@ -418,9 +444,16 @@ function cleanState(value: StudyState): StudyState {
   return {
     protocolVersion: 1,
     protocol: value.protocol ?? fixedProtocol(),
-    onboarding: value.onboarding,
+    onboarding: value.onboarding ? {
+      ...value.onboarding,
+      calendarByDate: savedCalendarDays(value.onboarding.calendarByDate),
+    } : undefined,
+    participant: value.participant,
+    startedAt: value.startedAt,
+    completedAt: value.completedAt,
     calendarEvents: Array.isArray(value.calendarEvents) ? value.calendarEvents : [],
     sessions: value.sessions ?? {},
+    surveys: value.surveys,
     comparativeFeedback: value.comparativeFeedback,
     launchContext: value.launchContext,
   };
@@ -448,13 +481,49 @@ export async function trackEvent(
 }
 
 export async function saveOnboarding(data: ParticipantProfile): Promise<StudyState> {
-  if (backendMode === 'demo') return saveDemoState({ ...demoState(), onboarding: data });
+  if (backendMode === 'demo') {
+    const state = demoState();
+    return saveDemoState({ ...state, onboarding: {
+      ...data, calendarByDate: state.onboarding?.calendarByDate ?? {},
+    } });
+  }
   return cleanState(await callStudy<StudyState>('studySaveOnboarding', { data }));
+}
+
+export async function saveDemographics(data: Demographics, prolificPid?: string): Promise<StudyState> {
+  if (backendMode === 'demo') {
+    const state = demoState();
+    return saveDemoState({ ...state, participant: {
+      source: state.participant?.source ?? 'preview',
+      ...(prolificPid ? { prolificPid } : state.participant?.prolificPid
+        ? { prolificPid: state.participant.prolificPid } : {}),
+      demographics: data,
+    } });
+  }
+  return cleanState(await callStudy<StudyState>('studySaveDemographics', { data, ...(prolificPid ? { prolificPid } : {}) }));
 }
 
 export async function saveCalendarEvents(events: CalendarEvent[]): Promise<StudyState> {
   if (backendMode === 'demo') return saveDemoState({ ...demoState(), calendarEvents: events });
   return cleanState(await callStudy<StudyState>('studySaveCalendarEvents', { events }));
+}
+
+export async function saveCalendarDate(dateKey: string, events: CalendarEvent[]): Promise<StudyState> {
+  if (backendMode === 'demo') {
+    const state = demoState();
+    if (!state.onboarding) throw new Error('Finish onboarding first.');
+    return saveDemoState({
+      ...state,
+      onboarding: {
+        ...state.onboarding,
+        calendarByDate: {
+          ...state.onboarding.calendarByDate,
+          [dateKey]: { events, savedAt: new Date().toISOString() },
+        },
+      },
+    });
+  }
+  return cleanState(await callStudy<StudyState>('studySaveCalendarDate', { dateKey, events }));
 }
 
 export async function saveSession(key: SessionKey, data: unknown): Promise<StudyState> {
@@ -477,11 +546,19 @@ export async function saveSurvey(key: SessionKey, answers: SurveyAnswers): Promi
     const state = demoState();
     const session = state.sessions[key];
     if (!session) throw new Error('Finish the session before its survey.');
+    const submittedAt = new Date().toISOString();
     return saveDemoState({
       ...state,
+      surveys: {
+        ...state.surveys,
+        postIntervention: {
+          ...state.surveys?.postIntervention,
+          [key]: { answers, submittedAt },
+        },
+      },
       sessions: {
         ...state.sessions,
-        [key]: { ...session, survey: answers, surveySubmittedAt: new Date().toISOString() },
+        [key]: { ...session, survey: answers, surveySubmittedAt: submittedAt },
       },
     });
   }
@@ -495,7 +572,13 @@ export async function saveComparativeFeedback(data: ComparativeFeedbackInput): P
       throw new Error('Finish all six check-ins before comparative feedback.');
     }
     if (state.comparativeFeedback) return state;
-    return saveDemoState({ ...state, comparativeFeedback: { ...data, submittedAt: new Date().toISOString() } });
+    const submittedAt = new Date().toISOString();
+    return saveDemoState({
+      ...state,
+      comparativeFeedback: { ...data, submittedAt },
+      completedAt: submittedAt,
+      surveys: { ...state.surveys, comparative: { answers: data, submittedAt } },
+    });
   }
   return cleanState(await callStudy<StudyState>('studySaveComparativeFeedback', { data }));
 }

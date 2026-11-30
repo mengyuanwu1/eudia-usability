@@ -4,19 +4,20 @@ Standalone, mobile-style web study. GitHub Pages hosts the interface; a dedicate
 
 ## Study path
 
-1. **Onboarding:** Best Possible Self (typed or transcribed audio), Current Realistic Self, ACT four-domain values bullseye, then yesterday's calendar.
+1. **Participant details and onboarding:** Age range, gender, country, and education, followed by Best Possible Self (typed or transcribed audio), Current Realistic Self, ACT four-domain values bullseye, then a calendar day selected by date.
 2. **Eudaimonic Exercises 1–3:** Reflection, philosophical conversation, and five-minute challenge. Each has a baseline followed by an active version; a four-item synthetic survey follows each of the six activities. The exercise types are randomly ordered once per participant, then saved with the run. Admin preview keeps Reflection → Philosophy → Challenge.
 3. **Comparative feedback:** Choose the more helpful condition for each exercise and the exercise you would repeat.
 
-Reflection uses yesterday's saved calendar in both conditions. The philosophy baseline asks three fixed questions; the active condition recommends a philosopher, presents a short educational card, and starts a personalized conversation. The challenge baseline is a brief self-guided values choice point inspired by the exercise described in [Amo and Lieder's InsightApp evaluation](https://mental.jmir.org/2025/1/e57201/); the active condition suggests a personalized five-minute action from the participant's goal and situation.
+Each reflection condition can reuse a saved calendar date or select a new date and add events. The philosophy baseline asks three fixed questions; the active condition recommends a philosopher, presents a short educational card, and starts a personalized conversation. The challenge baseline is a brief self-guided values choice point inspired by the exercise described in [Amo and Lieder's InsightApp evaluation](https://mental.jmir.org/2025/1/e57201/); the active condition suggests a personalized five-minute action from the participant's goal and situation.
 
 ## Firebase project and data
 
 Production config points to **`eudia-usability-study-2026`**, separate from the mobile app's Firebase project. Firestore is in `us-central1`. Browser access to Firestore is denied; authenticated Cloud Functions validate and save data through the Admin SDK.
 
-- `users/{anonymousUid}/studyRuns/web-pilot-v1`: protocol assignment, onboarding, calendar, session responses, six surveys, comparative feedback, and text-free analysis summaries.
-- `users/{anonymousUid}/studyRuns/web-pilot-v1/events/{eventId}`: timestamped, append-only behavior events. Events include screen/session/outcome/timing metadata, never essay, calendar title, chat text, or survey comment.
-- `studyParticipantLinks/{analysisRunId}`: separate Prolific IDs and their pseudonymous run ID. URL IDs are unverified launch parameters, not eligibility proof.
+- `users/{authUid}`: one study document with `schemaVersion: 2`, random `analysisRunId`, `startedAt`, `completedAt`, protocol assignment/permutation, and `participant` metadata (source, Prolific PID, demographics). The URL PID is an unverified launch parameter, not eligibility proof.
+- `users/{authUid}.onboarding.calendarByDate[YYYY-MM-DD]`: each selected date has `{events, savedAt}`. Onboarding also stores the Best Possible Self, Current Realistic Self, and ACT values gap.
+- `users/{authUid}.sessions[sessionKey]`: six activity responses and completion times. `users/{authUid}.surveys.postIntervention[sessionKey]` stores each check-in as `{answers, submittedAt}`; `surveys.comparative` stores final comparative feedback in the same form.
+- `users/{authUid}/events/{eventId}`: timestamped, append-only behavior events. Events include screen/session/outcome/timing metadata, never essay, calendar title, chat text, or survey comment.
 - `studyEventQuota` and `studyAdminLoginLimits`: operational rate limits.
 
 The browser sends a Best Possible Self recording to a short-lived transcription call, inserts its transcript for review, and does not store raw audio. Writing, calendar titles, and conversation text remain in the response record, so access to Firebase and full-response exports should be restricted to the study team.
@@ -56,12 +57,12 @@ Run from a machine with Google application-default credentials authorized for th
 node scripts/export-study-data.mjs --project eudia-usability-study-2026 --out ./private-export
 ```
 
-The default export writes joinable CSV and JSONL files for runs, sessions, behavior events, and comparative feedback. It includes assignment and order, timestamps, ratings, and four alignment scores; it excludes preview/admin-skip runs, Prolific IDs, response text, and comments. The generated directory and files are private and should remain outside Git. Use `--include-preview` or `--include-admin-skips` for testing data. `--include-responses` writes reflective text to a separate JSONL file; `--include-prolific-links` writes the separate participant mapping. Treat both optional outputs as sensitive.
+The default export writes joinable CSV and JSONL files for runs, calendar days, sessions, behavior events, and comparative feedback. It includes assignment and order, study start/end times, dates and event counts per saved calendar day, each reflection session's selected day, ratings, four alignment scores, and the four participant detail fields (`participant_age_range`, `participant_gender`, `participant_country`, `participant_education`). These fields are checked against the form's choices or, for the free-text country, a constrained text pattern. It excludes preview/admin-skip runs, Prolific IDs, response text, event titles, and comments. Review free-text countries before sharing data outside the study team. The generated directory and files are private and should remain outside Git. Use `--include-preview` or `--include-admin-skips` for testing data. `--include-responses` writes reflective text and raw demographics to a separate JSONL file; `--include-prolific-links` writes a separate PID mapping from the restricted user document. Treat both optional outputs as sensitive.
 
 Vertex AI can analyze a de-identified export or BigQuery table. Firestore remains the source of record; no Vertex logging is required for the study to capture behavior.
 
 ## Prolific and deployment
 
-Use the [GitHub Pages site](https://mengyuanwu1.github.io/eudia-usability/) as an external study URL and select Prolific's URL parameters. The app captures `PROLIFIC_PID`, `STUDY_ID`, and `SESSION_ID`, then removes them from the address bar. Set `VITE_PROLIFIC_COMPLETION_URL` to the study-specific completion URL before recruiting; the return link appears only after comparative feedback is saved. Prolific's [integration guidance](https://researcher-help.prolific.com/en/articles/445178-what-survey-experimental-software-is-compatible-with-prolific) covers anonymous access and completion URLs.
+Use the [GitHub Pages site](https://mengyuanwu1.github.io/eudia-usability/) as an external study URL and select Prolific's URL parameters. The app reads `PROLIFIC_PID`, tolerates `STUDY_ID` and `SESSION_ID`, then removes them from the address bar. Only the PID is saved to Firestore. Set `VITE_PROLIFIC_COMPLETION_URL` to the study-specific completion URL before recruiting; the return link appears only after comparative feedback is saved. Prolific's [integration guidance](https://researcher-help.prolific.com/en/articles/445178-what-survey-experimental-software-is-compatible-with-prolific) covers anonymous access and completion URLs.
 
 Vite uses `/eudia-usability/` as its base path. `.github/workflows/pages.yml` builds and deploys on pushes to `main`. Finalize consent, survey items, research copy, completion URL, and compensation timing before participant recruitment.

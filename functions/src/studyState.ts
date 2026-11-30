@@ -6,6 +6,9 @@ import {
   buildProtocol, summarizeSession,
   type Intervention, type SessionAnalysis, type SessionKey, type StudyProtocol,
 } from './studyAnalysis';
+import {
+  isCalendarDateKey, MAX_CALENDAR_DAYS, MAX_EVENTS_PER_DAY, reflectionUsesDate,
+} from './studyCalendar';
 
 const REGION = 'us-central1';
 const RUN_ID = PROTOCOL.id;
@@ -26,7 +29,7 @@ const EVENT_NAMES = [
 ] as const;
 type StudyEventName = (typeof EVENT_NAMES)[number];
 const SCREEN_NAMES = [
-  'signin', 'onboarding', 'onboarding_intro', 'onboarding_imagery',
+  'signin', 'details', 'onboarding', 'onboarding_intro', 'onboarding_imagery',
   'onboarding_essay', 'onboarding_domains', 'onboarding_current_self',
   'onboarding_quadrant_gap', 'calendar', 'session',
   'survey', 'comparative', 'complete',
@@ -59,7 +62,13 @@ interface CalendarEvent {
   start: string;
   end: string;
   notes?: string;
+  dateKey?: string;
   adminSkipped?: true;
+}
+
+interface CalendarDay {
+  events: CalendarEvent[];
+  savedAt: string;
 }
 
 interface SurveyAnswers {
@@ -68,6 +77,29 @@ interface SurveyAnswers {
   clarity: number;
   motivation: number;
   comment?: string;
+}
+
+interface Demographics {
+  ageRange: string;
+  gender: string;
+  country: string;
+  education: string;
+}
+
+interface Participant {
+  source: 'prolific' | 'preview';
+  prolificPid?: string;
+  demographics?: Demographics;
+}
+
+interface SubmittedSurvey<T> {
+  answers: T;
+  submittedAt: string;
+}
+
+interface StudySurveys {
+  postIntervention: Partial<Record<SessionKey, SubmittedSurvey<SurveyAnswers>>>;
+  comparative?: SubmittedSurvey<ComparativeFeedbackInput>;
 }
 
 interface ComparativeFeedback {
@@ -90,17 +122,20 @@ interface Session {
 interface StudyState {
   protocolVersion: 1;
   protocol: StudyProtocol;
+  participant?: Participant;
+  startedAt?: string;
+  completedAt?: string;
   onboarding?: Profile;
   calendarEvents: CalendarEvent[];
+  calendarByDate: Record<string, CalendarDay>;
   sessions: Partial<Record<SessionKey, Session>>;
+  surveys: StudySurveys;
   comparativeFeedback?: ComparativeFeedback;
   launchContext?: StoredLaunchContext;
 }
 
 interface StoredLaunchContext {
   prolificPid?: string;
-  studyId?: string;
-  sessionId?: string;
   source: 'prolific';
   verified: false;
   capturedAt: string;
@@ -144,12 +179,7 @@ function rejectAdminPaidRun(request: CallableRequest<unknown>, state: StudyState
 }
 
 function runRef(uid: string): admin.firestore.DocumentReference {
-  return admin.firestore().collection('users').doc(uid)
-    .collection('studyRuns').doc(RUN_ID);
-}
-
-function participantLinkRef(analysisRunId: string): admin.firestore.DocumentReference {
-  return admin.firestore().collection('studyParticipantLinks').doc(analysisRunId);
+  return admin.firestore().collection('users').doc(uid);
 }
 
 function analysisMetadata(data: admin.firestore.DocumentData | undefined): {
@@ -164,6 +194,9 @@ function analysisMetadata(data: admin.firestore.DocumentData | undefined): {
   const id = existing ?? randomBytes(16).toString('hex');
   const patch: Record<string, unknown> = {};
   if (!existing) patch['analysisRunId'] = id;
+  if (data?.['schemaVersion'] === undefined) {
+    patch['schemaVersion'] = 2;
+  }
   if (data?.['analysisSchemaVersion'] === undefined) {
     patch['analysisSchemaVersion'] = ANALYSIS_SCHEMA_VERSION;
   }
@@ -172,7 +205,11 @@ function analysisMetadata(data: admin.firestore.DocumentData | undefined): {
 }
 
 function emptyState(): StudyState {
-  return { protocolVersion: 1, protocol: PROTOCOL, calendarEvents: [], sessions: {} };
+  return {
+    protocolVersion: 1, protocol: PROTOCOL,
+    calendarEvents: [], calendarByDate: {}, sessions: {},
+    surveys: { postIntervention: {} },
+  };
 }
 
 function protocolFrom(data: admin.firestore.DocumentData | undefined): StudyProtocol {
@@ -208,74 +245,112 @@ function randomizedExercises(): Intervention[] {
   return order;
 }
 
+function timestampIso(value: unknown): string {
+  if (typeof value === 'string' && Number.isFinite(Date.parse(value))) {
+    return new Date(value).toISOString();
+  }
+  if (value && typeof value === 'object' && 'toDate' in value &&
+    typeof value.toDate === 'function') {
+    return (value.toDate() as Date).toISOString();
+  }
+  return '';
+}
+
 function stateFrom(data: admin.firestore.DocumentData | undefined): StudyState {
   if (!data) return emptyState();
+  const onboarding = data['onboarding'] as Profile | undefined;
+  const canonicalSurveys = asRecord(data['surveys']);
+  const postIntervention = asRecord(canonicalSurveys['postIntervention']);
+  const rawSessions = asRecord(data['sessions']);
+  const sessions = { ...rawSessions } as StudyState['sessions'];
+  const normalizedPost = {} as StudySurveys['postIntervention'];
+  for (const key of SESSION_ORDER) {
+    const session = sessions[key];
+    const storedSurvey = asRecord(postIntervention[key]);
+    const canonical = storedSurvey['answers'] &&
+      typeof storedSurvey['submittedAt'] === 'string'
+      ? { answers: storedSurvey['answers'] as SurveyAnswers,
+        submittedAt: storedSurvey['submittedAt'] } : undefined;
+    const legacy = session?.survey && session.surveySubmittedAt
+      ? { answers: session.survey, submittedAt: session.surveySubmittedAt } : undefined;
+    const survey = canonical ?? legacy;
+    if (survey) normalizedPost[key] = survey;
+    if (session && survey) {
+      sessions[key] = {
+        ...session,
+        survey: survey.answers,
+        surveySubmittedAt: survey.submittedAt,
+      };
+    }
+  }
+  const canonicalComparative = asRecord(canonicalSurveys['comparative']);
+  const canonicalComparativeSurvey = canonicalComparative['answers'] &&
+    typeof canonicalComparative['submittedAt'] === 'string'
+    ? { answers: canonicalComparative['answers'] as ComparativeFeedbackInput,
+      submittedAt: canonicalComparative['submittedAt'] } : undefined;
+  const legacyComparative = data['comparativeFeedback'] as ComparativeFeedback | undefined;
+  const comparativeSurvey = canonicalComparativeSurvey ??
+    (legacyComparative ? {
+      answers: { ...legacyComparative, submittedAt: undefined } as ComparativeFeedbackInput,
+      submittedAt: legacyComparative.submittedAt,
+    } : undefined);
+  const comparativeFeedback = comparativeSurvey
+    ? { ...comparativeSurvey.answers, submittedAt: comparativeSurvey.submittedAt }
+    : undefined;
+  const rawParticipant = asRecord(data['participant']);
+  const participant: Participant | undefined =
+    rawParticipant['source'] === 'prolific' || rawParticipant['source'] === 'preview'
+      ? rawParticipant as unknown as Participant : undefined;
+  const startedAt = timestampIso(data['startedAt']) || timestampIso(data['createdAt']);
+  const completedAt = timestampIso(data['completedAt']) ||
+    legacyComparative?.submittedAt;
+  const prolificPid = participant?.prolificPid;
+  const launchContext = participant?.source === 'prolific' &&
+    typeof prolificPid === 'string'
+    ? {
+      source: 'prolific' as const,
+      prolificPid,
+      verified: false as const,
+      capturedAt: startedAt || new Date().toISOString(),
+    }
+    : data['launchContext'] as StoredLaunchContext | undefined;
   return {
     protocolVersion: 1,
     protocol: protocolFrom(data),
-    onboarding: data['onboarding'] as Profile | undefined,
+    participant,
+    ...(startedAt ? { startedAt } : {}),
+    ...(completedAt ? { completedAt } : {}),
+    onboarding,
     calendarEvents: Array.isArray(data['calendarEvents'])
       ? data['calendarEvents'] as CalendarEvent[] : [],
-    sessions: data['sessions'] && typeof data['sessions'] === 'object'
-      ? data['sessions'] as StudyState['sessions'] : {},
-    comparativeFeedback: data['comparativeFeedback'] as ComparativeFeedback | undefined,
-    launchContext: data['launchContext'] as StoredLaunchContext | undefined,
+    calendarByDate: asRecord(asRecord(onboarding)['calendarByDate']) as Record<string, CalendarDay>,
+    sessions,
+    surveys: {
+      postIntervention: normalizedPost,
+      ...(comparativeSurvey ? { comparative: comparativeSurvey } : {}),
+    },
+    comparativeFeedback,
+    launchContext,
   };
 }
 
 async function stateFromSnapshot(
-  tx: admin.firestore.Transaction,
-  uid: string,
+  _tx: admin.firestore.Transaction,
+  _uid: string,
   snap: admin.firestore.DocumentSnapshot,
 ): Promise<StudyState> {
-  const state = stateFrom(snap.data());
-  // New paid runs keep participant identifiers in a separate server-only
-  // document. Legacy runs with embedded IDs remain readable without migration.
-  if (state.launchContext?.source !== 'prolific' || state.launchContext.prolificPid) {
-    return state;
-  }
-  const analysisRunId = snap.data()?.['analysisRunId'];
-  if (typeof analysisRunId !== 'string') {
-    throw new HttpsError('internal', 'Participant link is unavailable.');
-  }
-  const link = await tx.get(participantLinkRef(analysisRunId));
-  const identity = link.data();
-  if (identity?.['uid'] !== uid || typeof identity?.['prolificPid'] !== 'string' ||
-    !/^[A-Za-z0-9]{24}$/.test(identity['prolificPid'])) {
-    throw new HttpsError('internal', 'Participant link is unavailable.');
-  }
-  return {
-    ...state,
-    launchContext: {
-      ...state.launchContext,
-      prolificPid: identity['prolificPid'],
-      ...(typeof identity['studyId'] === 'string' ? { studyId: identity['studyId'] } : {}),
-      ...(typeof identity['sessionId'] === 'string' ? { sessionId: identity['sessionId'] } : {}),
-    },
-  };
+  return stateFrom(snap.data());
 }
 
 function parseLaunchContext(value: unknown): StoredLaunchContext | null {
   const raw = asRecord(value);
   if (raw['source'] !== 'prolific') return null;
-  const id = (name: 'prolificPid' | 'studyId' | 'sessionId'): string | undefined => {
-    const input = raw[name];
-    if (input === undefined || input === null || input === '') return undefined;
-    if (typeof input !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(input)) {
-      throw new HttpsError('invalid-argument', `Invalid ${name} launch parameter.`);
-    }
-    return input;
-  };
-  const prolificPid = id('prolificPid');
-  const studyId = id('studyId');
-  const sessionId = id('sessionId');
-  if (!prolificPid || !/^[A-Za-z0-9]{24}$/.test(prolificPid)) {
+  const prolificPid = raw['prolificPid'];
+  if (typeof prolificPid !== 'string' || !/^[A-Za-z0-9]{24}$/.test(prolificPid)) {
     throw new HttpsError('invalid-argument', 'A valid Prolific participant ID is required.');
   }
   return {
-    ...(prolificPid ? { prolificPid } : {}),
-    ...(studyId ? { studyId } : {}),
-    ...(sessionId ? { sessionId } : {}),
+    prolificPid,
     source: 'prolific',
     verified: false,
     capturedAt: new Date().toISOString(),
@@ -352,6 +427,36 @@ function asRecord(value: unknown): Record<string, unknown> {
     ? value as Record<string, unknown> : {};
 }
 
+function plainRecord(value: unknown): value is Record<string, unknown> {
+  return !!value && typeof value === 'object' && !Array.isArray(value) &&
+    (Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null);
+}
+
+function mergedForSize(base: unknown, patch: unknown): unknown {
+  if (!plainRecord(base) || !plainRecord(patch)) return patch;
+  const next: Record<string, unknown> = { ...base };
+  for (const [key, value] of Object.entries(patch)) {
+    next[key] = mergedForSize(base[key], value);
+  }
+  return next;
+}
+
+export function ensureDocumentCapacity(
+  current: admin.firestore.DocumentData | undefined,
+  patch: Record<string, unknown>,
+): void {
+  let bytes: number;
+  try {
+    bytes = Buffer.byteLength(JSON.stringify(mergedForSize(current ?? {}, patch)), 'utf8');
+  } catch {
+    throw new HttpsError('invalid-argument', 'Study response could not be saved.');
+  }
+  if (bytes > 800 * 1024) {
+    throw new HttpsError('resource-exhausted',
+      'Study record is full. Shorten a response or use fewer calendar notes.');
+  }
+}
+
 function cleanText(value: unknown, max: number, name: string): string {
   if (typeof value !== 'string') {
     throw new HttpsError('invalid-argument', `${name} must be text.`);
@@ -361,6 +466,33 @@ function cleanText(value: unknown, max: number, name: string): string {
     throw new HttpsError('invalid-argument', `${name} is too long.`);
   }
   return text;
+}
+
+export function parseDemographics(value: unknown): Demographics {
+  const raw = asRecord(value);
+  const selected = (field: keyof Omit<Demographics, 'country'>,
+    choices: readonly string[]): string => {
+    const answer = cleanText(raw[field], 80, field);
+    if (!choices.includes(answer)) {
+      throw new HttpsError('invalid-argument', `Choose a valid ${field} response.`);
+    }
+    return answer;
+  };
+  const country = cleanText(raw['country'], 80, 'country');
+  if (!country) throw new HttpsError('invalid-argument', 'Country is required.');
+  return {
+    ageRange: selected('ageRange', [
+      '18-24', '25-34', '35-44', '45-54', '55-64', '65+', 'prefer_not_to_say',
+    ]),
+    gender: selected('gender', [
+      'woman', 'man', 'nonbinary', 'another_identity', 'prefer_not_to_say',
+    ]),
+    country,
+    education: selected('education', [
+      'high_school_or_less', 'some_college', 'bachelors', 'masters',
+      'doctorate', 'other', 'prefer_not_to_say',
+    ]),
+  };
 }
 
 function parseProfile(value: unknown): Profile {
@@ -420,9 +552,10 @@ function parseProfile(value: unknown): Profile {
     ...(raw['adminSkipped'] === true ? { adminSkipped: true as const } : {}) };
 }
 
-function parseCalendarEvents(value: unknown): CalendarEvent[] {
-  if (!Array.isArray(value) || value.length > 50) {
-    throw new HttpsError('invalid-argument', 'Calendar must contain at most 50 events.');
+export function parseCalendarEvents(value: unknown, selectedDateKey?: string): CalendarEvent[] {
+  const maximum = selectedDateKey ? MAX_EVENTS_PER_DAY : 50;
+  if (!Array.isArray(value) || value.length > maximum) {
+    throw new HttpsError('invalid-argument', `Calendar must contain at most ${maximum} events.`);
   }
   const ids = new Set<string>();
   return value.map((item, index) => {
@@ -432,6 +565,14 @@ function parseCalendarEvents(value: unknown): CalendarEvent[] {
     const start = cleanText(raw['start'], 50, `Event ${index + 1} start`);
     const end = cleanText(raw['end'], 50, `Event ${index + 1} end`);
     const notes = cleanText(raw['notes'] ?? '', 1000, `Event ${index + 1} notes`);
+    const dateKey = raw['dateKey'];
+    if (selectedDateKey && dateKey !== selectedDateKey) {
+      throw new HttpsError('invalid-argument',
+        `Event ${index + 1} must belong to ${selectedDateKey}.`);
+    }
+    if (dateKey !== undefined && !isCalendarDateKey(dateKey)) {
+      throw new HttpsError('invalid-argument', `Event ${index + 1} has invalid local date.`);
+    }
     if (raw['adminSkipped'] !== undefined && typeof raw['adminSkipped'] !== 'boolean') {
       throw new HttpsError('invalid-argument', `Event ${index + 1} has invalid admin skip marker.`);
     }
@@ -446,6 +587,7 @@ function parseCalendarEvents(value: unknown): CalendarEvent[] {
     }
     return { id, title, start: new Date(startMs).toISOString(),
       end: new Date(endMs).toISOString(), ...(notes ? { notes } : {}),
+      ...(dateKey ? { dateKey } : {}),
       ...(raw['adminSkipped'] === true ? { adminSkipped: true as const } : {}) };
   });
 }
@@ -533,9 +675,7 @@ export const studyGetState = onCall({ region: REGION }, async (request) => {
       const state = await stateFromSnapshot(tx, uid, snap);
       rejectAdminPaidRun(request, state);
       if (state.launchContext && launchContext && (
-        state.launchContext.prolificPid !== launchContext.prolificPid ||
-        state.launchContext.studyId !== launchContext.studyId ||
-        state.launchContext.sessionId !== launchContext.sessionId
+        state.launchContext.prolificPid !== launchContext.prolificPid
       )) {
         throw new HttpsError('failed-precondition',
           'This browser has a different participant session. Use a separate browser profile.');
@@ -552,31 +692,76 @@ export const studyGetState = onCall({ region: REGION }, async (request) => {
     const protocol = isStudyAdmin(request)
       ? buildProtocol(EXERCISES, 'fixed_admin')
       : buildProtocol(randomizedExercises(), 'randomized');
-    const state = { ...emptyState(), protocol, ...(launchContext ? { launchContext } : {}) };
-    if (launchContext) {
-      tx.create(participantLinkRef(analysisRunId), {
-        uid,
-        prolificPid: launchContext.prolificPid,
-        ...(launchContext.studyId ? { studyId: launchContext.studyId } : {}),
-        ...(launchContext.sessionId ? { sessionId: launchContext.sessionId } : {}),
-        verified: false,
-        capturedAt: launchContext.capturedAt,
-        createdAt: admin.firestore.FieldValue.serverTimestamp(),
-      });
-    }
-    tx.set(ref, {
-      ...state,
+    const participant: Participant = launchContext
+      ? { source: 'prolific', prolificPid: launchContext.prolificPid }
+      : { source: 'preview' };
+    const state = { ...emptyState(), protocol, participant,
+      startedAt: new Date().toISOString(),
       ...(launchContext ? { launchContext: {
-        source: 'prolific', verified: false, capturedAt: launchContext.capturedAt,
-      } } : {}),
-      analysisRunId,
+        source: 'prolific' as const, prolificPid: launchContext.prolificPid,
+        verified: false as const, capturedAt: launchContext.capturedAt,
+      } } : {}) };
+    tx.create(ref, {
+      schemaVersion: 2,
       analysisSchemaVersion: ANALYSIS_SCHEMA_VERSION,
+      analysisRunId,
       protocol,
+      participant,
+      startedAt: admin.firestore.FieldValue.serverTimestamp(),
+      sessions: {},
+      surveys: { postIntervention: {} },
       sessionAnalysis: {},
-      createdAt: admin.firestore.FieldValue.serverTimestamp(),
       updatedAt: admin.firestore.FieldValue.serverTimestamp(),
     });
     return state;
+  });
+});
+
+export const studySaveDemographics = onCall({ region: REGION }, async (request) => {
+  const uid = uidOrThrow(request);
+  const raw = asRecord(request.data);
+  const demographics = parseDemographics(raw['data']);
+  const providedPid = raw['prolificPid'];
+  if (providedPid !== undefined &&
+    (typeof providedPid !== 'string' || !/^[A-Za-z0-9]{24}$/.test(providedPid))) {
+    throw new HttpsError('invalid-argument', 'Invalid Prolific participant ID.');
+  }
+  const ref = runRef(uid);
+  return admin.firestore().runTransaction(async (tx) => {
+    const snap = await tx.get(ref);
+    if (!snap.exists) throw new HttpsError('failed-precondition', 'Open the study first.');
+    const state = await stateFromSnapshot(tx, uid, snap);
+    rejectAdminPaidRun(request, state);
+    if (isStudyAdmin(request) && providedPid) {
+      throw new HttpsError('permission-denied', 'Admin preview cannot attach a participant ID.');
+    }
+    if (Object.keys(state.sessions).length) {
+      throw new HttpsError('failed-precondition',
+        'Participant details are locked after the first activity.');
+    }
+    const existing = state.participant ?? {
+      source: state.launchContext ? 'prolific' as const : 'preview' as const,
+      ...(state.launchContext?.prolificPid
+        ? { prolificPid: state.launchContext.prolificPid } : {}),
+    };
+    if (providedPid && existing.prolificPid && providedPid !== existing.prolificPid) {
+      throw new HttpsError('failed-precondition',
+        'This participant ID differs from the one already saved.');
+    }
+    const participant: Participant = {
+      ...existing,
+      ...(providedPid ? { prolificPid: providedPid } : {}),
+      demographics,
+    };
+    if (JSON.stringify(participant) === JSON.stringify(state.participant)) return state;
+    const patch = {
+      participant,
+      ...analysisMetadata(snap.data()).patch,
+      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+    };
+    ensureDocumentCapacity(snap.data(), patch);
+    tx.set(ref, patch, { merge: true });
+    return { ...state, participant };
   });
 });
 
@@ -635,6 +820,10 @@ export const studySaveOnboarding = onCall({ region: REGION }, async (request) =>
     const snap = await tx.get(ref);
     const state = await stateFromSnapshot(tx, uid, snap);
     rejectAdminPaidRun(request, state);
+    if (!isStudyAdmin(request) && state.protocol.assignmentStrategy !== 'legacy_fixed' &&
+      !state.participant?.demographics) {
+      throw new HttpsError('failed-precondition', 'Complete participant details first.');
+    }
     if (state.protocol.assignmentStrategy !== 'legacy_fixed' &&
       (!profile.currentSelf || !profile.quadrantGap)) {
       throw new HttpsError('invalid-argument',
@@ -646,13 +835,16 @@ export const studySaveOnboarding = onCall({ region: REGION }, async (request) =>
     if (Object.keys(state.sessions).length) {
       throw new HttpsError('failed-precondition', 'Onboarding is locked after the first session.');
     }
-    const next = { ...state, onboarding: profile };
-    tx.set(ref, {
-      onboarding: profile,
+    const storedOnboarding = { ...profile, calendarByDate: state.calendarByDate };
+    const next = { ...state, onboarding: storedOnboarding };
+    const patch = {
+      onboarding: storedOnboarding,
       onboardingSavedAt: admin.firestore.FieldValue.serverTimestamp(),
       ...analysisMetadata(snap.data()).patch,
       updatedAt: admin.firestore.FieldValue.serverTimestamp(),
-    }, { merge: true });
+    };
+    ensureDocumentCapacity(snap.data(), patch);
+    tx.set(ref, patch, { merge: true });
     return next;
   });
 });
@@ -664,6 +856,9 @@ export const studySaveCalendarEvents = onCall({ region: REGION }, async (request
   return admin.firestore().runTransaction(async (tx) => {
     const snap = await tx.get(ref);
     const state = await stateFromSnapshot(tx, uid, snap);
+    if (snap.data()?.['schemaVersion'] === 2) {
+      throw new HttpsError('failed-precondition', 'Save a dated calendar day instead.');
+    }
     rejectAdminPaidRun(request, state);
     if (events.some((event) => event.adminSkipped || event.id.startsWith('preview-admin-'))) {
       requirePreviewAdmin(request, state);
@@ -675,12 +870,60 @@ export const studySaveCalendarEvents = onCall({ region: REGION }, async (request
       throw new HttpsError('failed-precondition', 'Calendar is locked after the first session.');
     }
     const next = { ...state, calendarEvents: events };
-    tx.set(ref, {
+    const patch = {
       calendarEvents: events,
       calendarSavedAt: admin.firestore.FieldValue.serverTimestamp(),
       ...analysisMetadata(snap.data()).patch,
       updatedAt: admin.firestore.FieldValue.serverTimestamp(),
-    }, { merge: true });
+    };
+    ensureDocumentCapacity(snap.data(), patch);
+    tx.set(ref, patch, { merge: true });
+    return next;
+  });
+});
+
+export const studySaveCalendarDate = onCall({ region: REGION }, async (request) => {
+  const uid = uidOrThrow(request);
+  const raw = asRecord(request.data);
+  const dateKey = raw['dateKey'];
+  if (!isCalendarDateKey(dateKey)) {
+    throw new HttpsError('invalid-argument', 'Choose a valid calendar date.');
+  }
+  const events = parseCalendarEvents(raw['events'], dateKey);
+  if (!events.length) {
+    throw new HttpsError('invalid-argument', 'Add at least one calendar event.');
+  }
+  const ref = runRef(uid);
+  return admin.firestore().runTransaction(async (tx) => {
+    const snap = await tx.get(ref);
+    const state = await stateFromSnapshot(tx, uid, snap);
+    rejectAdminPaidRun(request, state);
+    if (!state.onboarding) {
+      throw new HttpsError('failed-precondition', 'Finish onboarding first.');
+    }
+    if (events.some((event) => event.adminSkipped || event.id.startsWith('preview-admin-'))) {
+      requirePreviewAdmin(request, state);
+    }
+    const existing = state.calendarByDate[dateKey];
+    if (existing && JSON.stringify(existing.events) === JSON.stringify(events)) return state;
+    if (existing && reflectionUsesDate(state.sessions as Record<string, unknown>, dateKey)) {
+      throw new HttpsError('failed-precondition',
+        'This calendar day is locked because a reflection used it.');
+    }
+    if (!existing && Object.keys(state.calendarByDate).length >= MAX_CALENDAR_DAYS) {
+      throw new HttpsError('resource-exhausted', 'Calendar day limit reached.');
+    }
+    const day: CalendarDay = { events, savedAt: new Date().toISOString() };
+    const calendarByDate = { ...state.calendarByDate, [dateKey]: day };
+    const onboarding = { ...state.onboarding, calendarByDate };
+    const next = { ...state, onboarding, calendarByDate };
+    const patch = {
+      onboarding,
+      ...analysisMetadata(snap.data()).patch,
+      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+    };
+    ensureDocumentCapacity(snap.data(), patch);
+    tx.set(ref, patch, { merge: true });
     return next;
   });
 });
@@ -696,14 +939,47 @@ export const studySaveSession = onCall({ region: REGION }, async (request) => {
     const state = await stateFromSnapshot(tx, uid, snap);
     rejectAdminPaidRun(request, state);
     const sessionData = asRecord(data);
-    if (sessionData['adminSkipped'] === true || sessionData['preview'] === true) {
+    const adminSkipped = sessionData['adminSkipped'] === true ||
+      sessionData['preview'] === true;
+    if (adminSkipped) {
       requirePreviewAdmin(request, state);
     }
     if (!state.onboarding) {
       throw new HttpsError('failed-precondition', 'Finish onboarding first.');
     }
-    if (!state.calendarEvents.length) {
-      throw new HttpsError('failed-precondition', 'Enter yesterday’s calendar events first.');
+    if (!state.calendarEvents.length && !Object.values(state.calendarByDate).some((day) =>
+      Array.isArray(day.events) && day.events.length > 0)) {
+      throw new HttpsError('failed-precondition', 'Save a calendar day first.');
+    }
+    if (key === 'reflection_baseline' || key === 'reflection_active') {
+      if (!adminSkipped) {
+        const dateKey = sessionData['day'];
+        if (!isCalendarDateKey(dateKey)) {
+          throw new HttpsError('invalid-argument', 'Choose a saved reflection date.');
+        }
+        const datedEvents = state.calendarByDate[dateKey]?.events;
+        const dayEvents = Array.isArray(datedEvents) ? datedEvents :
+          Object.keys(state.calendarByDate).length === 0 ? state.calendarEvents : [];
+        if (!dayEvents.length) {
+          throw new HttpsError('failed-precondition', 'Save this calendar date first.');
+        }
+        const ids = new Set(dayEvents.map((event) => event.id));
+        if (key === 'reflection_baseline') {
+          if (typeof sessionData['eventId'] !== 'string' ||
+            !ids.has(sessionData['eventId'])) {
+            throw new HttpsError('invalid-argument',
+              'Choose an event from the saved calendar date.');
+          }
+        } else {
+          const selected = sessionData['events'];
+          if (!Array.isArray(selected) || !selected.length ||
+            selected.some((event) => typeof asRecord(event)['eventId'] !== 'string' ||
+              !ids.has(asRecord(event)['eventId'] as string))) {
+            throw new HttpsError('invalid-argument',
+              'Reflect on events from the saved calendar date.');
+          }
+        }
+      }
     }
     const index = state.protocol.sessionOrder.indexOf(key);
     for (const prior of state.protocol.sessionOrder.slice(0, index)) {
@@ -725,12 +1001,14 @@ export const studySaveSession = onCall({ region: REGION }, async (request) => {
     const summary: SessionAnalysis = summarizeSession(
       key, completedAt, data, undefined, undefined, state.protocol,
     );
-    tx.set(ref, {
-      sessions,
+    const patch = {
+      sessions: { [key]: saved },
       sessionAnalysis: { [key]: summary },
       ...analysisMetadata(snap.data()).patch,
       updatedAt: admin.firestore.FieldValue.serverTimestamp(),
-    }, { merge: true });
+    };
+    ensureDocumentCapacity(snap.data(), patch);
+    tx.set(ref, patch, { merge: true });
     return next;
   });
 });
@@ -753,24 +1031,32 @@ export const studySaveSurvey = onCall({ region: REGION }, async (request) => {
       if (JSON.stringify(session.survey) === JSON.stringify(answers)) return state;
       throw new HttpsError('failed-precondition', 'Survey already submitted.');
     }
+    const submittedAt = new Date().toISOString();
+    const canonicalSurvey: SubmittedSurvey<SurveyAnswers> = { answers, submittedAt };
     const saved: Session = {
-      ...session, survey: answers, surveySubmittedAt: new Date().toISOString(),
+      ...session, survey: answers, surveySubmittedAt: submittedAt,
     };
     const sessions = {
       ...state.sessions,
       [key]: saved,
     };
-    const next = { ...state, sessions };
+    const surveys: StudySurveys = {
+      ...state.surveys,
+      postIntervention: { ...state.surveys.postIntervention, [key]: canonicalSurvey },
+    };
+    const next = { ...state, sessions, surveys };
     const summary: SessionAnalysis = summarizeSession(
       key, saved.completedAt, saved.data, answers, saved.surveySubmittedAt,
       state.protocol,
     );
-    tx.set(ref, {
-      sessions,
+    const patch = {
+      surveys: { postIntervention: { [key]: canonicalSurvey } },
       sessionAnalysis: { [key]: summary },
       ...analysisMetadata(snap.data()).patch,
       updatedAt: admin.firestore.FieldValue.serverTimestamp(),
-    }, { merge: true });
+    };
+    ensureDocumentCapacity(snap.data(), patch);
+    tx.set(ref, patch, { merge: true });
     return next;
   });
 });
@@ -795,9 +1081,14 @@ export const studySaveComparativeFeedback = onCall({ region: REGION }, async (re
     }
     const submittedAt = new Date().toISOString();
     const saved: ComparativeFeedback = { ...feedback, submittedAt };
-    const next = { ...state, comparativeFeedback: saved };
-    tx.set(ref, {
-      comparativeFeedback: saved,
+    const canonicalSurvey: SubmittedSurvey<ComparativeFeedbackInput> = {
+      answers: feedback, submittedAt,
+    };
+    const next = { ...state, comparativeFeedback: saved,
+      completedAt: submittedAt,
+      surveys: { ...state.surveys, comparative: canonicalSurvey } };
+    const patch = {
+      surveys: { comparative: canonicalSurvey },
       comparativeFeedbackAnalysis: {
         preferredExercise: feedback.preferredExercise,
         preferredConditionByExercise: feedback.preferredConditionByExercise,
@@ -806,8 +1097,11 @@ export const studySaveComparativeFeedback = onCall({ region: REGION }, async (re
         protocolVersion: state.protocol.version,
       },
       ...analysisMetadata(snap.data()).patch,
+      completedAt: admin.firestore.FieldValue.serverTimestamp(),
       updatedAt: admin.firestore.FieldValue.serverTimestamp(),
-    }, { merge: true });
+    };
+    ensureDocumentCapacity(snap.data(), patch);
+    tx.set(ref, patch, { merge: true });
     return next;
   });
 });

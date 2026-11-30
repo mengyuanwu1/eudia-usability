@@ -11,6 +11,16 @@ export const SESSION_ORDER = [
   'challenge_baseline', 'challenge_active',
 ];
 const EXERCISES = ['reflection', 'philosophy', 'challenge'];
+const AGE_RANGES = new Set([
+  '18-24', '25-34', '35-44', '45-54', '55-64', '65+', 'prefer_not_to_say',
+]);
+const GENDERS = new Set([
+  'woman', 'man', 'nonbinary', 'another_identity', 'prefer_not_to_say',
+]);
+const EDUCATION_LEVELS = new Set([
+  'high_school_or_less', 'some_college', 'bachelors', 'masters',
+  'doctorate', 'other', 'prefer_not_to_say',
+]);
 const EVENT_NAMES = new Set([
   'study_screen_view', 'activity_started', 'activity_completed',
   'survey_submitted', 'calendar_saved', 'ai_request',
@@ -20,7 +30,7 @@ const EVENT_NAMES = new Set([
 ]);
 const SCREENS = new Set([
   'signin', 'onboarding', 'onboarding_intro', 'onboarding_imagery',
-  'onboarding_essay', 'onboarding_domains', 'onboarding_current_self',
+  'onboarding_essay', 'onboarding_domains', 'onboarding_current_self', 'details',
   'onboarding_quadrant_gap', 'calendar', 'session', 'survey', 'comparative', 'complete',
 ]);
 const OPERATIONS = new Set([
@@ -32,10 +42,14 @@ const VISIBILITY = new Set(['visible', 'hidden']);
 
 const RUN_COLUMNS = [
   'analysis_run_id', 'analysis_id_source', 'protocol_id', 'protocol_version',
-  'analysis_schema_version', 'assignment_strategy', 'exercise_order',
-  'condition_order', 'session_order', 'source', 'prolific_verified',
-  'created_at', 'updated_at', 'onboarding_saved_at', 'calendar_saved_at',
-  'onboarding_present', 'calendar_event_count', 'sessions_completed',
+  'schema_version', 'analysis_schema_version', 'assignment_strategy', 'exercise_order',
+  'condition_order', 'session_order', 'source',
+  'participant_age_range', 'participant_gender', 'participant_country',
+  'participant_education',
+  'started_at', 'completed_at', 'created_at', 'updated_at',
+  'onboarding_saved_at', 'calendar_saved_at',
+  'onboarding_present', 'calendar_day_count', 'calendar_dates',
+  'calendar_event_count', 'sessions_completed',
   'surveys_submitted', 'event_count', 'comparative_feedback_submitted',
   'current_self_present', 'quadrant_gap_present',
   'alignment_work_learning', 'alignment_leisure_enjoyment',
@@ -44,18 +58,19 @@ const RUN_COLUMNS = [
 ];
 const SESSION_COLUMNS = [
   'analysis_run_id', 'protocol_version', 'session_key', 'intervention',
-  'condition', 'order_index', 'completed_at', 'survey_submitted_at',
+  'condition', 'order_index', 'reflection_day', 'completed_at', 'survey_submitted_at',
   'helpful', 'relevant', 'clarity', 'motivation', 'admin_skipped',
+];
+const CALENDAR_DAY_COLUMNS = [
+  'analysis_run_id', 'calendar_date', 'date_source', 'event_count',
+  'saved_at', 'admin_skipped',
 ];
 const EVENT_COLUMNS = [
   'analysis_run_id', 'protocol_version', 'event_id', 'name', 'recorded_at',
   'screen', 'session_key', 'count', 'operation', 'outcome', 'visibility',
   'latency_ms', 'elapsed_seconds',
 ];
-const LINK_COLUMNS = [
-  'analysis_run_id', 'prolific_pid', 'study_id', 'session_id',
-  'verified', 'captured_at', 'link_source',
-];
+const LINK_COLUMNS = ['analysis_run_id', 'prolific_pid'];
 const FEEDBACK_COLUMNS = [
   'analysis_run_id', 'submitted_at', 'preferred_exercise',
   'reflection_preferred_condition', 'philosophy_preferred_condition',
@@ -86,6 +101,67 @@ function alignmentRating(value) {
 
 function allowed(value, values) {
   return typeof value === 'string' && values.has(value) ? value : '';
+}
+
+function country(value) {
+  if (value === 'prefer_not_to_say') return value;
+  if (typeof value !== 'string' || value.length > 80 ||
+    !/^[\p{L}\p{M}][\p{L}\p{M}\p{Zs}.'’(),-]*$/u.test(value)) return '';
+  return value.trim().replace(/\p{Zs}+/gu, ' ');
+}
+
+function calendarDate(value) {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return '';
+  const parsed = new Date(`${value}T00:00:00Z`);
+  return Number.isFinite(parsed.valueOf()) && parsed.toISOString().slice(0, 10) === value
+    ? value : '';
+}
+
+function isAdminCalendarEvent(value) {
+  const event = object(value);
+  return event.adminSkipped === true || String(event.id ?? '').startsWith('preview-admin-');
+}
+
+function calendarDayRows(analysisRunId, data) {
+  const onboarding = object(data.onboarding);
+  const nested = object(onboarding.calendarByDate);
+  const byDate = Object.keys(nested).length ? nested : object(data.calendarByDate);
+  const current = Object.entries(byDate).flatMap(([date, value]) => {
+    const validDate = calendarDate(date);
+    if (!validDate) return [];
+    const entry = object(value);
+    const events = Array.isArray(entry.events) ? entry.events : [];
+    return [{
+      analysis_run_id: analysisRunId,
+      calendar_date: validDate,
+      date_source: 'saved_date',
+      event_count: events.length,
+      saved_at: iso(entry.savedAt),
+      admin_skipped: events.some(isAdminCalendarEvent),
+    }];
+  });
+  if (current.length) return current.sort((a, b) =>
+    a.calendar_date.localeCompare(b.calendar_date));
+
+  // Older pilot runs stored one undated calendar array. Prefer a saved
+  // reflection day; ISO event dates are UTC and may differ from local dates.
+  const legacy = Array.isArray(data.calendarEvents) ? data.calendarEvents : [];
+  if (!legacy.length) return [];
+  const savedSessions = object(data.sessions);
+  const reflectionDay = ['reflection_baseline', 'reflection_active']
+    .map((key) => calendarDate(object(object(savedSessions[key]).data).day))
+    .find(Boolean);
+  const firstStart = object(legacy[0]).start;
+  const utcDate = typeof firstStart === 'string' ? calendarDate(firstStart.slice(0, 10)) : '';
+  return [{
+    analysis_run_id: analysisRunId,
+    calendar_date: reflectionDay || utcDate,
+    date_source: reflectionDay ? 'legacy_reflection_day' :
+      utcDate ? 'legacy_event_utc' : 'legacy_unknown',
+    event_count: legacy.length,
+    saved_at: iso(data.calendarSavedAt),
+    admin_skipped: legacy.some(isAdminCalendarEvent),
+  }];
 }
 
 function identifier(runPath, data) {
@@ -120,12 +196,15 @@ function assignedProtocol(data) {
 function sessionRows(analysisRunId, data, sessionOrder) {
   const saved = object(data.sessions);
   const summaries = object(data.sessionAnalysis);
+  const postIntervention = object(object(data.surveys).postIntervention);
   return sessionOrder.flatMap((key, orderIndex) => {
     const session = object(saved[key]);
     if (!session.completedAt) return [];
     const summary = object(summaries[key]);
-    const survey = object(Object.keys(object(summary.survey)).length
-      ? summary.survey : session.survey);
+    const canonical = object(postIntervention[key]);
+    const canonicalAnswers = object(canonical.answers ?? canonical.survey ?? canonical);
+    const survey = Object.keys(canonicalAnswers).length ? canonicalAnswers :
+      object(Object.keys(object(summary.survey)).length ? summary.survey : session.survey);
     const [intervention, condition] = key.split('_');
     const raw = object(session.data);
     return [{
@@ -135,8 +214,10 @@ function sessionRows(analysisRunId, data, sessionOrder) {
       intervention,
       condition,
       order_index: orderIndex,
+      reflection_day: intervention === 'reflection' ? calendarDate(raw.day) : '',
       completed_at: iso(summary.completedAt || session.completedAt),
-      survey_submitted_at: iso(summary.surveySubmittedAt || session.surveySubmittedAt),
+      survey_submitted_at: iso(canonical.submittedAt || canonical.surveySubmittedAt ||
+        summary.surveySubmittedAt || session.surveySubmittedAt),
       helpful: rating(survey.helpful),
       relevant: rating(survey.relevant),
       clarity: rating(survey.clarity),
@@ -170,17 +251,26 @@ function eventRows(analysisRunId, eventDocs) {
 
 export function projectRun(runPath, rawData, eventDocs = [], options = {}) {
   const data = object(rawData);
-  const launch = object(data.launchContext);
-  const source = launch.source === 'prolific' ? 'prolific' : 'preview';
+  const participant = object(data.participant);
+  const demographics = object(participant.demographics);
+  const legacyLaunch = object(data.launchContext);
+  const source = participant.source === 'prolific' || participant.source === 'preview'
+    ? participant.source : legacyLaunch.source === 'prolific' ? 'prolific' : 'preview';
   const { id, source: idSource } = identifier(runPath, data);
   const assigned = assignedProtocol(data);
   const sessions = sessionRows(id, data, assigned.sessionOrder);
   const events = eventRows(id, eventDocs);
+  const calendarDays = calendarDayRows(id, data);
   const feedback = object(data.comparativeFeedbackAnalysis);
-  const rawFeedback = object(data.comparativeFeedback);
+  const canonicalComparative = object(object(data.surveys).comparative);
+  const canonicalComparativeAnswers = object(canonicalComparative.answers ??
+    canonicalComparative.feedback ?? canonicalComparative);
+  const rawFeedback = Object.keys(canonicalComparativeAnswers).length
+    ? canonicalComparativeAnswers : object(data.comparativeFeedback);
+  const comparativeSubmittedAt = canonicalComparative.submittedAt ||
+    rawFeedback.submittedAt || feedback.submittedAt;
   const adminSkipped = object(data.onboarding).adminSkipped === true ||
-    (Array.isArray(data.calendarEvents) && data.calendarEvents.some((entry) =>
-      object(entry).adminSkipped === true || String(object(entry).id ?? '').startsWith('preview-admin-'))) ||
+    calendarDays.some((row) => row.admin_skipped) ||
     sessions.some((row) => row.admin_skipped) || events.some((row) => row.name === 'admin_skip') ||
     feedback.adminSkipped === true || rawFeedback.adminSkipped === true;
   if (source === 'preview' && !options.includePreview) return { excluded: 'preview' };
@@ -200,17 +290,26 @@ export function projectRun(runPath, rawData, eventDocs = [], options = {}) {
     condition_order: 'baseline|active',
     session_order: assigned.sessionOrder.join('|'),
     source,
-    prolific_verified: launch.verified === true,
-    created_at: iso(data.createdAt),
+    participant_age_range: allowed(demographics.ageRange, AGE_RANGES),
+    participant_gender: allowed(demographics.gender, GENDERS),
+    participant_country: country(demographics.country),
+    participant_education: allowed(demographics.education, EDUCATION_LEVELS),
+    schema_version: Number.isInteger(data.schemaVersion) ? data.schemaVersion : 0,
+    started_at: iso(data.startedAt || data.createdAt),
+    completed_at: iso(data.completedAt),
+    created_at: iso(data.createdAt || data.startedAt),
     updated_at: iso(data.updatedAt),
     onboarding_saved_at: iso(data.onboardingSavedAt),
-    calendar_saved_at: iso(data.calendarSavedAt),
+    calendar_saved_at: calendarDays.map((row) => row.saved_at).filter(Boolean).sort().at(-1) ||
+      iso(data.calendarSavedAt),
     onboarding_present: Boolean(data.onboarding),
-    calendar_event_count: Array.isArray(data.calendarEvents) ? data.calendarEvents.length : 0,
+    calendar_day_count: calendarDays.length,
+    calendar_dates: calendarDays.map((row) => row.calendar_date).filter(Boolean).join('|'),
+    calendar_event_count: calendarDays.reduce((sum, row) => sum + row.event_count, 0),
     sessions_completed: sessions.length,
     surveys_submitted: sessions.filter((row) => row.survey_submitted_at).length,
     event_count: events.length,
-    comparative_feedback_submitted: Boolean(rawFeedback.submittedAt),
+    comparative_feedback_submitted: Boolean(comparativeSubmittedAt),
     current_self_present: Boolean(object(data.onboarding).currentSelf),
     quadrant_gap_present: Boolean(object(data.onboarding).quadrantGap),
     alignment_work_learning: alignmentRating(alignment['Work & Learning']),
@@ -219,18 +318,18 @@ export function projectRun(runPath, rawData, eventDocs = [], options = {}) {
     alignment_growth_well_being: alignmentRating(alignment['Growth & Well-being']),
     admin_skipped: adminSkipped,
   };
-  const choices = object(feedback.preferredConditionByExercise);
-  const legacyChoices = object(rawFeedback.preferredConditionByExercise);
-  const comparative = rawFeedback.submittedAt ? {
+  const choices = object(rawFeedback.preferredConditionByExercise);
+  const fallbackChoices = object(feedback.preferredConditionByExercise);
+  const comparative = comparativeSubmittedAt ? {
     analysis_run_id: id,
-    submitted_at: iso(feedback.submittedAt || rawFeedback.submittedAt),
-    preferred_exercise: allowed(feedback.preferredExercise || rawFeedback.preferredExercise,
+    submitted_at: iso(comparativeSubmittedAt),
+    preferred_exercise: allowed(rawFeedback.preferredExercise || feedback.preferredExercise,
       new Set(EXERCISES)),
-    reflection_preferred_condition: allowed(choices.reflection || legacyChoices.reflection,
+    reflection_preferred_condition: allowed(choices.reflection || fallbackChoices.reflection,
       new Set(['baseline', 'active', 'same'])),
-    philosophy_preferred_condition: allowed(choices.philosophy || legacyChoices.philosophy,
+    philosophy_preferred_condition: allowed(choices.philosophy || fallbackChoices.philosophy,
       new Set(['baseline', 'active', 'same'])),
-    challenge_preferred_condition: allowed(choices.challenge || legacyChoices.challenge,
+    challenge_preferred_condition: allowed(choices.challenge || fallbackChoices.challenge,
       new Set(['baseline', 'active', 'same'])),
     admin_skipped: adminSkipped,
   } : undefined;
@@ -239,15 +338,22 @@ export function projectRun(runPath, rawData, eventDocs = [], options = {}) {
     protocol_id: run.protocol_id,
     protocol_version: run.protocol_version,
     onboarding: data.onboarding ?? null,
+    calendar_by_date: Object.keys(object(object(data.onboarding).calendarByDate)).length
+      ? object(object(data.onboarding).calendarByDate) : data.calendarByDate ?? {},
     calendar_events: data.calendarEvents ?? [],
     sessions: data.sessions ?? {},
+    surveys: data.surveys ?? null,
+    participant_demographics: participant.demographics ?? null,
     comparative_feedback: data.comparativeFeedback ?? null,
   } : undefined;
   return {
-    run, sessions, events, analysisRunId: id,
+    run, sessions, events, calendarDays, analysisRunId: id,
     ...(comparative ? { comparative } : {}),
     ...(responses ? { responses } : {}),
-    ...(options.includeProlificLinks ? { legacyLaunch: launch } : {}),
+    ...(options.includeProlificLinks ? {
+      participantLink: { prolificPid: Object.keys(participant).length
+        ? participant.prolificPid : legacyLaunch.prolificPid },
+    } : {}),
   };
 }
 
@@ -268,7 +374,7 @@ async function writeTable(out, name, columns, rows) {
 function usage() {
   return `Usage: node scripts/export-study-data.mjs --project FIREBASE_PROJECT --out NEW_DIRECTORY
 
-Default: paid, non-admin runs only; writes runs/sessions/events/comparative_feedback CSV and JSONL.
+Default: paid, non-admin runs only; writes runs/calendar_days/sessions/events/comparative_feedback CSV and JSONL.
 Optional: --include-preview --include-admin-skips --include-responses --include-prolific-links
 `;
 }
@@ -301,44 +407,39 @@ async function main() {
   admin.initializeApp({ projectId: options.project });
   const db = admin.firestore();
   const runs = [];
+  const calendarDays = [];
   const sessions = [];
   const events = [];
   const feedback = [];
   const responses = [];
   const links = [];
   const excluded = { preview: 0, admin_skip: 0 };
-  for await (const snapshot of db.collectionGroup('studyRuns').stream()) {
-    if (snapshot.id !== 'web-pilot-v1') continue;
+  for await (const snapshot of db.collection('users').where('schemaVersion', '==', 2).stream()) {
     const eventSnapshot = await snapshot.ref.collection('events').get();
     const projected = projectRun(snapshot.ref.path, snapshot.data(),
       eventSnapshot.docs.map((doc) => ({ id: doc.id, data: doc.data() })), options);
     if (projected.excluded) { excluded[projected.excluded] += 1; continue; }
     runs.push(projected.run);
+    calendarDays.push(...projected.calendarDays);
     sessions.push(...projected.sessions);
     events.push(...projected.events);
     if (projected.comparative) feedback.push(projected.comparative);
     if (options.includeResponses) responses.push(projected.responses);
     if (options.includeProlificLinks && projected.run.source === 'prolific') {
-      const legacy = projected.legacyLaunch;
-      const linked = await db.collection('studyParticipantLinks').doc(projected.analysisRunId).get();
-      const identity = linked.exists ? object(linked.data()) : legacy;
+      const identity = object(projected.participantLink);
       if (typeof identity.prolificPid !== 'string') {
         throw new Error(`Missing participant link for analysis run ${projected.analysisRunId}`);
       }
       links.push({
         analysis_run_id: projected.analysisRunId,
         prolific_pid: identity.prolificPid,
-        study_id: identity.studyId ?? '',
-        session_id: identity.sessionId ?? '',
-        verified: identity.verified === true,
-        captured_at: iso(identity.capturedAt),
-        link_source: linked.exists ? 'segregated' : 'legacy_embedded',
       });
     }
   }
   const out = path.resolve(options.out);
   await mkdir(out, { mode: 0o700 });
   await writeTable(out, 'runs', RUN_COLUMNS, runs);
+  await writeTable(out, 'calendar_days', CALENDAR_DAY_COLUMNS, calendarDays);
   await writeTable(out, 'sessions', SESSION_COLUMNS, sessions);
   await writeTable(out, 'events', EVENT_COLUMNS, events);
   await writeTable(out, 'comparative_feedback', FEEDBACK_COLUMNS, feedback);
@@ -348,7 +449,8 @@ async function main() {
       { flag: 'wx', mode: 0o600 });
   }
   if (options.includeProlificLinks) await writeTable(out, 'participant_links', LINK_COLUMNS, links);
-  process.stdout.write(`Exported ${runs.length} runs, ${sessions.length} sessions, ${events.length} events. ` +
+  process.stdout.write(`Exported ${runs.length} runs, ${calendarDays.length} calendar days, ` +
+    `${sessions.length} sessions, ${events.length} events. ` +
     `Excluded ${excluded.preview} preview and ${excluded.admin_skip} admin-skip runs.\n`);
 }
 

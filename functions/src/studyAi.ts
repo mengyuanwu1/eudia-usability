@@ -121,8 +121,7 @@ function parseProfile(raw: unknown): StudyProfile {
 
 async function savedProfile(uid: string): Promise<StudyProfile> {
   const snapshot = await getFirestore()
-    .collection('users').doc(uid)
-    .collection('studyRuns').doc('web-pilot-v1').get();
+    .collection('users').doc(uid).get();
   const profile = parseProfile(snapshot.data()?.['onboarding']);
   if (!profile.essay) {
     throw new HttpsError('failed-precondition', 'Complete Best Possible Self first.');

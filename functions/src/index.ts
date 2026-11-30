@@ -12,8 +12,10 @@ export {
 
 export {
   studyGetState,
+  studySaveDemographics,
   studySaveOnboarding,
   studySaveCalendarEvents,
+  studySaveCalendarDate,
   studySaveSession,
   studySaveSurvey,
   studySaveComparativeFeedback,
