@@ -47,6 +47,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 .admin-trigger { border: 1px solid #a8aee5; border-radius: 8px; background: #f2f3fd; color: #454d93; padding: 7px 11px; font-size: 13px; font-weight: 800; }
 .admin-trigger:hover, .admin-trigger[aria-expanded="true"] { background: #e8eafe; }
 .admin-popover { position: absolute; top: calc(100% + 10px); right: 0; width: 250px; max-width: calc(100vw - 28px); padding: 15px; border: 1px solid #c5c8ee; border-radius: 12px; background: #fff; box-shadow: 0 14px 35px rgba(39, 49, 105, .16); color: #4e5388; font-size: 13px; }
+.admin-popover.password-open { width: 320px; }
 .admin-popover[hidden] { display: none; }
 .admin-popover strong { font-weight: 800; }
 .admin-popover p { margin: 6px 0 12px; line-height: 1.45; }
@@ -152,6 +153,11 @@ h3 { font: 800 18px/1.25 Manrope,sans-serif; letter-spacing: -.025em; color: #23
 .btn.ghost:hover:not(:disabled) { background: #eef8f8; box-shadow: none; }
 .btn.block { width: 100%; }
 .completion-link { text-decoration: none; margin: 9px 0 20px; }
+.back-actions { border-top: 1px solid #e2eded; padding-top: 18px; }
+.review-panel { margin-top: 18px; }
+.review-item + .review-item { border-top: 1px solid #e2eded; padding-top: 16px; margin-top: 16px; }
+.review-item strong { color: #245a5d; }
+.review-item p { white-space: pre-wrap; overflow-wrap: anywhere; margin: 7px 0 0; line-height: 1.6; }
 .btn.small { min-height: 37px; padding: 7px 13px; font-size: 13px; }
 .inline-error { background: #fff1ef; border: 1px solid #eac1bb; color: #8c3c34; border-radius: 10px; padding: 12px 14px; font-size: 14px; margin: 16px 0; }
 .launch-warning { margin: 0 0 18px; }

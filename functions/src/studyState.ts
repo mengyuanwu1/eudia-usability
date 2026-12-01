@@ -10,10 +10,10 @@ import {
   isCalendarDateKey, MAX_CALENDAR_DAYS, MAX_EVENTS_PER_DAY, reflectionUsesDate,
 } from './studyCalendar';
 import { COUNTRY_CODES } from './countryCodes';
+import { isStudyAdmin, uidOrThrow } from './studyAuth';
 
 const REGION = 'us-central1';
 const RUN_ID = PROTOCOL.id;
-const ADMIN_UID = 'eudia-study-admin';
 const DOMAINS = [
   'Work & Learning',
   'Leisure & Enjoyment',
@@ -140,31 +140,6 @@ interface StoredLaunchContext {
   source: 'prolific';
   verified: false;
   capturedAt: string;
-}
-
-function isStudyAdmin(request: CallableRequest<unknown>): boolean {
-  const firebaseClaims = request.auth?.token['firebase'] as Record<string, unknown> | undefined;
-  const token = request.auth?.token;
-  const authTime = typeof token?.['auth_time'] === 'number'
-    ? token['auth_time'] : Number.NaN;
-  const ageSeconds = Date.now() / 1000 - authTime;
-  return request.auth?.uid === ADMIN_UID && request.auth?.token['studyAdmin'] === true &&
-    firebaseClaims?.['sign_in_provider'] === 'custom' &&
-    Number.isFinite(ageSeconds) && ageSeconds >= -60 && ageSeconds < 8 * 60 * 60;
-}
-
-function uidOrThrow(request: CallableRequest<unknown>): string {
-  const uid = request.auth?.uid;
-  if (!uid) throw new HttpsError('unauthenticated', 'Sign in to continue.');
-  const firebaseClaims = request.auth?.token['firebase'] as Record<string, unknown> | undefined;
-  const provider = firebaseClaims?.['sign_in_provider'];
-  if (uid === ADMIN_UID && !isStudyAdmin(request)) {
-    throw new HttpsError('unauthenticated', 'Admin session expired or invalid. Sign in again.');
-  }
-  if (provider !== 'anonymous' && !isStudyAdmin(request)) {
-    throw new HttpsError('permission-denied', 'Use the study sign-in to continue.');
-  }
-  return uid;
 }
 
 function requirePreviewAdmin(request: CallableRequest<unknown>, state: StudyState): void {

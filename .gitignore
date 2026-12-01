@@ -7,3 +7,4 @@ firebase-debug.log
 functions/lib/
 functions/node_modules/
 private-export/
+.admin-credentials/

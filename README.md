@@ -1,6 +1,6 @@
 # Eudia web usability study
 
-Standalone, mobile-style web study. GitHub Pages hosts the interface; a dedicated Firebase project stores responses and runs the server-side study and AI functions. Participants use anonymous Firebase sessions, with no Google sign-in.
+Standalone, mobile-style web study. GitHub Pages hosts the interface; a dedicated Firebase project stores responses and runs the server-side study and AI functions. Participants create a study username and password; no Google sign-in is used.
 
 ## Study path
 
@@ -18,7 +18,7 @@ Production config points to **`eudia-usability-study-2026`**, separate from the 
 - `users/{authUid}.onboarding.calendarByDate[YYYY-MM-DD]`: each selected date has `{events, savedAt}`. Onboarding also stores the Best Possible Self, Current Realistic Self, and ACT values gap.
 - `users/{authUid}.sessions[sessionKey]`: six activity responses and completion times. `users/{authUid}.surveys.postIntervention[sessionKey]` stores each check-in as `{answers, submittedAt}`; `surveys.comparative` stores final comparative feedback in the same form.
 - `users/{authUid}/events/{eventId}`: timestamped, append-only behavior events. Events include screen/session/outcome/timing metadata, never essay, calendar title, chat text, or survey comment.
-- `studyAdminLoginLimits`, `studyAiQuota`, `studyAiQuotaGlobal`, and `studyEventQuota`: operational counters and rate limits, excluded from the analysis export.
+- `studyAiQuota`, `studyAiQuotaGlobal`, and `studyEventQuota`: operational counters and rate limits, excluded from the analysis export. Existing `studyAdminLoginLimits` records belong to the retired single-admin login function and are no longer written.
 
 The browser sends a Best Possible Self recording to a short-lived transcription call, inserts its transcript for review, and does not store raw audio. Writing, calendar titles, and conversation text remain in the response record, so access to Firebase and full-response exports should be restricted to the study team.
 
@@ -35,19 +35,33 @@ node --test scripts/export-study-data.test.mjs
 
 Local `vite` development uses browser-local demo storage and deterministic AI samples. It does not transcribe audio. The live GitHub Pages build uses `.env.production` and Firebase.
 
-## Admin preview
+## Study accounts and admin preview
 
-The top-right **Admin** button opens username/password sign-in on preview runs. Username: `eudia-admin`. The password is generated locally in ignored, owner-only `.admin-credentials/study-admin-credentials.txt`; its scrypt hash is in `.admin-credentials/STUDY_ADMIN_PASSWORD_HASH.txt`. Neither belongs in Git. After sign-in, **Skip this phase** inserts marked synthetic data. Paid runs cannot use the admin account or admin skip. Admin sessions expire after eight hours server-side.
+Study usernames are 3–30 lowercase letters, digits, underscores, or hyphens, starting with a letter. The browser maps a username to an internal Firebase Auth address at `{username}@users.eudia.invalid`; this address is never used to send mail. Firebase Authentication stores and verifies passwords. The functions accept only password-provider tokens with that exact alias format, so old anonymous preview sessions cannot resume. Each account has one `users/{authUid}` study document. A Prolific PID is bound to that account's run, but the current data model does not prevent the same PID from being entered under a second account.
 
-Set the hash secret and deploy the function on the dedicated project:
+The five admin usernames are `eudia-millie`, `eudia-ryan`, `eudia-orson`, `eudia-grace`, and `eudia-annie`. All `eudia-` usernames are reserved from participant use. Admins have fixed Firebase UIDs and a `studyAdmin: true` custom claim. The server checks the UID, alias, claim, password provider, and an authentication time within eight hours. The top-right login accepts those accounts; after sign-in, **Skip this phase** inserts marked synthetic data. Admins can use preview runs only.
+
+Enable Email/Password and disable Anonymous in the dedicated project using the `auth.providers` configuration in `firebase.json`:
 
 ```bash
-firebase functions:secrets:set STUDY_ADMIN_PASSWORD_HASH --data-file .admin-credentials/STUDY_ADMIN_PASSWORD_HASH.txt --project eudia-usability-study-2026
-firebase functions:secrets:set OPENAI_KEY --project eudia-usability-study-2026
+firebase deploy --only auth --project eudia-usability-study-2026
+```
+
+Before creating admin accounts, run the read-only collision check:
+
+```bash
+node scripts/seed-admin-accounts.mjs --project eudia-usability-study-2026 --preflight
+```
+
+Then put the initial admin password in an ignored owner-only file and pass it on stdin. The seed script never prints the password, refuses unexpected existing aliases or roles, and never resets existing passwords on a rerun. Admins can change their own password through the app. The synthetic address cannot receive password-reset email, so a forgotten password needs a manual reset by a project owner.
+
+```bash
+chmod 600 .admin-credentials/admin-initial-password.txt
+node scripts/seed-admin-accounts.mjs --project eudia-usability-study-2026 < .admin-credentials/admin-initial-password.txt
 firebase deploy --only firestore:rules,functions:study --project eudia-usability-study-2026
 ```
 
-`OPENAI_KEY` is needed for live AI and transcription. Functions and Secret Manager require a Blaze billing plan. To rotate the admin password, run `node scripts/setup-admin-password.mjs --rotate`, set the new hash secret, and redeploy `studyAdminLogin`.
+`OPENAI_KEY` is needed for live AI and transcription. Functions and Secret Manager require a Blaze billing plan. The old `studyAdminLogin` callable and `STUDY_ADMIN_PASSWORD_HASH` secret are no longer used by source. Remove the deployed callable and old secret after confirming the new sign-in flow.
 
 ## Analysis export
 

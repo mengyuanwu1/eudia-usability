@@ -1,5 +1,15 @@
-import { getApp, getApps, initializeApp } from 'firebase/app';
-import { getAuth, onAuthStateChanged, signInAnonymously, signInWithCustomToken, signOut, type User } from 'firebase/auth';
+import { FirebaseError, getApp, getApps, initializeApp } from 'firebase/app';
+import {
+  createUserWithEmailAndPassword,
+  EmailAuthProvider,
+  getAuth,
+  onAuthStateChanged,
+  reauthenticateWithCredential,
+  signInWithEmailAndPassword,
+  signOut,
+  updatePassword,
+  type User,
+} from 'firebase/auth';
 import { getFunctions, httpsCallable } from 'firebase/functions';
 
 export const DOMAINS = [
@@ -245,6 +255,16 @@ const backendMode =
   import.meta.env.VITE_STUDY_BACKEND_MODE ?? (import.meta.env.DEV ? 'demo' : 'firebase');
 const STORAGE_KEY = 'eudia-study-web-v1';
 const LAUNCH_KEY = 'eudia-study-prolific-launch-v1';
+const USERNAME_ALIAS_DOMAIN = 'users.eudia.invalid';
+const MIN_PASSWORD_LENGTH = 8;
+const ADMIN_SESSION_MS = 8 * 60 * 60 * 1000;
+const ADMIN_UIDS = new Set([
+  'study-admin-eudia-millie',
+  'study-admin-eudia-ryan',
+  'study-admin-eudia-orson',
+  'study-admin-eudia-grace',
+  'study-admin-eudia-annie',
+]);
 
 function validProlificPid(value: string | null): string | undefined {
   const trimmed = value?.trim();
@@ -356,13 +376,67 @@ function authInstance() {
 }
 
 function publicUser(user: User, isAdmin = false): StudyUser {
+  const username = studyUsername(user) ?? user.displayName;
   return {
     uid: user.uid,
-    displayName: user.displayName,
-    email: user.email,
-    photoURL: user.photoURL,
+    displayName: username ?? null,
+    email: null,
+    photoURL: null,
     isAdmin,
   };
+}
+
+function studyUsername(user: User): string | null {
+  const suffix = `@${USERNAME_ALIAS_DOMAIN}`;
+  const username = user.email?.endsWith(suffix) ? user.email.slice(0, -suffix.length) : '';
+  return /^[a-z][a-z0-9_-]{2,29}$/.test(username) ? username : null;
+}
+
+function claimedAdmin(user: User, claim: unknown): boolean {
+  const username = studyUsername(user);
+  return claim === true && ADMIN_UIDS.has(user.uid) && username !== null &&
+    user.uid === `study-admin-${username}`;
+}
+
+function invalidAdminIdentity(user: User, claim: unknown): boolean {
+  return (claim === true || ADMIN_UIDS.has(user.uid) || studyUsername(user)?.startsWith('eudia-') === true) &&
+    !claimedAdmin(user, claim);
+}
+
+export function normalizeStudyUsername(value: string, forSignUp = false): string {
+  const username = value.trim().toLowerCase();
+  if (!/^[a-z][a-z0-9_-]{2,29}$/.test(username)) {
+    throw new Error('Use 3–30 letters, numbers, underscores, or hyphens, starting with a letter.');
+  }
+  if (forSignUp && username.startsWith('eudia-')) {
+    throw new Error('Usernames beginning with eudia- are reserved. Choose another username.');
+  }
+  return username;
+}
+
+function usernameAlias(username: string): string {
+  return `${username}@${USERNAME_ALIAS_DOMAIN}`;
+}
+
+function validatePassword(password: string): void {
+  if (password.length < MIN_PASSWORD_LENGTH || password.length > 128) {
+    throw new Error('Use a password with 8–128 characters.');
+  }
+}
+
+export function studyAuthError(cause: unknown, action: 'login' | 'signup' | 'change' = 'login'): string {
+  if (cause instanceof FirebaseError) {
+    if (cause.code === 'auth/email-already-in-use') return 'This username is already taken.';
+    if (cause.code === 'auth/weak-password') return 'Choose a stronger password.';
+    if (cause.code === 'auth/invalid-credential' || cause.code === 'auth/wrong-password' || cause.code === 'auth/user-not-found') {
+      return action === 'change' ? 'Your current password is incorrect.' : 'Username or password is incorrect.';
+    }
+    if (cause.code === 'auth/too-many-requests') return 'Too many attempts. Wait a little and try again.';
+    if (cause.code === 'auth/network-request-failed') return 'Could not connect. Check your connection and try again.';
+    if (cause.code === 'auth/operation-not-allowed') return 'Username sign-in is not available yet. Contact the study team.';
+    return 'Could not complete this request. Please try again.';
+  }
+  return cause instanceof Error ? cause.message : 'Could not complete this request. Please try again.';
 }
 
 let resolvingUser: Promise<StudyUser | null> | null = null;
@@ -384,15 +458,23 @@ export async function getCurrentUser(): Promise<StudyUser | null> {
           resolve(null);
         });
       });
-      if (user?.isAnonymous) return publicUser(user);
-      if (user) {
-        const token = await user.getIdTokenResult();
-        if (token.signInProvider === 'custom' && token.claims.studyAdmin === true) {
-          return publicUser(user, true);
+      if (!user) return null;
+      const token = await user.getIdTokenResult();
+      if (token.signInProvider === 'password' && studyUsername(user) !== null) {
+        if (invalidAdminIdentity(user, token.claims.studyAdmin)) {
+          await signOut(auth);
+          return null;
         }
+        const isAdmin = claimedAdmin(user, token.claims.studyAdmin);
+        if (isAdmin && (!Number.isFinite(Date.parse(token.authTime)) ||
+          Date.now() - Date.parse(token.authTime) >= ADMIN_SESSION_MS)) {
+          await signOut(auth);
+          return null;
+        }
+        return publicUser(user, isAdmin);
       }
-      if (user) await signOut(auth);
-      return publicUser((await signInAnonymously(auth)).user);
+      await signOut(auth);
+      return null;
     })().finally(() => {
       resolvingUser = null;
     });
@@ -402,23 +484,44 @@ export async function getCurrentUser(): Promise<StudyUser | null> {
 
 export async function signIn(): Promise<StudyUser> {
   if (backendMode === 'demo') return (await getCurrentUser())!;
-  return (await getCurrentUser())!;
+  const user = await getCurrentUser();
+  if (!user) throw new Error('Please sign in to continue.');
+  return user;
 }
 
-export async function signInStudyAdmin(username: string, password: string): Promise<StudyUser> {
-  if (backendMode === 'demo') {
-    throw new Error('Admin sign-in is available in the live preview only.');
+export async function signUpStudyAccount(usernameInput: string, password: string): Promise<StudyUser> {
+  const username = normalizeStudyUsername(usernameInput, true);
+  validatePassword(password);
+  if (backendMode === 'demo') return (await getCurrentUser())!;
+  const credentials = await createUserWithEmailAndPassword(authInstance(), usernameAlias(username), password);
+  const token = await credentials.user.getIdTokenResult(true);
+  return publicUser(credentials.user, claimedAdmin(credentials.user, token.claims.studyAdmin));
+}
+
+export async function signInStudyAccount(usernameInput: string, password: string): Promise<StudyUser> {
+  const username = normalizeStudyUsername(usernameInput);
+  if (!password) throw new Error('Enter your password.');
+  if (backendMode === 'demo') return (await getCurrentUser())!;
+  const credentials = await signInWithEmailAndPassword(authInstance(), usernameAlias(username), password);
+  const token = await credentials.user.getIdTokenResult(true);
+  if (invalidAdminIdentity(credentials.user, token.claims.studyAdmin)) {
+    await signOut(authInstance());
+    throw new Error('This admin account is unavailable. Contact the study team.');
   }
-  const credentials = await callStudy<{ token: string }>('studyAdminLogin', { username, password });
-  if (!credentials.token) throw new Error('Admin sign-in did not return a session.');
-  const auth = authInstance();
-  const signedIn = await signInWithCustomToken(auth, credentials.token);
-  const token = await signedIn.user.getIdTokenResult();
-  if (token.signInProvider !== 'custom' || token.claims.studyAdmin !== true) {
-    await signOut(auth);
-    throw new Error('Admin sign-in could not be verified.');
+  return publicUser(credentials.user, claimedAdmin(credentials.user, token.claims.studyAdmin));
+}
+
+export async function changeStudyPassword(currentPassword: string, nextPassword: string): Promise<void> {
+  if (!currentPassword) throw new Error('Enter your current password.');
+  validatePassword(nextPassword);
+  if (currentPassword === nextPassword) throw new Error('Choose a new password that is different from your current one.');
+  if (backendMode === 'demo') throw new Error('Password changes are available in the live study.');
+  const user = authInstance().currentUser;
+  if (!user || !user.email?.endsWith(`@${USERNAME_ALIAS_DOMAIN}`)) {
+    throw new Error('Sign in to change your password.');
   }
-  return publicUser(signedIn.user, true);
+  await reauthenticateWithCredential(user, EmailAuthProvider.credential(user.email, currentPassword));
+  await updatePassword(user, nextPassword);
 }
 
 export async function signOutStudy(): Promise<void> {
@@ -428,7 +531,7 @@ export async function signOutStudy(): Promise<void> {
 
 async function studyUser(): Promise<StudyUser> {
   const user = await getCurrentUser();
-  if (!user) throw new Error('Study session could not start. Try reloading.');
+  if (!user) throw new Error('Please sign in to continue.');
   return user;
 }
 
