@@ -9,6 +9,7 @@ import {
 import {
   isCalendarDateKey, MAX_CALENDAR_DAYS, MAX_EVENTS_PER_DAY, reflectionUsesDate,
 } from './studyCalendar';
+import { COUNTRY_CODES } from './countryCodes';
 
 const REGION = 'us-central1';
 const RUN_ID = PROTOCOL.id;
@@ -80,7 +81,7 @@ interface SurveyAnswers {
 }
 
 interface Demographics {
-  ageRange: string;
+  birthDate: string;
   gender: string;
   country: string;
   education: string;
@@ -195,7 +196,7 @@ function analysisMetadata(data: admin.firestore.DocumentData | undefined): {
   const patch: Record<string, unknown> = {};
   if (!existing) patch['analysisRunId'] = id;
   if (data?.['schemaVersion'] === undefined) {
-    patch['schemaVersion'] = 2;
+    patch['schemaVersion'] = 3;
   }
   if (data?.['analysisSchemaVersion'] === undefined) {
     patch['analysisSchemaVersion'] = ANALYSIS_SCHEMA_VERSION;
@@ -470,7 +471,7 @@ function cleanText(value: unknown, max: number, name: string): string {
 
 export function parseDemographics(value: unknown): Demographics {
   const raw = asRecord(value);
-  const selected = (field: keyof Omit<Demographics, 'country'>,
+  const selected = (field: 'gender' | 'education',
     choices: readonly string[]): string => {
     const answer = cleanText(raw[field], 80, field);
     if (!choices.includes(answer)) {
@@ -478,12 +479,27 @@ export function parseDemographics(value: unknown): Demographics {
     }
     return answer;
   };
-  const country = cleanText(raw['country'], 80, 'country');
-  if (!country) throw new HttpsError('invalid-argument', 'Country is required.');
+  const birthDate = cleanText(raw['birthDate'], 10, 'birthDate');
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(birthDate);
+  const parsedDate = match ? new Date(`${birthDate}T00:00:00Z`) : null;
+  if (!parsedDate || !Number.isFinite(parsedDate.valueOf()) ||
+    parsedDate.toISOString().slice(0, 10) !== birthDate) {
+    throw new HttpsError('invalid-argument', 'Enter a valid birth date.');
+  }
+  const today = new Date();
+  const years = today.getUTCFullYear() - parsedDate.getUTCFullYear() -
+    (today.getUTCMonth() < parsedDate.getUTCMonth() ||
+      (today.getUTCMonth() === parsedDate.getUTCMonth() &&
+        today.getUTCDate() < parsedDate.getUTCDate()) ? 1 : 0);
+  if (years < 18 || years > 120) {
+    throw new HttpsError('invalid-argument', 'Enter a birth date for an adult participant.');
+  }
+  const country = cleanText(raw['country'], 20, 'country');
+  if (country !== 'prefer_not_to_say' && !COUNTRY_CODES.has(country)) {
+    throw new HttpsError('invalid-argument', 'Choose a valid country.');
+  }
   return {
-    ageRange: selected('ageRange', [
-      '18-24', '25-34', '35-44', '45-54', '55-64', '65+', 'prefer_not_to_say',
-    ]),
+    birthDate,
     gender: selected('gender', [
       'woman', 'man', 'nonbinary', 'another_identity', 'prefer_not_to_say',
     ]),
@@ -702,7 +718,7 @@ export const studyGetState = onCall({ region: REGION }, async (request) => {
         verified: false as const, capturedAt: launchContext.capturedAt,
       } } : {}) };
     tx.create(ref, {
-      schemaVersion: 2,
+      schemaVersion: 3,
       analysisSchemaVersion: ANALYSIS_SCHEMA_VERSION,
       analysisRunId,
       protocol,
@@ -757,6 +773,8 @@ export const studySaveDemographics = onCall({ region: REGION }, async (request) 
     const patch = {
       participant,
       ...analysisMetadata(snap.data()).patch,
+      schemaVersion: 3,
+      analysisSchemaVersion: ANALYSIS_SCHEMA_VERSION,
       updatedAt: admin.firestore.FieldValue.serverTimestamp(),
     };
     ensureDocumentCapacity(snap.data(), patch);
@@ -856,7 +874,7 @@ export const studySaveCalendarEvents = onCall({ region: REGION }, async (request
   return admin.firestore().runTransaction(async (tx) => {
     const snap = await tx.get(ref);
     const state = await stateFromSnapshot(tx, uid, snap);
-    if (snap.data()?.['schemaVersion'] === 2) {
+    if (Number(snap.data()?.['schemaVersion']) >= 2) {
       throw new HttpsError('failed-precondition', 'Save a dated calendar day instead.');
     }
     rejectAdminPaidRun(request, state);

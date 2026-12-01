@@ -4,7 +4,7 @@ Standalone, mobile-style web study. GitHub Pages hosts the interface; a dedicate
 
 ## Study path
 
-1. **Participant details and onboarding:** Age range, gender, country, and education, followed by Best Possible Self (typed or transcribed audio), Current Realistic Self, ACT four-domain values bullseye, then a calendar day selected by date.
+1. **Participant details and onboarding:** Birth date, gender, country selection, and education, followed by Best Possible Self (typed or transcribed audio), Current Realistic Self, ACT four-domain values bullseye, then a calendar day selected by date.
 2. **Eudaimonic Exercises 1–3:** Reflection, philosophical conversation, and five-minute challenge. Each has a baseline followed by an active version; a four-item synthetic survey follows each of the six activities. The exercise types are randomly ordered once per participant, then saved with the run. Admin preview keeps Reflection → Philosophy → Challenge.
 3. **Comparative feedback:** Choose the more helpful condition for each exercise and the exercise you would repeat.
 
@@ -14,11 +14,11 @@ Each reflection condition can reuse a saved calendar date or select a new date a
 
 Production config points to **`eudia-usability-study-2026`**, separate from the mobile app's Firebase project. Firestore is in `us-central1`. Browser access to Firestore is denied; authenticated Cloud Functions validate and save data through the Admin SDK.
 
-- `users/{authUid}`: one study document with `schemaVersion: 2`, random `analysisRunId`, `startedAt`, `completedAt`, protocol assignment/permutation, and `participant` metadata (source, Prolific PID, demographics). The URL PID is an unverified launch parameter, not eligibility proof.
+- `users/{authUid}`: one study document with `schemaVersion: 3`, random `analysisRunId`, `startedAt`, `completedAt`, protocol assignment/permutation, and `participant` metadata (source, Prolific PID, demographics). Demographics include the exact birth date and an ISO 3166-1 alpha-2 country code. The URL PID is an unverified launch parameter, not eligibility proof. Older schema 2 records remain readable and exportable.
 - `users/{authUid}.onboarding.calendarByDate[YYYY-MM-DD]`: each selected date has `{events, savedAt}`. Onboarding also stores the Best Possible Self, Current Realistic Self, and ACT values gap.
 - `users/{authUid}.sessions[sessionKey]`: six activity responses and completion times. `users/{authUid}.surveys.postIntervention[sessionKey]` stores each check-in as `{answers, submittedAt}`; `surveys.comparative` stores final comparative feedback in the same form.
 - `users/{authUid}/events/{eventId}`: timestamped, append-only behavior events. Events include screen/session/outcome/timing metadata, never essay, calendar title, chat text, or survey comment.
-- `studyEventQuota` and `studyAdminLoginLimits`: operational rate limits.
+- `studyAdminLoginLimits`, `studyAiQuota`, `studyAiQuotaGlobal`, and `studyEventQuota`: operational counters and rate limits, excluded from the analysis export.
 
 The browser sends a Best Possible Self recording to a short-lived transcription call, inserts its transcript for review, and does not store raw audio. Writing, calendar titles, and conversation text remain in the response record, so access to Firebase and full-response exports should be restricted to the study team.
 
@@ -57,7 +57,7 @@ Run from a machine with Google application-default credentials authorized for th
 node scripts/export-study-data.mjs --project eudia-usability-study-2026 --out ./private-export
 ```
 
-The default export writes joinable CSV and JSONL files for runs, calendar days, sessions, behavior events, and comparative feedback. It includes assignment and order, study start/end times, dates and event counts per saved calendar day, each reflection session's selected day, ratings, four alignment scores, and the four participant detail fields (`participant_age_range`, `participant_gender`, `participant_country`, `participant_education`). These fields are checked against the form's choices or, for the free-text country, a constrained text pattern. It excludes preview/admin-skip runs, Prolific IDs, response text, event titles, and comments. Review free-text countries before sharing data outside the study team. The generated directory and files are private and should remain outside Git. Use `--include-preview` or `--include-admin-skips` for testing data. `--include-responses` writes reflective text and raw demographics to a separate JSONL file; `--include-prolific-links` writes a separate PID mapping from the restricted user document. Treat both optional outputs as sensitive.
+The default export writes joinable CSV and JSONL files for runs, calendar days, sessions, behavior events, and comparative feedback. It includes assignment and order, study start/end times, dates and event counts per saved calendar day, each reflection session's selected day, ratings, four alignment scores, and demographic fields (`participant_age_years`, `participant_age_range`, `participant_gender`, `participant_country`, `participant_education`). Age is calculated at study start from the saved birth date; the exact birth date is omitted. The age range column is derived for schema 3 and preserves recorded ranges from older schema 2 records. Country is an ISO code for schema 3 and a checked text value for older records. The export excludes preview/admin-skip runs, Prolific IDs, response text, event titles, and comments. The generated directory and files are private and should remain outside Git. Use `--include-preview` or `--include-admin-skips` for testing data. `--include-responses` writes reflective text and raw demographics, including exact birth date, to a separate JSONL file; `--include-prolific-links` writes a separate PID mapping from the restricted user document. Treat both optional outputs as sensitive.
 
 Vertex AI can analyze a de-identified export or BigQuery table. Firestore remains the source of record; no Vertex logging is required for the study to capture behavior.
 

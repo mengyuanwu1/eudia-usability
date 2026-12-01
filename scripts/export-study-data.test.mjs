@@ -61,6 +61,7 @@ test('default paid export is joinable and contains only metadata and ratings', (
   assert.equal(projected.run.completed_at, '2026-11-28T13:30:00.000Z');
   assert.equal(projected.run.condition_order, 'baseline|active');
   assert.equal(projected.run.session_order, SESSION_ORDER.join('|'));
+  assert.equal(projected.run.participant_age_years, '');
   assert.equal(projected.run.participant_age_range, '25-34');
   assert.equal(projected.run.participant_gender, 'woman');
   assert.equal(projected.run.participant_country, 'United States');
@@ -86,6 +87,37 @@ test('default paid export is joinable and contains only metadata and ratings', (
     'disposableAnonymousUid']) {
     assert.equal(serialized.includes(secret), false, `${secret} leaked`);
   }
+});
+
+test('schema 3 exports age at study start without exposing birth date', () => {
+  const current = { ...paid, schemaVersion: 3, analysisSchemaVersion: 3,
+    participant: { ...paid.participant, demographics: {
+      birthDate: '1990-11-29', gender: 'woman', country: 'US',
+      education: 'bachelors',
+    } },
+  };
+  const projected = projectRun(runPath, current, events);
+  assert.equal(projected.run.schema_version, 3);
+  assert.equal(projected.run.analysis_schema_version, 3);
+  assert.equal(projected.run.participant_age_years, 35);
+  assert.equal(projected.run.participant_age_range, '35-44');
+  assert.equal(projected.run.participant_country, 'US');
+  assert.equal(JSON.stringify(projected).includes('1990-11-29'), false);
+  const sensitive = projectRun(runPath, current, events, { includeResponses: true });
+  assert.equal(sensitive.responses.participant_demographics.birthDate, '1990-11-29');
+});
+
+test('schema 3 malformed birth date or country does not enter default export', () => {
+  const current = { ...paid, schemaVersion: 3,
+    participant: { ...paid.participant, demographics: {
+      birthDate: '1990-02-30', gender: 'woman', country: 'ZZ',
+      education: 'bachelors',
+    } },
+  };
+  const run = projectRun(runPath, current, events).run;
+  assert.equal(run.participant_age_years, '');
+  assert.equal(run.participant_age_range, '');
+  assert.equal(run.participant_country, '');
 });
 
 test('reflective responses appear only under explicit response option', () => {

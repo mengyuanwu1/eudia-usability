@@ -19,18 +19,37 @@ test('dated calendar events carry the selected local date despite UTC rollover',
   }], '2026-11-30'), /must belong to 2026-11-30/);
 });
 
-test('demographics accept only listed categories and a short country response', () => {
+test('demographics require an adult birth date and a selected ISO country', () => {
   const valid = {
-    ageRange: '25-34', gender: 'prefer_not_to_say',
-    country: 'United States', education: 'bachelors',
+    birthDate: '1990-02-28', gender: 'prefer_not_to_say',
+    country: 'US', education: 'bachelors',
   };
   assert.deepEqual(parseDemographics(valid), valid);
-  assert.throws(() => parseDemographics({ ...valid, ageRange: '17' }),
-    /valid ageRange/);
+  assert.equal(parseDemographics({ ...valid, birthDate: '2000-02-29' }).birthDate,
+    '2000-02-29');
+  assert.deepEqual(parseDemographics({ ...valid, country: 'prefer_not_to_say' }).country,
+    'prefer_not_to_say');
+  const today = new Date();
+  const minor = new Date(Date.UTC(today.getUTCFullYear() - 17,
+    today.getUTCMonth(), today.getUTCDate())).toISOString().slice(0, 10);
+  const tooOld = new Date(Date.UTC(today.getUTCFullYear() - 121,
+    today.getUTCMonth(), today.getUTCDate())).toISOString().slice(0, 10);
+  for (const birthDate of [minor, tooOld]) {
+    assert.throws(() => parseDemographics({ ...valid, birthDate }),
+      /adult participant/);
+  }
+  for (const birthDate of ['2026-02-30', '2001-02-29', '1990-13-01', 'not-a-date']) {
+    assert.throws(() => parseDemographics({ ...valid, birthDate }),
+      /valid birth date|birthDate is too long/);
+  }
   assert.throws(() => parseDemographics({ ...valid, education: 'unknown' }),
     /valid education/);
   assert.throws(() => parseDemographics({ ...valid, country: '' }),
-    /Country is required/);
+    /valid country/);
+  assert.throws(() => parseDemographics({ ...valid, country: 'ZZ' }),
+    /valid country/);
+  assert.throws(() => parseDemographics({ ...valid, country: 'us' }),
+    /valid country/);
 });
 
 test('document capacity counts existing and new nested responses in UTF-8', () => {

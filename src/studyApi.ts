@@ -54,7 +54,7 @@ export interface CalendarDay {
 }
 
 export interface Demographics {
-  ageRange: string;
+  birthDate: string;
   gender: string;
   country: string;
   education: string;

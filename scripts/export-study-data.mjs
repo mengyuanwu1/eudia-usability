@@ -4,6 +4,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { COUNTRY_CODES } from './countryCodes.mjs';
 
 export const SESSION_ORDER = [
   'reflection_baseline', 'reflection_active',
@@ -44,7 +45,7 @@ const RUN_COLUMNS = [
   'analysis_run_id', 'analysis_id_source', 'protocol_id', 'protocol_version',
   'schema_version', 'analysis_schema_version', 'assignment_strategy', 'exercise_order',
   'condition_order', 'session_order', 'source',
-  'participant_age_range', 'participant_gender', 'participant_country',
+  'participant_age_years', 'participant_age_range', 'participant_gender', 'participant_country',
   'participant_education',
   'started_at', 'completed_at', 'created_at', 'updated_at',
   'onboarding_saved_at', 'calendar_saved_at',
@@ -103,11 +104,36 @@ function allowed(value, values) {
   return typeof value === 'string' && values.has(value) ? value : '';
 }
 
-function country(value) {
+function country(value, schemaVersion) {
   if (value === 'prefer_not_to_say') return value;
+  if (schemaVersion >= 3) return COUNTRY_CODES.has(value) ? value : '';
   if (typeof value !== 'string' || value.length > 80 ||
     !/^[\p{L}\p{M}][\p{L}\p{M}\p{Zs}.'’(),-]*$/u.test(value)) return '';
   return value.trim().replace(/\p{Zs}+/gu, ' ');
+}
+
+function ageYearsAtStart(birthDate, startedAt) {
+  if (typeof birthDate !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(birthDate) ||
+    !startedAt) return '';
+  const birth = new Date(`${birthDate}T00:00:00Z`);
+  const start = new Date(startedAt);
+  if (!Number.isFinite(birth.valueOf()) || !Number.isFinite(start.valueOf()) ||
+    birth.toISOString().slice(0, 10) !== birthDate) return '';
+  const age = start.getUTCFullYear() - birth.getUTCFullYear() -
+    (start.getUTCMonth() < birth.getUTCMonth() ||
+      (start.getUTCMonth() === birth.getUTCMonth() &&
+        start.getUTCDate() < birth.getUTCDate()) ? 1 : 0);
+  return age >= 18 && age <= 120 ? age : '';
+}
+
+function ageRange(age) {
+  if (age === '') return '';
+  if (age <= 24) return '18-24';
+  if (age <= 34) return '25-34';
+  if (age <= 44) return '35-44';
+  if (age <= 54) return '45-54';
+  if (age <= 64) return '55-64';
+  return '65+';
 }
 
 function calendarDate(value) {
@@ -278,6 +304,8 @@ export function projectRun(runPath, rawData, eventDocs = [], options = {}) {
   const protocol = object(data.protocol);
   const gap = object(object(data.onboarding).quadrantGap);
   const alignment = object(gap.alignment);
+  const startedAt = iso(data.startedAt || data.createdAt);
+  const participantAgeYears = ageYearsAtStart(demographics.birthDate, startedAt);
   const run = {
     analysis_run_id: id,
     analysis_id_source: idSource,
@@ -290,12 +318,14 @@ export function projectRun(runPath, rawData, eventDocs = [], options = {}) {
     condition_order: 'baseline|active',
     session_order: assigned.sessionOrder.join('|'),
     source,
-    participant_age_range: allowed(demographics.ageRange, AGE_RANGES),
+    participant_age_years: participantAgeYears,
+    participant_age_range: participantAgeYears === ''
+      ? allowed(demographics.ageRange, AGE_RANGES) : ageRange(participantAgeYears),
     participant_gender: allowed(demographics.gender, GENDERS),
-    participant_country: country(demographics.country),
+    participant_country: country(demographics.country, data.schemaVersion),
     participant_education: allowed(demographics.education, EDUCATION_LEVELS),
     schema_version: Number.isInteger(data.schemaVersion) ? data.schemaVersion : 0,
-    started_at: iso(data.startedAt || data.createdAt),
+    started_at: startedAt,
     completed_at: iso(data.completedAt),
     created_at: iso(data.createdAt || data.startedAt),
     updated_at: iso(data.updatedAt),
@@ -414,26 +444,29 @@ async function main() {
   const responses = [];
   const links = [];
   const excluded = { preview: 0, admin_skip: 0 };
-  for await (const snapshot of db.collection('users').where('schemaVersion', '==', 2).stream()) {
-    const eventSnapshot = await snapshot.ref.collection('events').get();
-    const projected = projectRun(snapshot.ref.path, snapshot.data(),
-      eventSnapshot.docs.map((doc) => ({ id: doc.id, data: doc.data() })), options);
-    if (projected.excluded) { excluded[projected.excluded] += 1; continue; }
-    runs.push(projected.run);
-    calendarDays.push(...projected.calendarDays);
-    sessions.push(...projected.sessions);
-    events.push(...projected.events);
-    if (projected.comparative) feedback.push(projected.comparative);
-    if (options.includeResponses) responses.push(projected.responses);
-    if (options.includeProlificLinks && projected.run.source === 'prolific') {
-      const identity = object(projected.participantLink);
-      if (typeof identity.prolificPid !== 'string') {
-        throw new Error(`Missing participant link for analysis run ${projected.analysisRunId}`);
+  for (const schemaVersion of [2, 3]) {
+    for await (const snapshot of db.collection('users')
+      .where('schemaVersion', '==', schemaVersion).stream()) {
+      const eventSnapshot = await snapshot.ref.collection('events').get();
+      const projected = projectRun(snapshot.ref.path, snapshot.data(),
+        eventSnapshot.docs.map((doc) => ({ id: doc.id, data: doc.data() })), options);
+      if (projected.excluded) { excluded[projected.excluded] += 1; continue; }
+      runs.push(projected.run);
+      calendarDays.push(...projected.calendarDays);
+      sessions.push(...projected.sessions);
+      events.push(...projected.events);
+      if (projected.comparative) feedback.push(projected.comparative);
+      if (options.includeResponses) responses.push(projected.responses);
+      if (options.includeProlificLinks && projected.run.source === 'prolific') {
+        const identity = object(projected.participantLink);
+        if (typeof identity.prolificPid !== 'string') {
+          throw new Error(`Missing participant link for analysis run ${projected.analysisRunId}`);
+        }
+        links.push({
+          analysis_run_id: projected.analysisRunId,
+          prolific_pid: identity.prolificPid,
+        });
       }
-      links.push({
-        analysis_run_id: projected.analysisRunId,
-        prolific_pid: identity.prolificPid,
-      });
     }
   }
   const out = path.resolve(options.out);

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import './App.css';
+import { COUNTRY_OPTIONS } from './countries';
 import { CurrentSelfScreen, QuadrantGapScreen, type CurrentSelfDraft, type QuadrantGapDraft } from './OnboardingGap';
 import {
   DOMAINS,
@@ -147,7 +148,7 @@ function useStoredState<T>(key: string, initial: T): [T, (value: T | ((prior: T)
 function deriveStep(state: StudyState, isAdmin: boolean): MainStep {
   const details = state.participant?.demographics;
   const legacySessionStarted = Object.keys(state.sessions).length > 0;
-  if (!isAdmin && !legacySessionStarted && (!details?.ageRange || !details.gender || !details.country || !details.education)) return { kind: 'details' };
+  if (!isAdmin && !legacySessionStarted && (!details?.birthDate || !details.gender || !details.country || !details.education)) return { kind: 'details' };
   if (!state.onboarding?.essay) return { kind: 'onboarding' };
   if (!availableCalendarDates(state).length) return { kind: 'calendar' };
   const order = state.protocol?.sessionOrder ?? SESSION_ORDER;
@@ -170,6 +171,13 @@ function yesterdayDateKey(): string {
 function todayDateKey(): string {
   const date = new Date();
   return [date.getFullYear(), String(date.getMonth() + 1).padStart(2, '0'), String(date.getDate()).padStart(2, '0')].join('-');
+}
+
+function dateYearsAgo(years: number): string {
+  const today = new Date();
+  const year = today.getFullYear() - years;
+  const day = Math.min(today.getDate(), new Date(year, today.getMonth() + 1, 0).getDate());
+  return [year, String(today.getMonth() + 1).padStart(2, '0'), String(day).padStart(2, '0')].join('-');
 }
 
 function localDateKey(iso: string): string {
@@ -611,7 +619,7 @@ export default function App() {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [audioBusy, setAudioBusy] = useState(false);
-  const [demographics, setDemographics] = useState<Demographics>({ ageRange: '', gender: '', country: '', education: '' });
+  const [demographics, setDemographics] = useState<Demographics>({ birthDate: '', gender: '', country: '', education: '' });
   const [manualProlificPid, setManualProlificPid] = useState('');
   const [detailsError, setDetailsError] = useState('');
   const [onboardingStage, setOnboardingStage] = useStoredState<OnboardingStage>('eudia-study-onboarding-stage', 'intro');
@@ -1067,10 +1075,10 @@ export default function App() {
           </main>
           <aside className="content-side" aria-label="Study overview">
             <div className="card side-card"><p className="side-title">Your path</p><ul className="side-list">
-              <li className={step.kind === 'details' || step.kind === 'onboarding' || step.kind === 'calendar' ? 'current' : 'done'}><span className="side-dot">{availableCalendarDates(study).length ? '✓' : '1'}</span><span className="side-item-copy"><strong>Onboarding</strong><small>Best possible self · Current realistic self · ACT quadrant gap · Calendar</small></span></li>
+              <li className={step.kind === 'details' || step.kind === 'onboarding' || step.kind === 'calendar' ? 'current' : 'done'}><span className="side-dot">{availableCalendarDates(study).length ? '✓' : '1'}</span><span className="side-item-copy"><strong>Onboarding</strong>{authUser?.isAdmin && <small>Best possible self · Current realistic self · ACT quadrant gap · Calendar</small>}</span></li>
               {exerciseOrder.map((exercise, index) => {
                 const done = !!study.sessions[sessionOrder[index * 2 + 1]]?.surveySubmittedAt;
-                return <li key={exercise} className={done ? 'done' : currentGroup === index ? 'current' : ''}><span className="side-dot">{done ? '✓' : index + 2}</span><span className="side-item-copy"><strong>Eudaimonic Exercise {index + 1}</strong><small>{EXERCISE_LABELS[exercise]}</small></span></li>;
+                return <li key={exercise} className={done ? 'done' : currentGroup === index ? 'current' : ''}><span className="side-dot">{done ? '✓' : index + 2}</span><span className="side-item-copy"><strong>Eudaimonic Exercise {index + 1}</strong>{authUser?.isAdmin && <small>{EXERCISE_LABELS[exercise]}</small>}</span></li>;
               })}
               <li className={step.kind === 'complete' ? 'done' : step.kind === 'comparative' ? 'current' : ''}><span className="side-dot">{step.kind === 'complete' ? '✓' : '5'}</span><span className="side-item-copy"><strong>Comparative feedback</strong></span></li>
             </ul></div>
@@ -1085,7 +1093,10 @@ export default function App() {
     const linkedPid = launch?.prolificPid ?? study?.participant?.prolificPid ?? '';
     const lockedPid = !!linkedPid && (launch?.source === 'prolific' || study?.participant?.source === 'prolific');
     const pid = lockedPid ? linkedPid : manualProlificPid.trim();
-    const complete = !!demographics.ageRange && !!demographics.gender && !!demographics.country.trim() && !!demographics.education;
+    const oldestBirthDate = dateYearsAgo(120);
+    const latestBirthDate = dateYearsAgo(18);
+    const validBirthDate = /^\d{4}-\d{2}-\d{2}$/.test(demographics.birthDate) && demographics.birthDate >= oldestBirthDate && demographics.birthDate <= latestBirthDate;
+    const complete = validBirthDate && !!demographics.gender && !!demographics.country && !!demographics.education;
     const submit = (event: React.FormEvent<HTMLFormElement>) => {
       event.preventDefault();
       setDetailsError('');
@@ -1094,25 +1105,24 @@ export default function App() {
         setDetailsError('Prolific ID must be 24 letters or numbers.');
         return;
       }
-      void commit(() => saveDemographics({ ...demographics, country: demographics.country.trim() }, pid || undefined));
+      void commit(() => saveDemographics(demographics, pid || undefined));
     };
     return <form className="participant-details" onSubmit={submit}>
       <p className="eyebrow">Before we begin</p>
       <h1>A few details about you</h1>
       <p className="lead">These brief questions help us describe who took part in the study. You can choose “Prefer not to say.”</p>
-      <label className="field"><span className="field-label">Age range</span><select className="select-input" value={demographics.ageRange} onChange={(event) => setDemographics((previous) => ({ ...previous, ageRange: event.target.value }))} required>
-        <option value="">Select an age range</option><option value="18-24">18–24</option><option value="25-34">25–34</option><option value="35-44">35–44</option><option value="45-54">45–54</option><option value="55-64">55–64</option><option value="65+">65 or older</option><option value="prefer_not_to_say">Prefer not to say</option>
-      </select></label>
+      <label className="field"><span className="field-label">Birth date</span><input className="text-input" type="date" value={demographics.birthDate} min={oldestBirthDate} max={latestBirthDate} autoComplete="bday" onChange={(event) => setDemographics((previous) => ({ ...previous, birthDate: event.target.value }))} required /></label>
       <label className="field"><span className="field-label">Gender</span><select className="select-input" value={demographics.gender} onChange={(event) => setDemographics((previous) => ({ ...previous, gender: event.target.value }))} required>
         <option value="">Select an option</option><option value="woman">Woman</option><option value="man">Man</option><option value="nonbinary">Nonbinary</option><option value="another_identity">Another identity</option><option value="prefer_not_to_say">Prefer not to say</option>
       </select></label>
-      <label className="field country-field"><span className="field-label">Country</span><input className="text-input" maxLength={80} value={demographics.country === 'prefer_not_to_say' ? '' : demographics.country} disabled={demographics.country === 'prefer_not_to_say'} onChange={(event) => setDemographics((previous) => ({ ...previous, country: event.target.value }))} placeholder="Country where you live" /></label>
-      <label className="details-check"><input type="checkbox" checked={demographics.country === 'prefer_not_to_say'} onChange={(event) => setDemographics((previous) => ({ ...previous, country: event.target.checked ? 'prefer_not_to_say' : '' }))} />Prefer not to say</label>
+      <label className="field"><span className="field-label">Country</span><select className="select-input" value={demographics.country} onChange={(event) => setDemographics((previous) => ({ ...previous, country: event.target.value }))} required>
+        <option value="">Select a country</option><option value="prefer_not_to_say">Prefer not to say</option>
+        {COUNTRY_OPTIONS.map(({ code, name }) => <option key={code} value={code}>{name}</option>)}
+      </select></label>
       <label className="field"><span className="field-label">Highest level of education</span><select className="select-input" value={demographics.education} onChange={(event) => setDemographics((previous) => ({ ...previous, education: event.target.value }))} required>
         <option value="">Select an option</option><option value="high_school_or_less">High school or less</option><option value="some_college">Some college</option><option value="bachelors">Bachelor’s degree</option><option value="masters">Master’s degree</option><option value="doctorate">Doctorate</option><option value="other">Other</option><option value="prefer_not_to_say">Prefer not to say</option>
       </select></label>
       <label className="field"><span className="field-label">Prolific ID {lockedPid ? '' : <span className="muted small">Optional for preview</span>}</span><input className="text-input" value={pid} readOnly={lockedPid} maxLength={24} onChange={(event) => setManualProlificPid(event.target.value)} placeholder="24-character Prolific ID" /></label>
-      {!lockedPid && <p className="field-hint">A preview run stays a preview even if you enter an ID. For a paid study, open the link from Prolific.</p>}
       {detailsError && <p className="field-error" role="alert">{detailsError}</p>}
       <div className="actions"><button className="btn" type="submit" disabled={!complete || busy}>{busy ? 'Saving…' : 'Continue to onboarding'}</button></div>
     </form>;

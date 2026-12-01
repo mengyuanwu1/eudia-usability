@@ -24,7 +24,7 @@ export interface StudyProtocol {
   sessionOrder: SessionKey[];
 }
 
-export const ANALYSIS_SCHEMA_VERSION = 2 as const;
+export const ANALYSIS_SCHEMA_VERSION = 3 as const;
 export function buildProtocol(
   exerciseOrder: readonly Intervention[],
   assignmentStrategy: AssignmentStrategy,
