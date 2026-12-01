@@ -61,7 +61,7 @@ node scripts/seed-admin-accounts.mjs --project eudia-usability-study-2026 < .adm
 firebase deploy --only firestore:rules,functions:study --project eudia-usability-study-2026
 ```
 
-`OPENAI_KEY` is needed for live AI and transcription. Functions and Secret Manager require a Blaze billing plan. The old `studyAdminLogin` callable and `STUDY_ADMIN_PASSWORD_HASH` secret are no longer used by source. Remove the deployed callable and old secret after confirming the new sign-in flow.
+`OPENAI_KEY` is needed for live AI and transcription. Functions and Secret Manager require a Blaze billing plan. The retired `studyAdminLogin` callable was deleted during deployment. Its old `STUDY_ADMIN_PASSWORD_HASH` secret remains unused and can be retired separately.
 
 ## Analysis export
 
@@ -77,6 +77,6 @@ Vertex AI can analyze a de-identified export or BigQuery table. Firestore remain
 
 ## Prolific and deployment
 
-Use the [GitHub Pages site](https://mengyuanwu1.github.io/eudia-usability/) as an external study URL and select Prolific's URL parameters. The app reads `PROLIFIC_PID`, tolerates `STUDY_ID` and `SESSION_ID`, then removes them from the address bar. Only the PID is saved to Firestore. Set `VITE_PROLIFIC_COMPLETION_URL` to the study-specific completion URL before recruiting; the return link appears only after comparative feedback is saved. Prolific's [integration guidance](https://researcher-help.prolific.com/en/articles/445178-what-survey-experimental-software-is-compatible-with-prolific) covers anonymous access and completion URLs.
+Use the [GitHub Pages site](https://mengyuanwu1.github.io/eudia-usability/) as an external study URL and select Prolific's URL parameters. The app reads `PROLIFIC_PID`, tolerates `STUDY_ID` and `SESSION_ID`, then removes them from the address bar. Only the PID is saved to Firestore. Set `VITE_PROLIFIC_COMPLETION_URL` to the study-specific completion URL before recruiting; the return link appears only after comparative feedback is saved. Prolific's [integration guidance](https://researcher-help.prolific.com/en/articles/445178-what-survey-experimental-software-is-compatible-with-prolific) covers external study links and completion URLs.
 
 Vite uses `/eudia-usability/` as its base path. `.github/workflows/pages.yml` builds and deploys on pushes to `main`. Finalize consent, survey items, research copy, completion URL, and compensation timing before participant recruitment.

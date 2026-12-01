@@ -1279,7 +1279,7 @@ export default function App() {
       </select></label>
       <label className="field"><span className="field-label">Prolific ID {lockedPid ? '' : <span className="muted small">Optional for preview</span>}</span><input className="text-input" value={pid} readOnly={lockedPid} maxLength={24} onChange={(event) => setManualProlificPid(event.target.value)} placeholder="24-character Prolific ID" /></label>
       {detailsError && <p className="field-error" role="alert">{detailsError}</p>}
-      <div className="actions"><button className="btn" type="submit" disabled={!complete || busy}>{busy ? 'Saving…' : 'Continue to onboarding'}</button>{viewOverride && <button className="btn ghost" type="button" disabled={busy} onClick={goBack}>Back</button>}</div>
+      <div className="actions"><button className="btn" type="submit" disabled={!complete || busy}>{busy ? 'Saving…' : 'Continue to onboarding'}</button>{(viewOverride || authUser?.uid !== 'demo') && <button className="btn ghost" type="button" disabled={busy} onClick={viewOverride ? goBack : () => void handleAdminSignOut()}>Back</button>}</div>
     </form>;
   }
 

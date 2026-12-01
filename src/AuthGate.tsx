@@ -86,7 +86,7 @@ export function AuthGate({ onAuthenticated, initialMode = 'login', mode, onModeC
             maxLength={30}
             required
             disabled={busy}
-            placeholder="Choose a username"
+            placeholder={activeMode === 'register' ? 'Choose a username' : 'Enter your username'}
           />
         </label>
         {activeMode === 'register' && <p className="auth-field-note">3–30 letters, numbers, underscores, or hyphens; start with a letter. Names beginning with eudia- are reserved.</p>}
