@@ -5,7 +5,7 @@ const {
   parseCalendarEvents, parseDemographics, parseOnboardingProgress,
   parseAdminSkipOnboarding, normalizeStoredProfile, normalizeStoredOnboardingDraft,
   mergeSkippedOnboarding, materializeOnboardingProgress, completedOnboarding,
-  validateOnboardingProgressStage,
+  validateOnboardingProgressStage, parseGapInsights, parseImportanceOrder,
 } = require('../lib/studyState.js');
 
 const domains = {
@@ -14,6 +14,64 @@ const domains = {
   Relationships: 'Close friends',
   'Growth & Well-being': 'Healthy routines',
 };
+const importanceOrder = [
+  'Relationships', 'Work & Learning', 'Growth & Well-being', 'Leisure & Enjoyment',
+];
+const gapInsights = Object.fromEntries(Object.keys(domains).map((domain) =>
+  [domain, { gap: `${domain} is still developing.`,
+    actionDirection: `Try an action toward ${domain}.` }]));
+
+test('onboarding saves four gap explanations and a distinct importance order', () => {
+  const alignment = Object.fromEntries(Object.keys(domains).map((domain) => [domain, 3]));
+  const suggestedAlignment = { ...alignment, Relationships: 2 };
+  const input = parseOnboardingProgress({ stage: 'quadrant_gap', quadrantGap: {
+    alignment, largestGap: 'Relationships', suggestedAlignment,
+    insights: gapInsights, importanceOrder,
+  } });
+  const draft = mergeOnboardingProgress({ onboardingDraft: {
+    stage: 'current_self_domains',
+    bestPossibleSelf: { writeup: 'Future', domains, updatedAt: 'prior' },
+    currentSelf: { writeup: 'Now', domains, updatedAt: 'prior' },
+  } }, input, 'now');
+  assert.deepEqual(draft.quadrantGap.insights, gapInsights);
+  assert.deepEqual(draft.quadrantGap.importanceOrder, importanceOrder);
+  assert.deepEqual(draft.quadrantGap.suggestedAlignment, suggestedAlignment);
+  const profile = materializeOnboardingProgress({ calendarByDate: {} }, input, draft);
+  assert.deepEqual(profile.quadrantGap.insights, gapInsights);
+  assert.deepEqual(profile.quadrantGap.importanceOrder, importanceOrder);
+  assert.deepEqual(profile.quadrantGap.suggestedAlignment, suggestedAlignment);
+  assert.deepEqual(normalizeStoredProfile(profile).quadrantGap.insights, gapInsights);
+  assert.deepEqual(normalizeStoredProfile(profile).quadrantGap.importanceOrder,
+    importanceOrder);
+  assert.deepEqual(normalizeStoredProfile(profile).quadrantGap.suggestedAlignment,
+    suggestedAlignment);
+  assert.deepEqual(normalizeStoredOnboardingDraft(draft).quadrantGap.insights, gapInsights);
+  assert.deepEqual(normalizeStoredOnboardingDraft(draft).quadrantGap.suggestedAlignment,
+    suggestedAlignment);
+});
+
+test('gap details reject oversized text and invalid importance orders', () => {
+  assert.deepEqual(parseGapInsights(gapInsights), gapInsights);
+  assert.deepEqual(parseImportanceOrder(importanceOrder), importanceOrder);
+  assert.throws(() => parseGapInsights({ ...gapInsights,
+    Relationships: { gap: 'x'.repeat(501), actionDirection: 'Next action' },
+  }), /too long/);
+  assert.throws(() => parseImportanceOrder([
+    'Relationships', 'Relationships', 'Work & Learning', 'Growth & Well-being',
+  ]), /Importance order/);
+  assert.throws(() => parseOnboardingProgress({ stage: 'quadrant_gap',
+    quadrantGap: { importanceOrder: ['Relationships'] },
+  }), /Importance order/);
+  assert.throws(() => parseOnboardingProgress({ stage: 'quadrant_gap',
+    quadrantGap: { suggestedAlignment: { Relationships: 4 } },
+  }), /suggested alignment must be 1–5/);
+  assert.throws(() => parseOnboardingProgress({ stage: 'quadrant_gap',
+    quadrantGap: { suggestedAlignment: {
+      'Work & Learning': 3, 'Leisure & Enjoyment': 2,
+      Relationships: 6, 'Growth & Well-being': 4,
+    } },
+  }), /suggested alignment must be 1–5/);
+});
 
 test('each onboarding Continue stores its next stage and explicit empty notes', () => {
   const timestamp = '2026-12-02T00:00:00.000Z';
@@ -188,13 +246,16 @@ test('stored onboarding and draft normalize legacy fields without losing explici
 });
 
 test('admin onboarding skip accepts only bounded partial answers and ratings', () => {
+  const suggestedAlignment = Object.fromEntries(Object.keys(domains).map((domain) =>
+    [domain, 3]));
   const input = parseAdminSkipOnboarding({
     bestPossibleSelf: { writeup: '  Real reflection  ', domains: { Relationships: 'Family' } },
-    quadrantGap: { alignment: { Relationships: 4 } },
+    quadrantGap: { alignment: { Relationships: 4 }, suggestedAlignment },
   });
   assert.equal(input.bestPossibleSelf.writeup, 'Real reflection');
   assert.equal(input.bestPossibleSelf.domains.Relationships, 'Family');
   assert.deepEqual(input.quadrantGap.alignment, { Relationships: 4 });
+  assert.deepEqual(input.quadrantGap.suggestedAlignment, suggestedAlignment);
   assert.throws(() => parseAdminSkipOnboarding({
     quadrantGap: { alignment: { Relationships: 0 } },
   }), /1–5/);

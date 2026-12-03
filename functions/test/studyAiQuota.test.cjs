@@ -1,6 +1,8 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
-const { aiLimit, nextQuotaCounts, parseSuggestedAlignment } = require('../lib/studyAi.js');
+const {
+  aiLimit, nextQuotaCounts, parseSuggestedAlignment, parseSuggestedInsights,
+} = require('../lib/studyAi.js');
 
 const DAY = '2026-12-03';
 
@@ -75,4 +77,23 @@ test('gap suggestions require four bounded numeric ratings', () => {
   assert.throws(() => parseSuggestedAlignment({
     'Work & Learning': 4,
   }), /Invalid suggested alignment/);
+});
+
+test('gap suggestions include bounded semantic guidance for every area', () => {
+  const insights = Object.fromEntries([
+    'Work & Learning', 'Leisure & Enjoyment', 'Relationships', 'Growth & Well-being',
+  ].map((domain) => [domain, {
+    gap: `Current action toward ${domain} is unclear.`,
+    actionDirection: `Choose a small ${domain} action to explore.`,
+  }]));
+  assert.deepEqual(parseSuggestedInsights(insights), insights);
+  assert.throws(() => parseSuggestedInsights({ ...insights,
+    Relationships: { gap: '', actionDirection: 'Talk to a friend.' },
+  }), /Invalid suggested insights/);
+  assert.throws(() => parseSuggestedInsights({ ...insights,
+    Relationships: { gap: 'x'.repeat(501), actionDirection: 'Talk to a friend.' },
+  }), /Invalid suggested insights/);
+  const incomplete = { ...insights };
+  delete incomplete.Relationships;
+  assert.throws(() => parseSuggestedInsights(incomplete), /Invalid suggested insights/);
 });

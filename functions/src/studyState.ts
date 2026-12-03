@@ -45,6 +45,8 @@ const OUTCOMES = ['success', 'error', 'done', 'partly', 'not_today'] as const;
 const VISIBILITY_STATES = ['visible', 'hidden'] as const;
 
 type DomainSummaries = Record<(typeof DOMAINS)[number], string>;
+type Domain = (typeof DOMAINS)[number];
+type GapInsights = Record<Domain, { gap: string; actionDirection: string }>;
 
 interface SelfReflection {
   writeup: string;
@@ -56,8 +58,11 @@ interface Profile {
   calendarByDate?: Record<string, CalendarDay>;
   currentSelf?: SelfReflection;
   quadrantGap?: {
-    alignment: Record<(typeof DOMAINS)[number], number>;
+    alignment: Record<Domain, number>;
     largestGap: string;
+    suggestedAlignment?: Record<Domain, number>;
+    insights?: GapInsights;
+    importanceOrder?: Domain[];
   };
 }
 
@@ -80,8 +85,11 @@ interface CurrentSelfProgress {
 }
 
 interface QuadrantGapProgress {
-  alignment?: Record<(typeof DOMAINS)[number], number>;
+  alignment?: Record<Domain, number>;
   largestGap?: string;
+  suggestedAlignment?: Record<Domain, number>;
+  insights?: GapInsights;
+  importanceOrder?: Domain[];
   updatedAt: string;
 }
 
@@ -270,6 +278,65 @@ function storedDomains(value: unknown): DomainSummaries {
   ])) as DomainSummaries;
 }
 
+function parseSuggestedAlignment(value: unknown): Record<Domain, number> {
+  if (!plainRecord(value)) {
+    throw new HttpsError('invalid-argument', 'Suggested alignment must be an object.');
+  }
+  const alignment = {} as Record<Domain, number>;
+  for (const domain of DOMAINS) {
+    const rating = value[domain];
+    if (typeof rating !== 'number' || !Number.isInteger(rating) ||
+      rating < 1 || rating > 5) {
+      throw new HttpsError('invalid-argument', `${domain} suggested alignment must be 1–5.`);
+    }
+    alignment[domain] = rating;
+  }
+  return alignment;
+}
+
+function storedSuggestedAlignment(value: unknown): Record<Domain, number> | undefined {
+  if (value === undefined) return undefined;
+  try { return parseSuggestedAlignment(value); } catch { return undefined; }
+}
+
+export function parseGapInsights(value: unknown): GapInsights {
+  if (!plainRecord(value) || Object.keys(value).length !== DOMAINS.length) {
+    throw new HttpsError('invalid-argument', 'Values map insights need all four areas.');
+  }
+  const insights = {} as GapInsights;
+  for (const domain of DOMAINS) {
+    if (!plainRecord(value[domain])) {
+      throw new HttpsError('invalid-argument', `${domain} insight must be an object.`);
+    }
+    const detail = value[domain];
+    insights[domain] = {
+      gap: cleanText(detail['gap'], 500, `${domain} gap`),
+      actionDirection: cleanText(detail['actionDirection'], 500,
+        `${domain} action direction`),
+    };
+  }
+  return insights;
+}
+
+export function parseImportanceOrder(value: unknown): Domain[] {
+  if (!Array.isArray(value) || value.length !== DOMAINS.length ||
+    new Set(value).size !== DOMAINS.length ||
+    DOMAINS.some((domain) => !value.includes(domain))) {
+    throw new HttpsError('invalid-argument', 'Importance order must include each area once.');
+  }
+  return value as Domain[];
+}
+
+function storedGapInsights(value: unknown): GapInsights | undefined {
+  if (value === undefined) return undefined;
+  try { return parseGapInsights(value); } catch { return undefined; }
+}
+
+function storedImportanceOrder(value: unknown): Domain[] | undefined {
+  if (value === undefined) return undefined;
+  try { return parseImportanceOrder(value); } catch { return undefined; }
+}
+
 export function normalizeStoredProfile(value: unknown): Profile | undefined {
   if (!plainRecord(value)) return undefined;
   const raw = value;
@@ -277,6 +344,9 @@ export function normalizeStoredProfile(value: unknown): Profile | undefined {
   const current = asRecord(raw['currentSelf']);
   const gap = asRecord(raw['quadrantGap']);
   const alignment = asRecord(gap['alignment']);
+  const suggestedAlignment = storedSuggestedAlignment(gap['suggestedAlignment']);
+  const gapInsights = storedGapInsights(gap['insights']);
+  const importanceOrder = storedImportanceOrder(gap['importanceOrder']);
   const writeup = best['writeup'] ?? best['essay'] ?? raw['essay'];
   const currentWriteup = current['writeup'] ?? current['essay'];
   return {
@@ -294,6 +364,9 @@ export function normalizeStoredProfile(value: unknown): Profile | undefined {
           .map((domain) => [domain, alignment[domain]]),
       ) as Record<(typeof DOMAINS)[number], number>,
       largestGap: typeof gap['largestGap'] === 'string' ? gap['largestGap'] : '',
+      ...(suggestedAlignment ? { suggestedAlignment } : {}),
+      ...(gapInsights ? { insights: gapInsights } : {}),
+      ...(importanceOrder ? { importanceOrder } : {}),
     } } : {}),
     ...(raw['calendarByDate'] !== undefined ? {
       calendarByDate: asRecord(raw['calendarByDate']) as Record<string, CalendarDay>,
@@ -307,6 +380,9 @@ export function normalizeStoredOnboardingDraft(value: unknown): OnboardingDraft 
   const best = asRecord(raw['bestPossibleSelf']);
   const current = asRecord(raw['currentSelf']);
   const gap = asRecord(raw['quadrantGap']);
+  const suggestedAlignment = storedSuggestedAlignment(gap['suggestedAlignment']);
+  const gapInsights = storedGapInsights(gap['insights']);
+  const importanceOrder = storedImportanceOrder(gap['importanceOrder']);
   const bestWriteup = best['writeup'] ?? best['essay'];
   const currentWriteup = current['writeup'] ?? current['essay'];
   return {
@@ -325,7 +401,12 @@ export function normalizeStoredOnboardingDraft(value: unknown): OnboardingDraft 
       updatedAt: typeof current['updatedAt'] === 'string' ? current['updatedAt'] : '',
     } } : {}),
     ...(raw['quadrantGap'] !== undefined ? { quadrantGap: {
-      ...gap,
+      ...(gap['alignment'] !== undefined ? { alignment: asRecord(gap['alignment']) as
+        Record<Domain, number> } : {}),
+      ...(typeof gap['largestGap'] === 'string' ? { largestGap: gap['largestGap'] } : {}),
+      ...(suggestedAlignment ? { suggestedAlignment } : {}),
+      ...(gapInsights ? { insights: gapInsights } : {}),
+      ...(importanceOrder ? { importanceOrder } : {}),
       updatedAt: typeof gap['updatedAt'] === 'string' ? gap['updatedAt'] : '',
     } as QuadrantGapProgress } : {}),
     ...(typeof raw['updatedAt'] === 'string' ? { updatedAt: raw['updatedAt'] } : {}),
@@ -647,10 +728,19 @@ export function parseOnboardingProgress(value: unknown): OnboardingProgressInput
     }
     const largestGap = gap['largestGap'] === undefined
       ? '' : cleanText(gap['largestGap'], 1000, 'Largest gap');
-    if (alignment || largestGap) {
+    const suggestedAlignment = gap['suggestedAlignment'] === undefined
+      ? undefined : parseSuggestedAlignment(gap['suggestedAlignment']);
+    const insights = gap['insights'] === undefined
+      ? undefined : parseGapInsights(gap['insights']);
+    const importanceOrder = gap['importanceOrder'] === undefined
+      ? undefined : parseImportanceOrder(gap['importanceOrder']);
+    if (alignment || largestGap || suggestedAlignment || insights || importanceOrder) {
       quadrantGap = {
         ...(alignment ? { alignment } : {}),
         ...(largestGap ? { largestGap } : {}),
+        ...(suggestedAlignment ? { suggestedAlignment } : {}),
+        ...(insights ? { insights } : {}),
+        ...(importanceOrder ? { importanceOrder } : {}),
       };
     }
   }
@@ -791,8 +881,17 @@ export function materializeOnboardingProgress(
   if (input.quadrantGap) {
     const alignment = input.quadrantGap.alignment ?? onboarding.quadrantGap?.alignment;
     const largestGap = input.quadrantGap.largestGap ?? onboarding.quadrantGap?.largestGap;
+    const suggestedAlignment = input.quadrantGap.suggestedAlignment ??
+      onboarding.quadrantGap?.suggestedAlignment;
+    const insights = input.quadrantGap.insights ?? onboarding.quadrantGap?.insights;
+    const importanceOrder = input.quadrantGap.importanceOrder ??
+      onboarding.quadrantGap?.importanceOrder;
     if (alignment && largestGap) {
-      next.quadrantGap = { alignment, largestGap };
+      next.quadrantGap = { alignment, largestGap,
+        ...(suggestedAlignment ? { suggestedAlignment } : {}),
+        ...(insights ? { insights } : {}),
+        ...(importanceOrder ? { importanceOrder } : {}),
+      };
       changed = true;
     }
   }
@@ -902,7 +1001,17 @@ function parseProfile(value: unknown): Profile {
     }
     const largestGap = cleanText(gap['largestGap'], 1000, 'Largest gap');
     if (!largestGap) throw new HttpsError('invalid-argument', 'A largest-gap area is required.');
-    quadrantGap = { alignment, largestGap };
+    const suggestedAlignment = gap['suggestedAlignment'] === undefined
+      ? undefined : parseSuggestedAlignment(gap['suggestedAlignment']);
+    const insights = gap['insights'] === undefined
+      ? undefined : parseGapInsights(gap['insights']);
+    const importanceOrder = gap['importanceOrder'] === undefined
+      ? undefined : parseImportanceOrder(gap['importanceOrder']);
+    quadrantGap = { alignment, largestGap,
+      ...(suggestedAlignment ? { suggestedAlignment } : {}),
+      ...(insights ? { insights } : {}),
+      ...(importanceOrder ? { importanceOrder } : {}),
+    };
   }
   return { bestPossibleSelf: { writeup, domains },
     ...(currentSelf ? { currentSelf } : {}),
@@ -1021,7 +1130,8 @@ type PartialOnboarding = {
   bestPossibleSelf?: { writeup?: string; domains?: DomainSummaries };
   currentSelf?: { writeup?: string; domains?: DomainSummaries };
   quadrantGap?: { alignment?: Partial<Record<(typeof DOMAINS)[number], number>>;
-    largestGap?: string };
+    largestGap?: string; suggestedAlignment?: Record<Domain, number>;
+    insights?: GapInsights; importanceOrder?: Domain[] };
 };
 
 export function parseAdminSkipOnboarding(value: unknown): PartialOnboarding | undefined {
@@ -1066,9 +1176,18 @@ export function parseAdminSkipOnboarding(value: unknown): PartialOnboarding | un
     }
     const largestGap = gap['largestGap'] === undefined ? undefined
       : cleanText(gap['largestGap'], 1000, 'Largest gap');
+    const suggestedAlignment = gap['suggestedAlignment'] === undefined ? undefined
+      : parseSuggestedAlignment(gap['suggestedAlignment']);
+    const insights = gap['insights'] === undefined ? undefined
+      : parseGapInsights(gap['insights']);
+    const importanceOrder = gap['importanceOrder'] === undefined ? undefined
+      : parseImportanceOrder(gap['importanceOrder']);
     result.quadrantGap = {
       ...(alignment ? { alignment } : {}),
       ...(largestGap !== undefined ? { largestGap } : {}),
+      ...(suggestedAlignment ? { suggestedAlignment } : {}),
+      ...(insights ? { insights } : {}),
+      ...(importanceOrder ? { importanceOrder } : {}),
     };
   }
   return result;
@@ -1109,6 +1228,8 @@ export function mergeSkippedOnboarding(
     ...(!syntheticDraftGap ? draftedGap?.alignment : {}),
     ...incomingGap?.alignment,
   };
+  const suggestedAlignment = incomingGap?.suggestedAlignment ??
+    draftedGap?.suggestedAlignment ?? savedGap?.suggestedAlignment;
   return {
     bestPossibleSelf: {
       writeup: text(input?.bestPossibleSelf?.writeup, draft?.bestPossibleSelf?.writeup,
@@ -1126,6 +1247,15 @@ export function mergeSkippedOnboarding(
       alignment: alignment as Record<(typeof DOMAINS)[number], number>,
       largestGap: text(incomingGap?.largestGap, draftedGap?.largestGap,
         savedGap?.largestGap),
+      ...(suggestedAlignment ? { suggestedAlignment } : {}),
+      ...(incomingGap?.insights ?? draftedGap?.insights ?? savedGap?.insights ? {
+        insights: incomingGap?.insights ?? draftedGap?.insights ?? savedGap?.insights,
+      } : {}),
+      ...(incomingGap?.importanceOrder ?? draftedGap?.importanceOrder ??
+        savedGap?.importanceOrder ? {
+        importanceOrder: incomingGap?.importanceOrder ?? draftedGap?.importanceOrder ??
+          savedGap?.importanceOrder,
+      } : {}),
     },
     calendarByDate: state.calendarByDate,
   };

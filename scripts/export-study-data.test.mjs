@@ -66,6 +66,8 @@ test('default paid export is joinable and contains only metadata and ratings', (
   assert.equal(projected.run.participant_gender, 'woman');
   assert.equal(projected.run.participant_country, 'United States');
   assert.equal(projected.run.participant_education, 'bachelors');
+  assert.equal(projected.run.suggested_alignment_work_learning, '');
+  assert.equal(projected.run.importance_rank_work_learning, '');
   assert.equal(projected.run.calendar_day_count, 2);
   assert.equal(projected.run.calendar_dates, '2026-11-26|2026-11-27');
   assert.equal(projected.run.calendar_event_count, 3);
@@ -281,7 +283,19 @@ test('saved participant assignment drives exported order and nested comparative 
       quadrantGap: { alignment: {
         'Work & Learning': 2, 'Leisure & Enjoyment': 3,
         Relationships: 4, 'Growth & Well-being': 5,
-      }, largestGap: 'PRIVATE GAP' },
+      }, suggestedAlignment: {
+        'Work & Learning': 4, 'Leisure & Enjoyment': 1,
+        Relationships: 3, 'Growth & Well-being': 5,
+      }, largestGap: 'PRIVATE GAP',
+      importanceOrder: [
+        'Relationships', 'Work & Learning',
+        'Growth & Well-being', 'Leisure & Enjoyment',
+      ],
+      insights: {
+        'Work & Learning': {
+          gap: 'PRIVATE GAP INSIGHT', actionDirection: 'PRIVATE ACTION DIRECTION',
+        },
+      } },
     },
     sessions: {
       ...paid.sessions,
@@ -305,7 +319,37 @@ test('saved participant assignment drives exported order and nested comparative 
   assert.equal(result.sessions[0].session_key, 'challenge_baseline');
   assert.equal(result.sessions[0].order_index, 0);
   assert.equal(result.run.alignment_work_learning, 2);
+  assert.equal(result.run.suggested_alignment_work_learning, 4);
+  assert.equal(result.run.suggested_alignment_leisure_enjoyment, 1);
+  assert.equal(result.run.suggested_alignment_relationships, 3);
+  assert.equal(result.run.suggested_alignment_growth_well_being, 5);
+  assert.equal(result.run.importance_rank_relationships, 1);
+  assert.equal(result.run.importance_rank_work_learning, 2);
+  assert.equal(result.run.importance_rank_growth_well_being, 3);
+  assert.equal(result.run.importance_rank_leisure_enjoyment, 4);
   assert.equal(result.comparative.preferred_exercise, 'challenge');
   assert.equal(result.comparative.challenge_preferred_condition, 'active');
   assert.equal(JSON.stringify(result).includes('PRIVATE'), false);
+  const sensitive = projectRun(runPath, assigned, events, { includeResponses: true });
+  assert.equal(sensitive.responses.onboarding.quadrantGap.insights['Work & Learning'].gap,
+    'PRIVATE GAP INSIGHT');
+  assert.equal(sensitive.responses.onboarding.quadrantGap.insights['Work & Learning'].actionDirection,
+    'PRIVATE ACTION DIRECTION');
+  const malformed = projectRun(runPath, { ...assigned, onboarding: {
+    ...assigned.onboarding, quadrantGap: {
+      ...assigned.onboarding.quadrantGap,
+      importanceOrder: ['Relationships', 'Relationships', 'PRIVATE DOMAIN', 'Work & Learning'],
+    },
+  } }, events).run;
+  assert.equal(malformed.importance_rank_relationships, '');
+  assert.equal(JSON.stringify(malformed).includes('PRIVATE DOMAIN'), false);
+  const malformedSuggestion = projectRun(runPath, { ...assigned, onboarding: {
+    ...assigned.onboarding, quadrantGap: {
+      ...assigned.onboarding.quadrantGap,
+      suggestedAlignment: { 'Work & Learning': 0, Relationships: 'PRIVATE RATING' },
+    },
+  } }, events).run;
+  assert.equal(malformedSuggestion.suggested_alignment_work_learning, '');
+  assert.equal(malformedSuggestion.suggested_alignment_relationships, '');
+  assert.equal(JSON.stringify(malformedSuggestion).includes('PRIVATE RATING'), false);
 });

@@ -12,6 +12,9 @@ export const SESSION_ORDER = [
   'challenge_baseline', 'challenge_active',
 ];
 const EXERCISES = ['reflection', 'philosophy', 'challenge'];
+const GAP_DOMAINS = [
+  'Work & Learning', 'Leisure & Enjoyment', 'Relationships', 'Growth & Well-being',
+];
 const AGE_RANGES = new Set([
   '18-24', '25-34', '35-44', '45-54', '55-64', '65+', 'prefer_not_to_say',
 ]);
@@ -37,7 +40,7 @@ const SCREENS = new Set([
 ]);
 const OPERATIONS = new Set([
   'categorize_bps', 'categorize_current_self', 'recommend_philosopher', 'philosophy_turn',
-  'generate_challenge', 'transcribe_bps',
+  'generate_challenge', 'transcribe_bps', 'suggest_quadrant_gap',
 ]);
 const OUTCOMES = new Set(['success', 'error', 'done', 'partly', 'not_today']);
 const VISIBILITY = new Set(['visible', 'hidden']);
@@ -56,6 +59,10 @@ const RUN_COLUMNS = [
   'current_self_present', 'quadrant_gap_present',
   'alignment_work_learning', 'alignment_leisure_enjoyment',
   'alignment_relationships', 'alignment_growth_well_being',
+  'suggested_alignment_work_learning', 'suggested_alignment_leisure_enjoyment',
+  'suggested_alignment_relationships', 'suggested_alignment_growth_well_being',
+  'importance_rank_work_learning', 'importance_rank_leisure_enjoyment',
+  'importance_rank_relationships', 'importance_rank_growth_well_being',
 ];
 const SESSION_COLUMNS = [
   'analysis_run_id', 'protocol_version', 'session_key', 'intervention',
@@ -136,6 +143,13 @@ function rating(value) {
 
 function alignmentRating(value) {
   return Number.isInteger(value) && value >= 1 && value <= 5 ? value : '';
+}
+
+function importanceRanks(value) {
+  if (!Array.isArray(value) || value.length !== GAP_DOMAINS.length ||
+    new Set(value).size !== GAP_DOMAINS.length ||
+    value.some((domain) => !GAP_DOMAINS.includes(domain))) return {};
+  return Object.fromEntries(value.map((domain, index) => [domain, index + 1]));
 }
 
 function allowed(value, values) {
@@ -346,6 +360,8 @@ export function projectRun(runPath, rawData, eventDocs = [], options = {}) {
   const protocol = object(data.protocol);
   const gap = object(object(data.onboarding).quadrantGap);
   const alignment = object(gap.alignment);
+  const suggestedAlignment = object(gap.suggestedAlignment);
+  const importance = importanceRanks(gap.importanceOrder);
   const startedAt = iso(data.startedAt || data.createdAt);
   const participantAgeYears = ageYearsAtStart(demographics.birthDate, startedAt);
   const run = {
@@ -388,6 +404,14 @@ export function projectRun(runPath, rawData, eventDocs = [], options = {}) {
     alignment_leisure_enjoyment: alignmentRating(alignment['Leisure & Enjoyment']),
     alignment_relationships: alignmentRating(alignment.Relationships),
     alignment_growth_well_being: alignmentRating(alignment['Growth & Well-being']),
+    suggested_alignment_work_learning: alignmentRating(suggestedAlignment['Work & Learning']),
+    suggested_alignment_leisure_enjoyment: alignmentRating(suggestedAlignment['Leisure & Enjoyment']),
+    suggested_alignment_relationships: alignmentRating(suggestedAlignment.Relationships),
+    suggested_alignment_growth_well_being: alignmentRating(suggestedAlignment['Growth & Well-being']),
+    importance_rank_work_learning: importance['Work & Learning'] ?? '',
+    importance_rank_leisure_enjoyment: importance['Leisure & Enjoyment'] ?? '',
+    importance_rank_relationships: importance.Relationships ?? '',
+    importance_rank_growth_well_being: importance['Growth & Well-being'] ?? '',
   };
   const choices = object(rawFeedback.preferredConditionByExercise);
   const fallbackChoices = object(feedback.preferredConditionByExercise);
