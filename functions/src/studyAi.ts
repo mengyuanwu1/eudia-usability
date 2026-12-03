@@ -15,7 +15,10 @@ const DOMAIN_NAMES = [
 ] as const;
 
 type Domain = typeof DOMAIN_NAMES[number];
-type StudyProfile = { essay: string; domains: Record<Domain, string>; goal: string };
+type StudyProfile = {
+  bestPossibleSelf: { writeup: string; domains: Record<Domain, string> };
+  currentSelf?: { writeup: string; domains: Record<Domain, string> };
+};
 type ChatMessage = { role: 'user' | 'assistant'; content: string };
 
 type Philosopher = {
@@ -92,15 +95,27 @@ function stringField(
 
 function parseProfile(raw: unknown): StudyProfile {
   const profile = asObject(raw);
-  const rawDomains = asObject(profile['domains']);
-  const domains = {} as Record<Domain, string>;
-  for (const domain of DOMAIN_NAMES) {
-    domains[domain] = stringField(rawDomains[domain], domain, 3000);
-  }
+  const best = asObject(profile['bestPossibleSelf']);
+  const current = asObject(profile['currentSelf']);
+  const parseDomains = (rawDomains: unknown): Record<Domain, string> => {
+    const source = asObject(rawDomains);
+    const domains = {} as Record<Domain, string>;
+    for (const domain of DOMAIN_NAMES) {
+      domains[domain] = stringField(source[domain], domain, 3000);
+    }
+    return domains;
+  };
   return {
-    essay: stringField(profile['essay'], 'essay', 12000),
-    domains,
-    goal: stringField(profile['goal'], 'goal', 1000),
+    bestPossibleSelf: {
+      writeup: stringField(best['writeup'] ?? best['essay'] ?? profile['essay'],
+        'Best Possible Self', 12000),
+      domains: parseDomains(best['domains'] ?? profile['domains']),
+    },
+    ...(profile['currentSelf'] !== undefined ? { currentSelf: {
+      writeup: stringField(current['writeup'] ?? current['essay'],
+        'Current Realistic Self', 12000),
+      domains: parseDomains(current['domains']),
+    } } : {}),
   };
 }
 
@@ -108,7 +123,7 @@ async function savedProfile(uid: string): Promise<StudyProfile> {
   const snapshot = await getFirestore()
     .collection('users').doc(uid).get();
   const profile = parseProfile(snapshot.data()?.['onboarding']);
-  if (!profile.essay) {
+  if (!profile.bestPossibleSelf.writeup) {
     throw new HttpsError('failed-precondition', 'Complete Best Possible Self first.');
   }
   return profile;

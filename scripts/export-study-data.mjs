@@ -56,16 +56,15 @@ const RUN_COLUMNS = [
   'current_self_present', 'quadrant_gap_present',
   'alignment_work_learning', 'alignment_leisure_enjoyment',
   'alignment_relationships', 'alignment_growth_well_being',
-  'admin_skipped',
 ];
 const SESSION_COLUMNS = [
   'analysis_run_id', 'protocol_version', 'session_key', 'intervention',
   'condition', 'order_index', 'reflection_day', 'completed_at', 'survey_submitted_at',
-  'helpful', 'relevant', 'clarity', 'motivation', 'admin_skipped',
+  'helpful', 'relevant', 'clarity', 'motivation',
 ];
 const CALENDAR_DAY_COLUMNS = [
   'analysis_run_id', 'calendar_date', 'date_source', 'event_count',
-  'saved_at', 'admin_skipped',
+  'saved_at',
 ];
 const EVENT_COLUMNS = [
   'analysis_run_id', 'protocol_version', 'event_id', 'name', 'recorded_at',
@@ -76,11 +75,49 @@ const LINK_COLUMNS = ['analysis_run_id', 'prolific_pid'];
 const FEEDBACK_COLUMNS = [
   'analysis_run_id', 'submitted_at', 'preferred_exercise',
   'reflection_preferred_condition', 'philosophy_preferred_condition',
-  'challenge_preferred_condition', 'admin_skipped',
+  'challenge_preferred_condition',
 ];
 
 function object(value) {
   return value && typeof value === 'object' && !Array.isArray(value) ? value : {};
+}
+
+function canonicalOnboarding(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const saved = object(value);
+  const bestPossibleSelf = object(saved.bestPossibleSelf);
+  const currentSelf = object(saved.currentSelf);
+  const bestWriteup = bestPossibleSelf.writeup ?? bestPossibleSelf.essay ?? saved.essay;
+  const bestDomains = bestPossibleSelf.domains ?? saved.domains;
+  const currentWriteup = currentSelf.writeup ?? currentSelf.essay;
+  return {
+    ...(bestWriteup !== undefined || bestDomains !== undefined ? {
+      bestPossibleSelf: { writeup: bestWriteup ?? '', domains: object(bestDomains) },
+    } : {}),
+    ...(currentWriteup !== undefined || currentSelf.domains !== undefined ? {
+      currentSelf: { writeup: currentWriteup ?? '', domains: object(currentSelf.domains) },
+    } : {}),
+    ...(saved.quadrantGap !== undefined ? { quadrantGap: saved.quadrantGap } : {}),
+    ...(saved.calendarByDate !== undefined ? { calendarByDate: saved.calendarByDate } : {}),
+    ...(saved.skippedAt !== undefined ? { skippedAt: saved.skippedAt } : {}),
+  };
+}
+
+function withoutLegacySkipMarker(row) {
+  const result = { ...row };
+  delete result.admin_skipped;
+  return result;
+}
+
+function withoutLegacyAdminFlags(value) {
+  if (Array.isArray(value)) return value.map(withoutLegacyAdminFlags);
+  if (value && typeof value === 'object' &&
+    (Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null)) {
+    return Object.fromEntries(Object.entries(value)
+      .filter(([key]) => key !== 'adminSkipped')
+      .map(([key, entry]) => [key, withoutLegacyAdminFlags(entry)]));
+  }
+  return value;
 }
 
 function iso(value) {
@@ -301,7 +338,11 @@ export function projectRun(runPath, rawData, eventDocs = [], options = {}) {
     sessions.some((row) => row.admin_skipped) || events.some((row) => row.name === 'admin_skip') ||
     feedback.adminSkipped === true || rawFeedback.adminSkipped === true;
   if (source === 'preview' && !options.includePreview) return { excluded: 'preview' };
-  if (adminSkipped && !options.includeAdminSkips) return { excluded: 'admin_skip' };
+  // Preview status is authoritative for new admin runs. Legacy skip markers
+  // remain useful for excluding anomalous paid runs from the default export.
+  if (source === 'prolific' && adminSkipped && !options.includeAdminSkips) {
+    return { excluded: 'admin_skip' };
+  }
   const protocol = object(data.protocol);
   const gap = object(object(data.onboarding).quadrantGap);
   const alignment = object(gap.alignment);
@@ -347,7 +388,6 @@ export function projectRun(runPath, rawData, eventDocs = [], options = {}) {
     alignment_leisure_enjoyment: alignmentRating(alignment['Leisure & Enjoyment']),
     alignment_relationships: alignmentRating(alignment.Relationships),
     alignment_growth_well_being: alignmentRating(alignment['Growth & Well-being']),
-    admin_skipped: adminSkipped,
   };
   const choices = object(rawFeedback.preferredConditionByExercise);
   const fallbackChoices = object(feedback.preferredConditionByExercise);
@@ -362,23 +402,27 @@ export function projectRun(runPath, rawData, eventDocs = [], options = {}) {
       new Set(['baseline', 'active', 'same'])),
     challenge_preferred_condition: allowed(choices.challenge || fallbackChoices.challenge,
       new Set(['baseline', 'active', 'same'])),
-    admin_skipped: adminSkipped,
   } : undefined;
+  const responseCalendarByDate = Object.keys(object(object(data.onboarding).calendarByDate)).length
+    ? object(object(data.onboarding).calendarByDate) : data.calendarByDate ?? {};
   const responses = options.includeResponses ? {
     analysis_run_id: id,
     protocol_id: run.protocol_id,
     protocol_version: run.protocol_version,
-    onboarding: data.onboarding ?? null,
-    calendar_by_date: Object.keys(object(object(data.onboarding).calendarByDate)).length
-      ? object(object(data.onboarding).calendarByDate) : data.calendarByDate ?? {},
-    calendar_events: data.calendarEvents ?? [],
-    sessions: data.sessions ?? {},
-    surveys: data.surveys ?? null,
+    onboarding: withoutLegacyAdminFlags(canonicalOnboarding(data.onboarding)),
+    calendar_by_date: withoutLegacyAdminFlags(responseCalendarByDate),
+    calendar_events: withoutLegacyAdminFlags(data.calendarEvents ?? []),
+    sessions: withoutLegacyAdminFlags(data.sessions ?? {}),
+    surveys: withoutLegacyAdminFlags(data.surveys ?? null),
     participant_demographics: participant.demographics ?? null,
-    comparative_feedback: data.comparativeFeedback ?? null,
+    comparative_feedback: withoutLegacyAdminFlags(data.comparativeFeedback ?? null),
   } : undefined;
   return {
-    run, sessions, events, calendarDays, analysisRunId: id,
+    run,
+    sessions: sessions.map(withoutLegacySkipMarker),
+    events,
+    calendarDays: calendarDays.map(withoutLegacySkipMarker),
+    analysisRunId: id,
     ...(comparative ? { comparative } : {}),
     ...(responses ? { responses } : {}),
     ...(options.includeProlificLinks ? {
@@ -445,7 +489,7 @@ async function main() {
   const responses = [];
   const links = [];
   const excluded = { preview: 0, admin_skip: 0 };
-  for (const schemaVersion of [2, 3]) {
+  for (const schemaVersion of [2, 3, 4]) {
     for await (const snapshot of db.collection('users')
       .where('schemaVersion', '==', schemaVersion).stream()) {
       const eventSnapshot = await snapshot.ref.collection('events').get();

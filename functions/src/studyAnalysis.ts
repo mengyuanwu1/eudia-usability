@@ -24,7 +24,7 @@ export interface StudyProtocol {
   sessionOrder: SessionKey[];
 }
 
-export const ANALYSIS_SCHEMA_VERSION = 3 as const;
+export const ANALYSIS_SCHEMA_VERSION = 4 as const;
 export function buildProtocol(
   exerciseOrder: readonly Intervention[],
   assignmentStrategy: AssignmentStrategy,
@@ -64,7 +64,7 @@ export interface SessionAnalysis {
   completedAt: string;
   surveySubmittedAt?: string;
   survey?: RatingSummary;
-  adminSkipped: boolean;
+  skippedAt?: string;
 }
 
 export function summarizeSession(
@@ -74,10 +74,9 @@ export function summarizeSession(
   survey?: RatingSummary,
   surveySubmittedAt?: string,
   protocol: StudyProtocol = PROTOCOL,
+  skippedAt?: string,
 ): SessionAnalysis {
   const [intervention, condition] = key.split('_') as [Intervention, Condition];
-  const record = data && typeof data === 'object' && !Array.isArray(data)
-    ? data as Record<string, unknown> : {};
   return {
     sessionKey: key,
     intervention,
@@ -86,12 +85,12 @@ export function summarizeSession(
     protocolVersion: protocol.version,
     completedAt,
     ...(surveySubmittedAt ? { surveySubmittedAt } : {}),
+    ...(skippedAt ? { skippedAt } : {}),
     ...(survey ? { survey: {
       helpful: survey.helpful,
       relevant: survey.relevant,
       clarity: survey.clarity,
       motivation: survey.motivation,
     } } : {}),
-    adminSkipped: record['adminSkipped'] === true || record['preview'] === true,
   };
 }

@@ -14,7 +14,7 @@ test('protocol fixes all six baseline then active sessions', () => {
 test('session summary preserves ratings but omits reflective text and comments', () => {
   const summary = summarizeSession(
     'philosophy_active', '2026-11-28T12:00:00Z',
-    { userMessage: 'SECRET REFLECTION', adminSkipped: true },
+    { userMessage: 'SECRET REFLECTION' },
     { helpful: 7, relevant: 6, clarity: 5, motivation: 4,
       comment: 'SECRET COMMENT' },
     '2026-11-28T12:02:00Z',
@@ -22,7 +22,16 @@ test('session summary preserves ratings but omits reflective text and comments',
   assert.equal(summary.intervention, 'philosophy');
   assert.equal(summary.condition, 'active');
   assert.equal(summary.orderIndex, 3);
-  assert.equal(summary.adminSkipped, true);
+  assert.equal('adminSkipped' in summary, false);
   assert.equal(summary.survey.helpful, 7);
   assert.equal(JSON.stringify(summary).includes('SECRET'), false);
+});
+
+test('skipped session summary records timestamp without ratings or marker', () => {
+  const skippedAt = '2026-11-28T12:00:00Z';
+  const summary = summarizeSession('reflection_baseline', skippedAt,
+    {}, undefined, undefined, PROTOCOL, skippedAt);
+  assert.equal(summary.skippedAt, skippedAt);
+  assert.equal(summary.survey, undefined);
+  assert.equal('adminSkipped' in summary, false);
 });

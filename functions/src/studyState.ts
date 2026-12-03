@@ -44,26 +44,26 @@ const AI_OPERATIONS = [
 const OUTCOMES = ['success', 'error', 'done', 'partly', 'not_today'] as const;
 const VISIBILITY_STATES = ['visible', 'hidden'] as const;
 
+type DomainSummaries = Record<(typeof DOMAINS)[number], string>;
+
+interface SelfReflection {
+  writeup: string;
+  domains: DomainSummaries;
+}
+
 interface Profile {
-  essay: string;
-  domains: Record<(typeof DOMAINS)[number], string>;
-  goal?: string;
+  bestPossibleSelf: SelfReflection;
   calendarByDate?: Record<string, CalendarDay>;
-  currentSelf?: {
-    essay: string;
-    domains: Record<(typeof DOMAINS)[number], string>;
-  };
+  currentSelf?: SelfReflection;
   quadrantGap?: {
     alignment: Record<(typeof DOMAINS)[number], number>;
     largestGap: string;
   };
-  adminSkipped?: true;
 }
 
 interface BestPossibleSelfDraft {
-  essay: string;
-  domains?: Profile['domains'];
-  goal?: string;
+  writeup: string;
+  domains?: DomainSummaries;
   updatedAt: string;
 }
 
@@ -74,8 +74,8 @@ const ONBOARDING_STAGES = [
 type OnboardingStage = (typeof ONBOARDING_STAGES)[number];
 
 interface CurrentSelfProgress {
-  essay?: string;
-  domains?: Profile['domains'];
+  writeup?: string;
+  domains?: DomainSummaries;
   updatedAt: string;
 }
 
@@ -100,7 +100,6 @@ interface CalendarEvent {
   end: string;
   notes?: string;
   dateKey?: string;
-  adminSkipped?: true;
 }
 
 interface CalendarDay {
@@ -132,6 +131,7 @@ interface Participant {
 interface SubmittedSurvey<T> {
   answers: T;
   submittedAt: string;
+  skippedAt?: string;
 }
 
 interface StudySurveys {
@@ -140,11 +140,11 @@ interface StudySurveys {
 }
 
 interface ComparativeFeedback {
-  preferredExercise: Intervention;
-  preferredConditionByExercise: Record<Intervention, 'baseline' | 'active' | 'same'>;
+  preferredExercise?: Intervention;
+  preferredConditionByExercise?: Record<Intervention, 'baseline' | 'active' | 'same'>;
   comment?: string;
-  adminSkipped?: true;
   submittedAt: string;
+  skippedAt?: string;
 }
 
 type ComparativeFeedbackInput = Omit<ComparativeFeedback, 'submittedAt'>;
@@ -152,6 +152,7 @@ type ComparativeFeedbackInput = Omit<ComparativeFeedback, 'submittedAt'>;
 interface Session {
   data: unknown;
   completedAt: string;
+  skippedAt?: string;
   survey?: SurveyAnswers;
   surveySubmittedAt?: string;
 }
@@ -163,6 +164,8 @@ interface StudyState {
   startedAt?: string;
   completedAt?: string;
   onboarding?: Profile;
+  onboardingSavedAt?: string;
+  calendarSkippedAt?: string;
   onboardingDraft?: OnboardingDraft;
   calendarEvents: CalendarEvent[];
   calendarByDate: Record<string, CalendarDay>;
@@ -207,10 +210,10 @@ function analysisMetadata(data: admin.firestore.DocumentData | undefined): {
   const id = existing ?? randomBytes(16).toString('hex');
   const patch: Record<string, unknown> = {};
   if (!existing) patch['analysisRunId'] = id;
-  if (data?.['schemaVersion'] === undefined) {
-    patch['schemaVersion'] = 3;
+  if (Number(data?.['schemaVersion'] ?? 0) < 4) {
+    patch['schemaVersion'] = 4;
   }
-  if (data?.['analysisSchemaVersion'] === undefined) {
+  if (Number(data?.['analysisSchemaVersion'] ?? 0) < ANALYSIS_SCHEMA_VERSION) {
     patch['analysisSchemaVersion'] = ANALYSIS_SCHEMA_VERSION;
   }
   if (data?.['protocol'] === undefined) patch['protocol'] = PROTOCOL;
@@ -260,10 +263,79 @@ function timestampIso(value: unknown): string {
   return '';
 }
 
+function storedDomains(value: unknown): DomainSummaries {
+  const raw = asRecord(value);
+  return Object.fromEntries(DOMAINS.map((domain) => [
+    domain, typeof raw[domain] === 'string' ? raw[domain] : '',
+  ])) as DomainSummaries;
+}
+
+export function normalizeStoredProfile(value: unknown): Profile | undefined {
+  if (!plainRecord(value)) return undefined;
+  const raw = value;
+  const best = asRecord(raw['bestPossibleSelf']);
+  const current = asRecord(raw['currentSelf']);
+  const gap = asRecord(raw['quadrantGap']);
+  const alignment = asRecord(gap['alignment']);
+  const writeup = best['writeup'] ?? best['essay'] ?? raw['essay'];
+  const currentWriteup = current['writeup'] ?? current['essay'];
+  return {
+    bestPossibleSelf: {
+      writeup: typeof writeup === 'string' ? writeup : '',
+      domains: storedDomains(best['domains'] ?? raw['domains']),
+    },
+    ...(raw['currentSelf'] !== undefined ? { currentSelf: {
+      writeup: typeof currentWriteup === 'string' ? currentWriteup : '',
+      domains: storedDomains(current['domains']),
+    } } : {}),
+    ...(raw['quadrantGap'] !== undefined ? { quadrantGap: {
+      alignment: Object.fromEntries(
+        DOMAINS.filter((domain) => typeof alignment[domain] === 'number')
+          .map((domain) => [domain, alignment[domain]]),
+      ) as Record<(typeof DOMAINS)[number], number>,
+      largestGap: typeof gap['largestGap'] === 'string' ? gap['largestGap'] : '',
+    } } : {}),
+    ...(raw['calendarByDate'] !== undefined ? {
+      calendarByDate: asRecord(raw['calendarByDate']) as Record<string, CalendarDay>,
+    } : {}),
+  };
+}
+
+export function normalizeStoredOnboardingDraft(value: unknown): OnboardingDraft | undefined {
+  if (!plainRecord(value)) return undefined;
+  const raw = value;
+  const best = asRecord(raw['bestPossibleSelf']);
+  const current = asRecord(raw['currentSelf']);
+  const gap = asRecord(raw['quadrantGap']);
+  const bestWriteup = best['writeup'] ?? best['essay'];
+  const currentWriteup = current['writeup'] ?? current['essay'];
+  return {
+    ...(ONBOARDING_STAGES.includes(raw['stage'] as OnboardingStage)
+      ? { stage: raw['stage'] as OnboardingStage } : {}),
+    ...(raw['bestPossibleSelf'] !== undefined ? { bestPossibleSelf: {
+      writeup: typeof bestWriteup === 'string' ? bestWriteup : '',
+      ...(best['domains'] !== undefined ? { domains: storedDomains(best['domains']) } : {}),
+      updatedAt: typeof best['updatedAt'] === 'string' ? best['updatedAt'] : '',
+    } } : {}),
+    ...(raw['currentSelf'] !== undefined ? { currentSelf: {
+      ...(currentWriteup !== undefined ? {
+        writeup: typeof currentWriteup === 'string' ? currentWriteup : '',
+      } : {}),
+      ...(current['domains'] !== undefined ? { domains: storedDomains(current['domains']) } : {}),
+      updatedAt: typeof current['updatedAt'] === 'string' ? current['updatedAt'] : '',
+    } } : {}),
+    ...(raw['quadrantGap'] !== undefined ? { quadrantGap: {
+      ...gap,
+      updatedAt: typeof gap['updatedAt'] === 'string' ? gap['updatedAt'] : '',
+    } as QuadrantGapProgress } : {}),
+    ...(typeof raw['updatedAt'] === 'string' ? { updatedAt: raw['updatedAt'] } : {}),
+  };
+}
+
 function stateFrom(data: admin.firestore.DocumentData | undefined): StudyState {
   if (!data) return emptyState();
-  const onboarding = data['onboarding'] as Profile | undefined;
-  const onboardingDraft = data['onboardingDraft'] as OnboardingDraft | undefined;
+  const onboarding = normalizeStoredProfile(data['onboarding']);
+  const onboardingDraft = normalizeStoredOnboardingDraft(data['onboardingDraft']);
   const canonicalSurveys = asRecord(data['surveys']);
   const postIntervention = asRecord(canonicalSurveys['postIntervention']);
   const rawSessions = asRecord(data['sessions']);
@@ -275,7 +347,9 @@ function stateFrom(data: admin.firestore.DocumentData | undefined): StudyState {
     const canonical = storedSurvey['answers'] &&
       typeof storedSurvey['submittedAt'] === 'string'
       ? { answers: storedSurvey['answers'] as SurveyAnswers,
-        submittedAt: storedSurvey['submittedAt'] } : undefined;
+        submittedAt: storedSurvey['submittedAt'],
+        ...(typeof storedSurvey['skippedAt'] === 'string'
+          ? { skippedAt: storedSurvey['skippedAt'] } : {}) } : undefined;
     const legacy = session?.survey && session.surveySubmittedAt
       ? { answers: session.survey, submittedAt: session.surveySubmittedAt } : undefined;
     const survey = canonical ?? legacy;
@@ -292,7 +366,9 @@ function stateFrom(data: admin.firestore.DocumentData | undefined): StudyState {
   const canonicalComparativeSurvey = canonicalComparative['answers'] &&
     typeof canonicalComparative['submittedAt'] === 'string'
     ? { answers: canonicalComparative['answers'] as ComparativeFeedbackInput,
-      submittedAt: canonicalComparative['submittedAt'] } : undefined;
+      submittedAt: canonicalComparative['submittedAt'],
+      ...(typeof canonicalComparative['skippedAt'] === 'string'
+        ? { skippedAt: canonicalComparative['skippedAt'] } : {}) } : undefined;
   const legacyComparative = data['comparativeFeedback'] as ComparativeFeedback | undefined;
   const comparativeSurvey = canonicalComparativeSurvey ??
     (legacyComparative ? {
@@ -300,7 +376,8 @@ function stateFrom(data: admin.firestore.DocumentData | undefined): StudyState {
       submittedAt: legacyComparative.submittedAt,
     } : undefined);
   const comparativeFeedback = comparativeSurvey
-    ? { ...comparativeSurvey.answers, submittedAt: comparativeSurvey.submittedAt }
+    ? { ...comparativeSurvey.answers, submittedAt: comparativeSurvey.submittedAt,
+      ...(comparativeSurvey.skippedAt ? { skippedAt: comparativeSurvey.skippedAt } : {}) }
     : undefined;
   const rawParticipant = asRecord(data['participant']);
   const participant: Participant | undefined =
@@ -309,6 +386,8 @@ function stateFrom(data: admin.firestore.DocumentData | undefined): StudyState {
   const startedAt = timestampIso(data['startedAt']) || timestampIso(data['createdAt']);
   const completedAt = timestampIso(data['completedAt']) ||
     legacyComparative?.submittedAt;
+  const onboardingSavedAt = timestampIso(data['onboardingSavedAt']);
+  const calendarSkippedAt = timestampIso(data['calendarSkippedAt']);
   const prolificPid = participant?.prolificPid;
   const launchContext = participant?.source === 'prolific' &&
     typeof prolificPid === 'string'
@@ -326,6 +405,8 @@ function stateFrom(data: admin.firestore.DocumentData | undefined): StudyState {
     ...(startedAt ? { startedAt } : {}),
     ...(completedAt ? { completedAt } : {}),
     onboarding,
+    ...(onboardingSavedAt ? { onboardingSavedAt } : {}),
+    ...(calendarSkippedAt ? { calendarSkippedAt } : {}),
     ...(onboardingDraft ? { onboardingDraft } : {}),
     calendarEvents: Array.isArray(data['calendarEvents'])
       ? data['calendarEvents'] as CalendarEvent[] : [],
@@ -476,40 +557,38 @@ function cleanText(value: unknown, max: number, name: string): string {
 
 export function parseBestPossibleSelfDraft(value: unknown): Omit<BestPossibleSelfDraft, 'updatedAt'> {
   const raw = asRecord(value);
-  const essay = cleanText(raw['essay'], 12000, 'Best Possible Self');
-  if (!essay) {
+  const best = raw['bestPossibleSelf'] === undefined ? raw : asRecord(raw['bestPossibleSelf']);
+  const writeup = cleanText(best['writeup'] ?? best['essay'], 12000, 'Best Possible Self');
+  if (!writeup) {
     throw new HttpsError('invalid-argument', 'Write your Best Possible Self first.');
   }
-  let domains: Profile['domains'] | undefined;
-  if (raw['domains'] !== undefined) {
-    if (!plainRecord(raw['domains'])) {
+  let domains: DomainSummaries | undefined;
+  if (best['domains'] !== undefined) {
+    if (!plainRecord(best['domains'])) {
       throw new HttpsError('invalid-argument', 'Best Possible Self domains must be an object.');
     }
-    const rawDomains = raw['domains'];
+    const rawDomains = best['domains'];
     domains = Object.fromEntries(DOMAINS.map((domain) => [
       domain, cleanText(rawDomains[domain] ?? '', 3000, domain),
-    ])) as Profile['domains'];
+    ])) as DomainSummaries;
   }
-  const goal = raw['goal'] === undefined ? '' : cleanText(raw['goal'], 1000, 'Goal');
-  return { essay, ...(domains ? { domains } : {}), ...(goal ? { goal } : {}) };
+  return { writeup, ...(domains ? { domains } : {}) };
 }
 
 interface OnboardingProgressInput {
   stage: OnboardingStage;
-  essay?: string;
-  domains?: Profile['domains'];
-  goal?: string;
+  bestPossibleSelf?: { writeup?: string; domains?: DomainSummaries };
   currentSelf?: Omit<CurrentSelfProgress, 'updatedAt'>;
   quadrantGap?: Omit<QuadrantGapProgress, 'updatedAt'>;
 }
 
-function parseProgressDomains(value: unknown, name: string): Profile['domains'] | undefined {
+function parseProgressDomains(value: unknown, name: string): DomainSummaries {
   if (!plainRecord(value)) {
     throw new HttpsError('invalid-argument', `${name} domains must be an object.`);
   }
   const domains = Object.fromEntries(DOMAINS.map((domain) => [
     domain, cleanText(value[domain] ?? '', 3000, `${name} ${domain}`),
-  ])) as Profile['domains'];
+  ])) as DomainSummaries;
   return domains;
 }
 
@@ -519,24 +598,29 @@ export function parseOnboardingProgress(value: unknown): OnboardingProgressInput
   if (!ONBOARDING_STAGES.includes(stage as OnboardingStage)) {
     throw new HttpsError('invalid-argument', 'Choose a valid onboarding stage.');
   }
-  const essay = raw['essay'] === undefined
-    ? '' : cleanText(raw['essay'], 12000, 'Best Possible Self');
-  const domains = raw['domains'] === undefined
-    ? undefined : parseProgressDomains(raw['domains'], 'Best Possible Self');
-  const goal = raw['goal'] === undefined ? '' : cleanText(raw['goal'], 1000, 'Goal');
+  const best = raw['bestPossibleSelf'] === undefined ? raw : asRecord(raw['bestPossibleSelf']);
+  const bestWriteupValue = best['writeup'] ?? best['essay'];
+  const bestWriteup = bestWriteupValue === undefined
+    ? undefined : cleanText(bestWriteupValue, 12000, 'Best Possible Self');
+  const bestDomains = best['domains'] === undefined
+    ? undefined : parseProgressDomains(best['domains'], 'Best Possible Self');
+  const bestPossibleSelf = bestWriteup !== undefined || bestDomains !== undefined
+    ? { ...(bestWriteup !== undefined ? { writeup: bestWriteup } : {}),
+      ...(bestDomains ? { domains: bestDomains } : {}) } : undefined;
   let currentSelf: OnboardingProgressInput['currentSelf'];
   if (raw['currentSelf'] !== undefined) {
     if (!plainRecord(raw['currentSelf'])) {
       throw new HttpsError('invalid-argument', 'Current Realistic Self must be an object.');
     }
     const current = raw['currentSelf'];
-    const currentEssay = current['essay'] === undefined
-      ? '' : cleanText(current['essay'], 12000, 'Current Realistic Self');
+    const currentWriteupValue = current['writeup'] ?? current['essay'];
+    const currentWriteup = currentWriteupValue === undefined
+      ? undefined : cleanText(currentWriteupValue, 12000, 'Current Realistic Self');
     const currentDomains = current['domains'] === undefined
       ? undefined : parseProgressDomains(current['domains'], 'Current Realistic Self');
-    if (currentEssay || currentDomains) {
+    if (currentWriteup !== undefined || currentDomains) {
       currentSelf = {
-        ...(currentEssay ? { essay: currentEssay } : {}),
+        ...(currentWriteup !== undefined ? { writeup: currentWriteup } : {}),
         ...(currentDomains ? { domains: currentDomains } : {}),
       };
     }
@@ -572,9 +656,7 @@ export function parseOnboardingProgress(value: unknown): OnboardingProgressInput
   }
   return {
     stage: stage as OnboardingStage,
-    ...(essay ? { essay } : {}),
-    ...(domains ? { domains } : {}),
-    ...(goal ? { goal } : {}),
+    ...(bestPossibleSelf ? { bestPossibleSelf } : {}),
     ...(currentSelf ? { currentSelf } : {}),
     ...(quadrantGap ? { quadrantGap } : {}),
   };
@@ -586,19 +668,18 @@ export function mergeOnboardingProgress(
   updatedAt: string,
 ): OnboardingDraft {
   const previous = state.onboardingDraft ?? {};
-  const hasBestPossibleSelf = input.essay !== undefined || input.domains !== undefined ||
-    input.goal !== undefined;
-  const essay = input.essay ?? previous.bestPossibleSelf?.essay ?? state.onboarding?.essay;
-  if (hasBestPossibleSelf && !essay) {
+  const hasBestPossibleSelf = input.bestPossibleSelf !== undefined;
+  const writeup = input.bestPossibleSelf?.writeup ?? previous.bestPossibleSelf?.writeup ??
+    state.onboarding?.bestPossibleSelf.writeup;
+  if (hasBestPossibleSelf && !writeup) {
     throw new HttpsError('invalid-argument', 'Write your Best Possible Self first.');
   }
   const bestPossibleSelf = hasBestPossibleSelf ? {
-    essay: essay!,
-    ...(input.domains ?? previous.bestPossibleSelf?.domains ?? state.onboarding?.domains
-      ? { domains: input.domains ?? previous.bestPossibleSelf?.domains ?? state.onboarding?.domains }
-      : {}),
-    ...(input.goal ?? previous.bestPossibleSelf?.goal ?? state.onboarding?.goal
-      ? { goal: input.goal ?? previous.bestPossibleSelf?.goal ?? state.onboarding?.goal }
+    writeup: writeup!,
+    ...(input.bestPossibleSelf?.domains ?? previous.bestPossibleSelf?.domains ??
+      state.onboarding?.bestPossibleSelf.domains
+      ? { domains: input.bestPossibleSelf?.domains ?? previous.bestPossibleSelf?.domains ??
+          state.onboarding?.bestPossibleSelf.domains }
       : {}),
     updatedAt,
   } as BestPossibleSelfDraft : previous.bestPossibleSelf;
@@ -627,13 +708,16 @@ export function validateOnboardingProgressStage(
   draft: OnboardingDraft,
 ): void {
   const stage = draft.stage;
-  const essay = draft.bestPossibleSelf?.essay ?? state.onboarding?.essay ?? '';
-  const domains = draft.bestPossibleSelf?.domains ?? state.onboarding?.domains;
-  const currentEssay = draft.currentSelf?.essay ?? state.onboarding?.currentSelf?.essay ?? '';
+  const writeup = draft.bestPossibleSelf?.writeup ??
+    state.onboarding?.bestPossibleSelf.writeup ?? '';
+  const domains = draft.bestPossibleSelf?.domains ??
+    state.onboarding?.bestPossibleSelf.domains;
+  const currentWriteup = draft.currentSelf?.writeup ??
+    state.onboarding?.currentSelf?.writeup ?? '';
   const currentDomains = draft.currentSelf?.domains ?? state.onboarding?.currentSelf?.domains;
   if (stage === 'domains' || stage === 'current_self' ||
     stage === 'current_self_domains' || stage === 'quadrant_gap') {
-    if (!essay) throw new HttpsError('invalid-argument', 'Write your Best Possible Self first.');
+    if (!writeup) throw new HttpsError('invalid-argument', 'Write your Best Possible Self first.');
   }
   if (stage === 'current_self' || stage === 'current_self_domains' || stage === 'quadrant_gap') {
     if (!domains || DOMAINS.some((domain) => !domains[domain]?.trim())) {
@@ -641,7 +725,7 @@ export function validateOnboardingProgressStage(
     }
   }
   if (stage === 'current_self_domains' || stage === 'quadrant_gap') {
-    if (!currentEssay) {
+    if (!currentWriteup) {
       throw new HttpsError('invalid-argument', 'Write your Current Realistic Self first.');
     }
   }
@@ -651,7 +735,7 @@ export function validateOnboardingProgressStage(
   }
 }
 
-function completeDomainMap(domains: Profile['domains'] | undefined): domains is Profile['domains'] {
+function completeDomainMap(domains: DomainSummaries | undefined): domains is DomainSummaries {
   return !!domains && DOMAINS.every((domain) => !!domains[domain]?.trim());
 }
 
@@ -699,24 +783,29 @@ export function parseDemographics(value: unknown): Demographics {
 
 function parseProfile(value: unknown): Profile {
   const raw = asRecord(value);
-  const essay = cleanText(raw['essay'], 12000, 'Best Possible Self');
-  if (!essay) {
+  if (raw['adminSkipped'] === true) {
+    throw new HttpsError('failed-precondition', 'Refresh the study to use the current admin skip.');
+  }
+  const rawBest = asRecord(raw['bestPossibleSelf']);
+  const writeup = cleanText(rawBest['writeup'] ?? rawBest['essay'] ?? raw['essay'],
+    12000, 'Best Possible Self');
+  if (!writeup) {
     throw new HttpsError('invalid-argument', 'Write your Best Possible Self first.');
   }
-  const rawDomains = asRecord(raw['domains']);
+  const rawDomains = asRecord(rawBest['domains'] ?? raw['domains']);
   const domains = Object.fromEntries(DOMAINS.map((domain) => [
     domain, cleanText(rawDomains[domain] ?? '', 3000, domain),
-  ])) as Profile['domains'];
-  const goal = cleanText(raw['goal'] ?? '', 1000, 'Goal');
+  ])) as DomainSummaries;
   let currentSelf: Profile['currentSelf'];
   if (raw['currentSelf'] !== undefined) {
     const current = asRecord(raw['currentSelf']);
-    const currentEssay = cleanText(current['essay'], 12000, 'Current Realistic Self');
-    if (!currentEssay) {
+    const currentWriteup = cleanText(current['writeup'] ?? current['essay'],
+      12000, 'Current Realistic Self');
+    if (!currentWriteup) {
       throw new HttpsError('invalid-argument', 'Write your Current Realistic Self first.');
     }
     const currentDomains = asRecord(current['domains']);
-    const parsedCurrentDomains = {} as Profile['domains'];
+    const parsedCurrentDomains = {} as DomainSummaries;
     for (const domain of DOMAINS) {
       const note = cleanText(currentDomains[domain] ?? '', 3000, `Current ${domain}`);
       if (!note) {
@@ -725,7 +814,7 @@ function parseProfile(value: unknown): Profile {
       parsedCurrentDomains[domain] = note;
     }
     currentSelf = {
-      essay: currentEssay,
+      writeup: currentWriteup,
       domains: parsedCurrentDomains,
     };
   }
@@ -745,13 +834,9 @@ function parseProfile(value: unknown): Profile {
     if (!largestGap) throw new HttpsError('invalid-argument', 'Describe your largest gap.');
     quadrantGap = { alignment, largestGap };
   }
-  if (raw['adminSkipped'] !== undefined && typeof raw['adminSkipped'] !== 'boolean') {
-    throw new HttpsError('invalid-argument', 'Invalid admin skip marker.');
-  }
-  return { essay, domains, ...(goal ? { goal } : {}),
+  return { bestPossibleSelf: { writeup, domains },
     ...(currentSelf ? { currentSelf } : {}),
-    ...(quadrantGap ? { quadrantGap } : {}),
-    ...(raw['adminSkipped'] === true ? { adminSkipped: true as const } : {}) };
+    ...(quadrantGap ? { quadrantGap } : {}) };
 }
 
 export function parseCalendarEvents(value: unknown, selectedDateKey?: string): CalendarEvent[] {
@@ -775,8 +860,8 @@ export function parseCalendarEvents(value: unknown, selectedDateKey?: string): C
     if (dateKey !== undefined && !isCalendarDateKey(dateKey)) {
       throw new HttpsError('invalid-argument', `Event ${index + 1} has invalid local date.`);
     }
-    if (raw['adminSkipped'] !== undefined && typeof raw['adminSkipped'] !== 'boolean') {
-      throw new HttpsError('invalid-argument', `Event ${index + 1} has invalid admin skip marker.`);
+    if (raw['adminSkipped'] !== undefined || id.startsWith('preview-admin-')) {
+      throw new HttpsError('invalid-argument', 'Use the admin skip control to skip this calendar step.');
     }
     if (!id || !title || !start || !end || ids.has(id)) {
       throw new HttpsError('invalid-argument', `Event ${index + 1} is incomplete or repeated.`);
@@ -789,8 +874,7 @@ export function parseCalendarEvents(value: unknown, selectedDateKey?: string): C
     }
     return { id, title, start: new Date(startMs).toISOString(),
       end: new Date(endMs).toISOString(), ...(notes ? { notes } : {}),
-      ...(dateKey ? { dateKey } : {}),
-      ...(raw['adminSkipped'] === true ? { adminSkipped: true as const } : {}) };
+      ...(dateKey ? { dateKey } : {}) };
   });
 }
 
@@ -844,7 +928,7 @@ function parseComparativeFeedback(value: unknown): ComparativeFeedbackInput {
     throw new HttpsError('invalid-argument', 'Choose a preferred exercise.');
   }
   const rawConditions = asRecord(raw['preferredConditionByExercise']);
-  const preferredConditionByExercise = {} as ComparativeFeedback['preferredConditionByExercise'];
+  const preferredConditionByExercise = {} as Record<Intervention, 'baseline' | 'active' | 'same'>;
   for (const exercise of EXERCISES) {
     const choice = rawConditions[exercise];
     if (!['baseline', 'active', 'same'].includes(String(choice))) {
@@ -853,16 +937,258 @@ function parseComparativeFeedback(value: unknown): ComparativeFeedbackInput {
     preferredConditionByExercise[exercise] = choice as 'baseline' | 'active' | 'same';
   }
   const comment = cleanText(raw['comment'] ?? '', 1000, 'Comparative comment');
-  if (raw['adminSkipped'] !== undefined && raw['adminSkipped'] !== true) {
-    throw new HttpsError('invalid-argument', 'Invalid admin skip marker.');
+  if (raw['adminSkipped'] !== undefined) {
+    throw new HttpsError('invalid-argument', 'Use the admin skip control to skip feedback.');
   }
   return {
     preferredExercise: preferredExercise as Intervention,
     preferredConditionByExercise,
     ...(comment ? { comment } : {}),
-    ...(raw['adminSkipped'] === true ? { adminSkipped: true as const } : {}),
   };
 }
+
+type PartialOnboarding = {
+  bestPossibleSelf?: { writeup?: string; domains?: DomainSummaries };
+  currentSelf?: { writeup?: string; domains?: DomainSummaries };
+  quadrantGap?: { alignment?: Partial<Record<(typeof DOMAINS)[number], number>>;
+    largestGap?: string };
+};
+
+export function parseAdminSkipOnboarding(value: unknown): PartialOnboarding | undefined {
+  if (value === undefined) return undefined;
+  if (!plainRecord(value)) {
+    throw new HttpsError('invalid-argument', 'Onboarding answers must be an object.');
+  }
+  const result: PartialOnboarding = {};
+  for (const field of ['bestPossibleSelf', 'currentSelf'] as const) {
+    if (value[field] === undefined) continue;
+    if (!plainRecord(value[field])) {
+      throw new HttpsError('invalid-argument', `${field} must be an object.`);
+    }
+    const raw = value[field] as Record<string, unknown>;
+    const writeup = raw['writeup'] === undefined ? undefined
+      : cleanText(raw['writeup'], 12000, field);
+    const domains = raw['domains'] === undefined ? undefined
+      : parseProgressDomains(raw['domains'], field);
+    result[field] = {
+      ...(writeup !== undefined ? { writeup } : {}),
+      ...(domains ? { domains } : {}),
+    };
+  }
+  if (value['quadrantGap'] !== undefined) {
+    if (!plainRecord(value['quadrantGap'])) {
+      throw new HttpsError('invalid-argument', 'Values map must be an object.');
+    }
+    const gap = value['quadrantGap'] as Record<string, unknown>;
+    let alignment: Partial<Record<(typeof DOMAINS)[number], number>> | undefined;
+    if (gap['alignment'] !== undefined) {
+      if (!plainRecord(gap['alignment'])) {
+        throw new HttpsError('invalid-argument', 'Values map alignment must be an object.');
+      }
+      alignment = {};
+      for (const [domain, score] of Object.entries(gap['alignment'])) {
+        if (!DOMAINS.includes(domain as (typeof DOMAINS)[number]) ||
+          typeof score !== 'number' || !Number.isInteger(score) || score < 1 || score > 5) {
+          throw new HttpsError('invalid-argument', 'Each alignment rating must be 1–5.');
+        }
+        alignment[domain as (typeof DOMAINS)[number]] = score;
+      }
+    }
+    const largestGap = gap['largestGap'] === undefined ? undefined
+      : cleanText(gap['largestGap'], 1000, 'Largest gap');
+    result.quadrantGap = {
+      ...(alignment ? { alignment } : {}),
+      ...(largestGap !== undefined ? { largestGap } : {}),
+    };
+  }
+  return result;
+}
+
+function nonSyntheticPreviewText(value: string): string {
+  return value.startsWith('Preview admin skip:') ||
+    value === 'Synthetic current self response for preview testing.' ||
+    value.startsWith('Synthetic preview summary for ') ||
+    value.startsWith('Synthetic current situation for ') ||
+    value === 'Synthetic preview values gap.' ? '' : value;
+}
+
+export function mergeSkippedOnboarding(
+  state: StudyState, input: PartialOnboarding | undefined, oldAdminSkipped: boolean,
+): Profile {
+  const saved = state.onboarding;
+  const draft = state.onboardingDraft;
+  const text = (incoming: string | undefined, drafted: string | undefined,
+    stored: string | undefined): string =>
+    [incoming, drafted, stored]
+      .map((value) => oldAdminSkipped ? nonSyntheticPreviewText(value ?? '') : value ?? '')
+      .find((value) => value.length > 0) ?? '';
+  const domains = (incoming: DomainSummaries | undefined, drafted: DomainSummaries | undefined,
+    stored: DomainSummaries | undefined): DomainSummaries =>
+    Object.fromEntries(DOMAINS.map((domain) => [domain,
+      text(incoming?.[domain], drafted?.[domain], stored?.[domain]),
+    ])) as DomainSummaries;
+  const savedGap = saved?.quadrantGap;
+  const draftedGap = draft?.quadrantGap;
+  const incomingGap = input?.quadrantGap;
+  const syntheticSavedGap = oldAdminSkipped &&
+    savedGap?.largestGap === 'Synthetic preview values gap.';
+  const syntheticDraftGap = oldAdminSkipped &&
+    draftedGap?.largestGap === 'Synthetic preview values gap.';
+  const alignment = {
+    ...(!syntheticSavedGap ? savedGap?.alignment : {}),
+    ...(!syntheticDraftGap ? draftedGap?.alignment : {}),
+    ...incomingGap?.alignment,
+  };
+  return {
+    bestPossibleSelf: {
+      writeup: text(input?.bestPossibleSelf?.writeup, draft?.bestPossibleSelf?.writeup,
+        saved?.bestPossibleSelf.writeup),
+      domains: domains(input?.bestPossibleSelf?.domains, draft?.bestPossibleSelf?.domains,
+        saved?.bestPossibleSelf.domains),
+    },
+    currentSelf: {
+      writeup: text(input?.currentSelf?.writeup, draft?.currentSelf?.writeup,
+        saved?.currentSelf?.writeup),
+      domains: domains(input?.currentSelf?.domains, draft?.currentSelf?.domains,
+        saved?.currentSelf?.domains),
+    },
+    quadrantGap: {
+      alignment: alignment as Record<(typeof DOMAINS)[number], number>,
+      largestGap: text(incomingGap?.largestGap, draftedGap?.largestGap,
+        savedGap?.largestGap),
+    },
+    calendarByDate: state.calendarByDate,
+  };
+}
+
+export const studyAdminSkipStep = onCall({ region: REGION }, async (request) => {
+  const uid = uidOrThrow(request);
+  const raw = asRecord(request.data);
+  const step = raw['step'];
+  if (!['onboarding', 'calendar', 'session', 'survey', 'comparative'].includes(String(step))) {
+    throw new HttpsError('invalid-argument', 'Choose a valid step to skip.');
+  }
+  const key = step === 'session' || step === 'survey' ? parseSessionKey(raw['key']) : undefined;
+  const onboardingInput = step === 'onboarding'
+    ? parseAdminSkipOnboarding(raw['onboarding']) : undefined;
+  const ref = runRef(uid);
+  return admin.firestore().runTransaction(async (tx) => {
+    const snap = await tx.get(ref);
+    if (!snap.exists) throw new HttpsError('failed-precondition', 'Open the study first.');
+    const state = await stateFromSnapshot(tx, uid, snap);
+    requirePreviewAdmin(request, state);
+    const now = new Date().toISOString();
+    const metadata = analysisMetadata(snap.data()).patch;
+    if (step === 'onboarding') {
+      if (Object.keys(state.sessions).length) {
+        throw new HttpsError('failed-precondition', 'Onboarding is locked after the first activity.');
+      }
+      const onboarding = mergeSkippedOnboarding(state, onboardingInput,
+        asRecord(snap.data()?.['onboarding'])['adminSkipped'] === true);
+      const patch = {
+        onboarding, onboardingSavedAt: now, ...metadata,
+        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+      };
+      ensureDocumentCapacity(snap.data(), patch);
+      tx.update(ref, { ...patch,
+        onboardingDraft: admin.firestore.FieldValue.delete() });
+      return { ...state, onboarding, onboardingSavedAt: now, onboardingDraft: undefined };
+    }
+    if (!state.onboarding || (!state.onboardingSavedAt &&
+      !state.onboarding.bestPossibleSelf.writeup)) {
+      throw new HttpsError('failed-precondition', 'Finish onboarding first.');
+    }
+    if (step === 'calendar') {
+      if (Object.keys(state.sessions).length) {
+        throw new HttpsError('failed-precondition', 'Calendar is locked after the first activity.');
+      }
+      const patch = { calendarSkippedAt: now, ...metadata,
+        updatedAt: admin.firestore.FieldValue.serverTimestamp() };
+      tx.set(ref, patch, { merge: true });
+      return { ...state, calendarSkippedAt: now };
+    }
+    if (step === 'session' && key) {
+      if (state.sessions[key]) return state;
+      if (!state.calendarSkippedAt && !state.calendarEvents.length &&
+        !Object.values(state.calendarByDate).some((day) => day.events?.length)) {
+        throw new HttpsError('failed-precondition', 'Finish calendar first.');
+      }
+      const index = state.protocol.sessionOrder.indexOf(key);
+      for (const prior of state.protocol.sessionOrder.slice(0, index)) {
+        if (!state.sessions[prior]?.surveySubmittedAt) {
+          throw new HttpsError('failed-precondition', 'Finish the previous survey first.');
+        }
+      }
+      const saved: Session = { data: {}, completedAt: now, skippedAt: now };
+      const sessions = { ...state.sessions, [key]: saved };
+      const patch = {
+        sessions,
+        sessionAnalysis: {
+          ...asRecord(snap.data()?.['sessionAnalysis']),
+          [key]: summarizeSession(key, now, {}, undefined, undefined,
+            state.protocol, now),
+        },
+        ...metadata,
+        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+      };
+      ensureDocumentCapacity(snap.data(), patch);
+      tx.update(ref, patch);
+      return { ...state, sessions };
+    }
+    if (step === 'survey' && key) {
+      const session = state.sessions[key];
+      if (!session) {
+        throw new HttpsError('failed-precondition', 'Finish the activity first.');
+      }
+      if (session.surveySubmittedAt) return state;
+      const survey: SubmittedSurvey<SurveyAnswers> = {
+        answers: {} as SurveyAnswers, submittedAt: now, skippedAt: now,
+      };
+      const saved: Session = { ...session, survey: {} as SurveyAnswers,
+        surveySubmittedAt: now };
+      const sessions = { ...state.sessions, [key]: saved };
+      const surveys: StudySurveys = {
+        ...state.surveys,
+        postIntervention: { ...state.surveys.postIntervention, [key]: survey },
+      };
+      const patch = {
+        sessions,
+        surveys,
+        sessionAnalysis: {
+          ...asRecord(snap.data()?.['sessionAnalysis']),
+          [key]: summarizeSession(key, saved.completedAt, saved.data,
+            undefined, now, state.protocol, saved.skippedAt),
+        },
+        ...metadata,
+        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+      };
+      ensureDocumentCapacity(snap.data(), patch);
+      tx.update(ref, patch);
+      return { ...state, sessions, surveys };
+    }
+    if (!state.protocol.sessionOrder.every((sessionKey) =>
+      !!state.sessions[sessionKey]?.surveySubmittedAt)) {
+      throw new HttpsError('failed-precondition', 'Finish all six activity surveys first.');
+    }
+    if (state.comparativeFeedback) return state;
+    const feedback: ComparativeFeedback = { submittedAt: now, skippedAt: now };
+    const comparative: SubmittedSurvey<ComparativeFeedbackInput> = {
+      answers: {}, submittedAt: now, skippedAt: now,
+    };
+    const patch = {
+      surveys: { ...state.surveys, comparative },
+      comparativeFeedbackAnalysis: { submittedAt: now, skippedAt: now,
+        protocolVersion: state.protocol.version },
+      completedAt: admin.firestore.FieldValue.serverTimestamp(),
+      ...metadata,
+      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+    };
+    ensureDocumentCapacity(snap.data(), patch);
+    tx.update(ref, patch);
+    return { ...state, completedAt: now, comparativeFeedback: feedback,
+      surveys: { ...state.surveys, comparative } };
+  });
+});
 
 export const studyGetState = onCall({ region: REGION }, async (request) => {
   const uid = uidOrThrow(request);
@@ -904,7 +1230,7 @@ export const studyGetState = onCall({ region: REGION }, async (request) => {
     const state = { ...emptyState(), protocol, participant,
       startedAt: new Date().toISOString() };
     tx.create(ref, {
-      schemaVersion: 3,
+      schemaVersion: 4,
       analysisSchemaVersion: ANALYSIS_SCHEMA_VERSION,
       analysisRunId,
       protocol,
@@ -966,7 +1292,7 @@ export const studySaveDemographics = onCall({ region: REGION }, async (request) 
     const patch = {
       participant,
       ...analysisMetadata(snap.data()).patch,
-      schemaVersion: 3,
+      schemaVersion: 4,
       analysisSchemaVersion: ANALYSIS_SCHEMA_VERSION,
       updatedAt: admin.firestore.FieldValue.serverTimestamp(),
     };
@@ -1036,7 +1362,9 @@ export const studySaveOnboardingProgress = onCall({ region: REGION }, async (req
       !state.participant?.demographics) {
       throw new HttpsError('failed-precondition', 'Complete participant details first.');
     }
-    if (input.essay?.startsWith('Preview admin skip:')) requirePreviewAdmin(request, state);
+    if (input.bestPossibleSelf?.writeup?.startsWith('Preview admin skip:')) {
+      throw new HttpsError('failed-precondition', 'Refresh the study to use the current admin skip.');
+    }
     if (Object.keys(state.sessions).length) {
       throw new HttpsError('failed-precondition', 'Onboarding is locked after the first session.');
     }
@@ -1045,33 +1373,35 @@ export const studySaveOnboardingProgress = onCall({ region: REGION }, async (req
     let onboarding = state.onboarding;
     let profileChanged = false;
     if (onboarding) {
-      const mirror: Record<string, unknown> = {};
-      if (input.essay) mirror['essay'] = input.essay;
-      if (completeDomainMap(input.domains)) mirror['domains'] = input.domains;
-      if (input.goal) mirror['goal'] = input.goal;
+      let next = { ...onboarding };
+      if (input.bestPossibleSelf?.writeup !== undefined ||
+        completeDomainMap(input.bestPossibleSelf?.domains)) {
+        next = { ...next, bestPossibleSelf: {
+          writeup: input.bestPossibleSelf?.writeup ?? onboarding.bestPossibleSelf.writeup,
+          domains: completeDomainMap(input.bestPossibleSelf?.domains)
+            ? input.bestPossibleSelf.domains : onboarding.bestPossibleSelf.domains,
+        } };
+        profileChanged = true;
+      }
       if (input.currentSelf) {
-        const essay = input.currentSelf.essay ?? onboarding.currentSelf?.essay ??
-          onboardingDraft.currentSelf?.essay;
+        const writeup = input.currentSelf.writeup ?? onboarding.currentSelf?.writeup ??
+          onboardingDraft.currentSelf?.writeup;
         const domains = completeDomainMap(input.currentSelf.domains)
           ? input.currentSelf.domains : onboarding.currentSelf?.domains;
-        if (essay && completeDomainMap(domains)) {
-          mirror['currentSelf'] = { essay, domains };
+        if (writeup !== undefined && domains) {
+          next = { ...next, currentSelf: { writeup, domains } };
+          profileChanged = true;
         }
       }
       if (input.quadrantGap) {
         const alignment = input.quadrantGap.alignment ?? onboarding.quadrantGap?.alignment;
         const largestGap = input.quadrantGap.largestGap ?? onboarding.quadrantGap?.largestGap;
         if (alignment && largestGap) {
-          mirror['quadrantGap'] = { alignment, largestGap };
+          next = { ...next, quadrantGap: { alignment, largestGap } };
+          profileChanged = true;
         }
       }
-      profileChanged = Object.keys(mirror).length > 0;
-      if (profileChanged) {
-        onboarding = {
-          ...parseProfile({ ...onboarding, ...mirror }),
-          calendarByDate: state.calendarByDate,
-        };
-      }
+      if (profileChanged) onboarding = { ...next, calendarByDate: state.calendarByDate };
     }
     const patch = {
       onboardingDraft,
@@ -1099,8 +1429,8 @@ export const studySaveBestPossibleSelfDraft = onCall({ region: REGION }, async (
       !state.participant?.demographics) {
       throw new HttpsError('failed-precondition', 'Complete participant details first.');
     }
-    if (draftInput.essay.startsWith('Preview admin skip:')) {
-      requirePreviewAdmin(request, state);
+    if (draftInput.writeup.startsWith('Preview admin skip:')) {
+      throw new HttpsError('invalid-argument', 'Use the admin skip control to skip this step.');
     }
     if (Object.keys(state.sessions).length) {
       throw new HttpsError('failed-precondition', 'Onboarding is locked after the first session.');
@@ -1111,18 +1441,19 @@ export const studySaveBestPossibleSelfDraft = onCall({ region: REGION }, async (
     if (state.onboarding) {
       const onboarding = {
         ...state.onboarding,
-        essay: draftInput.essay,
-        ...(draftInput.domains ? { domains: draftInput.domains } : {}),
-        ...(draftInput.goal ? { goal: draftInput.goal } : {}),
+        bestPossibleSelf: {
+          writeup: draftInput.writeup,
+          domains: draftInput.domains ?? state.onboarding.bestPossibleSelf.domains,
+        },
       };
       const patch = {
         onboarding,
-        onboardingDraft: admin.firestore.FieldValue.delete(),
         ...analysisMetadata(snap.data()).patch,
         updatedAt: admin.firestore.FieldValue.serverTimestamp(),
       };
       ensureDocumentCapacity(snap.data(), patch);
-      tx.set(ref, patch, { merge: true });
+      tx.update(ref, { ...patch,
+        onboardingDraft: admin.firestore.FieldValue.delete() });
       return { ...state, onboarding, onboardingDraft: undefined };
     }
     const onboardingDraft: OnboardingDraft = {
@@ -1134,7 +1465,7 @@ export const studySaveBestPossibleSelfDraft = onCall({ region: REGION }, async (
       updatedAt: admin.firestore.FieldValue.serverTimestamp(),
     };
     ensureDocumentCapacity(snap.data(), patch);
-    // Replace the draft map as one field so removing an optional goal or domains
+    // Replace the draft map as one field so removed legacy values
     // does not leave old values behind in Firestore's recursive merge.
     tx.set(ref, patch, { mergeFields: Object.keys(patch) });
     return { ...state, onboardingDraft };
@@ -1158,8 +1489,8 @@ export const studySaveOnboarding = onCall({ region: REGION }, async (request) =>
       throw new HttpsError('invalid-argument',
         'Complete Current Realistic Self and the four life-domain alignment ratings.');
     }
-    if (profile.adminSkipped || profile.essay.startsWith('Preview admin skip:')) {
-      requirePreviewAdmin(request, state);
+    if (profile.bestPossibleSelf.writeup.startsWith('Preview admin skip:')) {
+      throw new HttpsError('invalid-argument', 'Use the admin skip control to skip onboarding.');
     }
     if (Object.keys(state.sessions).length) {
       throw new HttpsError('failed-precondition', 'Onboarding is locked after the first session.');
@@ -1169,14 +1500,14 @@ export const studySaveOnboarding = onCall({ region: REGION }, async (request) =>
     delete next.onboardingDraft;
     const patch = {
       onboarding: storedOnboarding,
-      onboardingDraft: admin.firestore.FieldValue.delete(),
       onboardingSavedAt: admin.firestore.FieldValue.serverTimestamp(),
       ...analysisMetadata(snap.data()).patch,
       updatedAt: admin.firestore.FieldValue.serverTimestamp(),
     };
     ensureDocumentCapacity(snap.data(), patch);
-    tx.set(ref, patch, { merge: true });
-    return next;
+    tx.update(ref, { ...patch,
+      onboardingDraft: admin.firestore.FieldValue.delete() });
+    return { ...next, onboardingSavedAt: new Date().toISOString() };
   });
 });
 
@@ -1191,9 +1522,6 @@ export const studySaveCalendarEvents = onCall({ region: REGION }, async (request
       throw new HttpsError('failed-precondition', 'Save a dated calendar day instead.');
     }
     rejectAdminPaidRun(request, state);
-    if (events.some((event) => event.adminSkipped || event.id.startsWith('preview-admin-'))) {
-      requirePreviewAdmin(request, state);
-    }
     if (!state.onboarding) {
       throw new HttpsError('failed-precondition', 'Finish onboarding first.');
     }
@@ -1232,9 +1560,6 @@ export const studySaveCalendarDate = onCall({ region: REGION }, async (request) 
     if (!state.onboarding) {
       throw new HttpsError('failed-precondition', 'Finish onboarding first.');
     }
-    if (events.some((event) => event.adminSkipped || event.id.startsWith('preview-admin-'))) {
-      requirePreviewAdmin(request, state);
-    }
     const existing = state.calendarByDate[dateKey];
     if (existing && JSON.stringify(existing.events) === JSON.stringify(events)) return state;
     if (existing && reflectionUsesDate(state.sessions as Record<string, unknown>, dateKey)) {
@@ -1254,7 +1579,7 @@ export const studySaveCalendarDate = onCall({ region: REGION }, async (request) 
       updatedAt: admin.firestore.FieldValue.serverTimestamp(),
     };
     ensureDocumentCapacity(snap.data(), patch);
-    tx.set(ref, patch, { merge: true });
+    tx.set(ref, patch, { mergeFields: Object.keys(patch) });
     return next;
   });
 });
@@ -1270,56 +1595,53 @@ export const studySaveSession = onCall({ region: REGION }, async (request) => {
     const state = await stateFromSnapshot(tx, uid, snap);
     rejectAdminPaidRun(request, state);
     const sessionData = asRecord(data);
-    const adminSkipped = sessionData['adminSkipped'] === true ||
-      sessionData['preview'] === true;
-    if (adminSkipped) {
-      requirePreviewAdmin(request, state);
+    if (sessionData['adminSkipped'] !== undefined || sessionData['preview'] === true) {
+      throw new HttpsError('invalid-argument', 'Use the admin skip control to skip this activity.');
     }
     if (!state.onboarding) {
       throw new HttpsError('failed-precondition', 'Finish onboarding first.');
     }
-    if (!state.calendarEvents.length && !Object.values(state.calendarByDate).some((day) =>
-      Array.isArray(day.events) && day.events.length > 0)) {
+    if (!state.calendarSkippedAt && !state.calendarEvents.length &&
+      !Object.values(state.calendarByDate).some((day) =>
+        Array.isArray(day.events) && day.events.length > 0)) {
       throw new HttpsError('failed-precondition', 'Save a calendar day first.');
     }
     if (key === 'reflection_baseline' || key === 'reflection_active') {
-      if (!adminSkipped) {
-        const dateKey = sessionData['day'];
-        if (!isCalendarDateKey(dateKey)) {
-          throw new HttpsError('invalid-argument', 'Choose a saved reflection date.');
+      const dateKey = sessionData['day'];
+      if (!isCalendarDateKey(dateKey)) {
+        throw new HttpsError('invalid-argument', 'Choose a saved reflection date.');
+      }
+      const datedEvents = state.calendarByDate[dateKey]?.events;
+      const dayEvents = Array.isArray(datedEvents) ? datedEvents :
+        Object.keys(state.calendarByDate).length === 0 ? state.calendarEvents : [];
+      if (!dayEvents.length) {
+        throw new HttpsError('failed-precondition', 'Save this calendar date first.');
+      }
+      const ids = new Set(dayEvents.map((event) => event.id));
+      if (key === 'reflection_baseline') {
+        if (typeof sessionData['eventId'] !== 'string' ||
+          !ids.has(sessionData['eventId'])) {
+          throw new HttpsError('invalid-argument',
+            'Choose an event from the saved calendar date.');
         }
-        const datedEvents = state.calendarByDate[dateKey]?.events;
-        const dayEvents = Array.isArray(datedEvents) ? datedEvents :
-          Object.keys(state.calendarByDate).length === 0 ? state.calendarEvents : [];
-        if (!dayEvents.length) {
-          throw new HttpsError('failed-precondition', 'Save this calendar date first.');
-        }
-        const ids = new Set(dayEvents.map((event) => event.id));
-        if (key === 'reflection_baseline') {
-          if (typeof sessionData['eventId'] !== 'string' ||
-            !ids.has(sessionData['eventId'])) {
-            throw new HttpsError('invalid-argument',
-              'Choose an event from the saved calendar date.');
-          }
-        } else {
-          const selected = sessionData['events'];
-          if (!Array.isArray(selected) || !selected.length ||
-            selected.some((event) => typeof asRecord(event)['eventId'] !== 'string' ||
-              !ids.has(asRecord(event)['eventId'] as string))) {
-            throw new HttpsError('invalid-argument',
-              'Reflect on events from the saved calendar date.');
-          }
+      } else {
+        const selected = sessionData['events'];
+        if (!Array.isArray(selected) || !selected.length ||
+          selected.some((event) => typeof asRecord(event)['eventId'] !== 'string' ||
+            !ids.has(asRecord(event)['eventId'] as string))) {
+          throw new HttpsError('invalid-argument',
+            'Reflect on events from the saved calendar date.');
         }
       }
     }
     const index = state.protocol.sessionOrder.indexOf(key);
     for (const prior of state.protocol.sessionOrder.slice(0, index)) {
-      if (!state.sessions[prior]?.survey) {
+      if (!state.sessions[prior]?.surveySubmittedAt) {
         throw new HttpsError('failed-precondition', 'Finish the previous survey first.');
       }
     }
     const previous = state.sessions[key];
-    if (previous?.survey) {
+    if (previous?.surveySubmittedAt) {
       throw new HttpsError('failed-precondition', 'Session already finished.');
     }
     const completedAt = previous?.completedAt ?? new Date().toISOString();
@@ -1358,7 +1680,7 @@ export const studySaveSurvey = onCall({ region: REGION }, async (request) => {
     if (!session) {
       throw new HttpsError('failed-precondition', 'Finish this session before its survey.');
     }
-    if (session.survey) {
+    if (session.surveySubmittedAt) {
       if (JSON.stringify(session.survey) === JSON.stringify(answers)) return state;
       throw new HttpsError('failed-precondition', 'Survey already submitted.');
     }
@@ -1378,7 +1700,7 @@ export const studySaveSurvey = onCall({ region: REGION }, async (request) => {
     const next = { ...state, sessions, surveys };
     const summary: SessionAnalysis = summarizeSession(
       key, saved.completedAt, saved.data, answers, saved.surveySubmittedAt,
-      state.protocol,
+      state.protocol, saved.skippedAt,
     );
     const patch = {
       surveys: { postIntervention: { [key]: canonicalSurvey } },
@@ -1400,9 +1722,8 @@ export const studySaveComparativeFeedback = onCall({ region: REGION }, async (re
     const snap = await tx.get(ref);
     const state = await stateFromSnapshot(tx, uid, snap);
     rejectAdminPaidRun(request, state);
-    if (feedback.adminSkipped) requirePreviewAdmin(request, state);
     if (!state.protocol.sessionOrder.every((key) =>
-      !!state.sessions[key]?.survey && !!state.sessions[key]?.surveySubmittedAt)) {
+      !!state.sessions[key]?.surveySubmittedAt)) {
       throw new HttpsError('failed-precondition', 'Finish all six activity surveys first.');
     }
     if (state.comparativeFeedback) {
@@ -1423,7 +1744,6 @@ export const studySaveComparativeFeedback = onCall({ region: REGION }, async (re
       comparativeFeedbackAnalysis: {
         preferredExercise: feedback.preferredExercise,
         preferredConditionByExercise: feedback.preferredConditionByExercise,
-        adminSkipped: feedback.adminSkipped === true,
         submittedAt,
         protocolVersion: state.protocol.version,
       },

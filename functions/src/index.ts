@@ -22,6 +22,7 @@ export {
   studySaveSession,
   studySaveSurvey,
   studySaveComparativeFeedback,
+  studyAdminSkipStep,
   studyLogEvent,
 } from './studyState';
 

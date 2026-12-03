@@ -3,6 +3,8 @@ const test = require('node:test');
 const {
   ensureDocumentCapacity, mergeOnboardingProgress, parseBestPossibleSelfDraft,
   parseCalendarEvents, parseDemographics, parseOnboardingProgress,
+  parseAdminSkipOnboarding, normalizeStoredProfile, normalizeStoredOnboardingDraft,
+  mergeSkippedOnboarding,
   validateOnboardingProgressStage,
 } = require('../lib/studyState.js');
 
@@ -24,7 +26,7 @@ test('each onboarding Continue stores its next stage and explicit empty notes', 
   const written = mergeOnboardingProgress({ onboardingDraft: first },
     parseOnboardingProgress({ stage: 'domains', essay: '  Future life  ', domains: emptyDomains }),
     timestamp);
-  assert.equal(written.bestPossibleSelf.essay, 'Future life');
+  assert.equal(written.bestPossibleSelf.writeup, 'Future life');
   assert.deepEqual(written.bestPossibleSelf.domains, emptyDomains);
   assert.doesNotThrow(() => validateOnboardingProgressStage({}, written));
   assert.throws(() => validateOnboardingProgressStage({}, {
@@ -38,7 +40,7 @@ test('each onboarding Continue stores its next stage and explicit empty notes', 
     parseOnboardingProgress({
       stage: 'current_self_domains', currentSelf: { essay: '  Current life  ', domains: emptyDomains },
     }), timestamp);
-  assert.equal(current.currentSelf.essay, 'Current life');
+  assert.equal(current.currentSelf.writeup, 'Current life');
   assert.deepEqual(current.currentSelf.domains, emptyDomains);
   assert.doesNotThrow(() => validateOnboardingProgressStage({}, current));
   assert.throws(() => validateOnboardingProgressStage({}, {
@@ -61,35 +63,89 @@ test('onboarding progress rejects invalid stages and unbounded or invalid fields
     /domains must be an object/);
 });
 
-test('Best Possible Self checkpoint accepts a trimmed essay and optional bounded review fields', () => {
+test('Best Possible Self checkpoint maps legacy essay to nested writeup and drops goal', () => {
   assert.deepEqual(parseBestPossibleSelfDraft({ essay: '  My future self  ' }), {
-    essay: 'My future self',
+    writeup: 'My future self',
   });
   assert.deepEqual(parseBestPossibleSelfDraft({
     essay: '  My future self  ',
     domains: { 'Work & Learning': '  More purposeful work  ' },
     goal: '  Call a friend  ',
   }), {
-    essay: 'My future self',
+    writeup: 'My future self',
     domains: {
       'Work & Learning': 'More purposeful work',
       'Leisure & Enjoyment': '',
       Relationships: '',
       'Growth & Well-being': '',
     },
-    goal: 'Call a friend',
   });
   assert.throws(() => parseBestPossibleSelfDraft({ essay: '  ' }),
     /Write your Best Possible Self first/);
   assert.throws(() => parseBestPossibleSelfDraft({ essay: 'x'.repeat(12001) }),
     /Best Possible Self is too long/);
-  assert.throws(() => parseBestPossibleSelfDraft({ essay: 'valid', goal: 'x'.repeat(1001) }),
-    /Goal is too long/);
+  assert.deepEqual(parseBestPossibleSelfDraft({ bestPossibleSelf: { writeup: 'New writeup' } }),
+    { writeup: 'New writeup' });
   assert.throws(() => parseBestPossibleSelfDraft({
     essay: 'valid', domains: { Relationships: 'x'.repeat(3001) },
   }), /Relationships is too long/);
   assert.throws(() => parseBestPossibleSelfDraft({ essay: 'valid', domains: [] }),
     /domains must be an object/);
+});
+
+test('stored onboarding and draft normalize legacy fields without losing explicit edits', () => {
+  const old = {
+    essay: 'Real BPS', domains, goal: 'Old goal', adminSkipped: true,
+    currentSelf: { essay: 'Current writeup', domains },
+  };
+  const normalized = normalizeStoredProfile(old);
+  assert.equal(normalized.bestPossibleSelf.writeup, 'Real BPS');
+  assert.deepEqual(normalized.bestPossibleSelf.domains, domains);
+  assert.equal(normalized.currentSelf.writeup, 'Current writeup');
+  assert.equal('goal' in normalized, false);
+  assert.equal('adminSkipped' in normalized, false);
+  const draft = normalizeStoredOnboardingDraft({
+    bestPossibleSelf: { essay: 'Draft text', goal: 'Old goal' },
+    currentSelf: { essay: 'Current draft' },
+  });
+  assert.equal(draft.bestPossibleSelf.writeup, 'Draft text');
+  assert.equal(draft.currentSelf.writeup, 'Current draft');
+  assert.equal('goal' in draft.bestPossibleSelf, false);
+});
+
+test('admin onboarding skip accepts only bounded partial answers and ratings', () => {
+  const input = parseAdminSkipOnboarding({
+    bestPossibleSelf: { writeup: '  Real reflection  ', domains: { Relationships: 'Family' } },
+    quadrantGap: { alignment: { Relationships: 4 } },
+  });
+  assert.equal(input.bestPossibleSelf.writeup, 'Real reflection');
+  assert.equal(input.bestPossibleSelf.domains.Relationships, 'Family');
+  assert.deepEqual(input.quadrantGap.alignment, { Relationships: 4 });
+  assert.throws(() => parseAdminSkipOnboarding({
+    quadrantGap: { alignment: { Relationships: 0 } },
+  }), /1–5/);
+});
+
+test('admin skip preserves real saved answers despite empty local inputs', () => {
+  const saved = {
+    bestPossibleSelf: { writeup: 'Real BPS essay', domains },
+    currentSelf: { writeup: 'Synthetic current self response for preview testing.',
+      domains: Object.fromEntries(Object.keys(domains).map((name) =>
+        [name, `Synthetic current situation for ${name}.`])) },
+    quadrantGap: { alignment: Object.fromEntries(Object.keys(domains).map((name) =>
+      [name, 3])), largestGap: 'Synthetic preview values gap.' },
+  };
+  const result = mergeSkippedOnboarding({ onboarding: saved, onboardingDraft: undefined,
+    calendarByDate: {} }, {
+    bestPossibleSelf: { writeup: '', domains: Object.fromEntries(Object.keys(domains)
+      .map((name) => [name, ''])) },
+    quadrantGap: { alignment: { Relationships: 5 } },
+  }, true);
+  assert.equal(result.bestPossibleSelf.writeup, 'Real BPS essay');
+  assert.deepEqual(result.bestPossibleSelf.domains, domains);
+  assert.equal(result.currentSelf.writeup, '');
+  assert.deepEqual(result.quadrantGap.alignment, { Relationships: 5 });
+  assert.equal(result.quadrantGap.largestGap, '');
 });
 
 test('dated calendar events carry the selected local date despite UTC rollover', () => {

@@ -94,7 +94,7 @@ export async function createOrResumeParticipantRun(
     }
     const protocol = buildProtocol(shuffledExercises(), 'randomized');
     tx.create(ref, {
-      schemaVersion: 3,
+      schemaVersion: 4,
       analysisSchemaVersion: ANALYSIS_SCHEMA_VERSION,
       analysisRunId: randomBytes(16).toString('hex'),
       protocol,

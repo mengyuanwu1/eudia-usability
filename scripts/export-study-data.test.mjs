@@ -125,9 +125,45 @@ test('reflective responses appear only under explicit response option', () => {
   assert.match(JSON.stringify(projected.responses), /PRIVATE ESSAY/);
   assert.match(JSON.stringify(projected.responses), /PRIVATE FIRST DAY/);
   assert.match(JSON.stringify(projected.responses), /PRIVATE DEMOGRAPHIC/);
+  assert.deepEqual(projected.responses.onboarding.bestPossibleSelf,
+    { writeup: 'PRIVATE ESSAY', domains: {} });
+  assert.equal('essay' in projected.responses.onboarding, false);
+  assert.equal('goal' in projected.responses.onboarding, false);
   assert.deepEqual(projected.responses.calendar_by_date,
     paid.onboarding.calendarByDate);
   assert.equal(JSON.stringify(projected.responses).includes(paid.participant.prolificPid), false);
+  const legacyCurrent = projectRun(runPath, { ...paid, onboarding: {
+    ...paid.onboarding,
+    currentSelf: { essay: 'PRIVATE CURRENT LEGACY', domains: { Relationships: 'Friends' } },
+  } }, events, { includeResponses: true });
+  assert.deepEqual(legacyCurrent.responses.onboarding.currentSelf,
+    { writeup: 'PRIVATE CURRENT LEGACY', domains: { Relationships: 'Friends' } });
+});
+
+test('nested onboarding responses retain writeups and domains without a goal field', () => {
+  const current = { ...paid, schemaVersion: 4, onboarding: {
+    bestPossibleSelf: { writeup: 'PRIVATE FUTURE', domains: {
+      'Work & Learning': 'PRIVATE WORK',
+    } },
+    currentSelf: { writeup: 'PRIVATE CURRENT', domains: {
+      Relationships: 'PRIVATE RELATIONSHIPS',
+    } },
+    calendarByDate: paid.onboarding.calendarByDate,
+  } };
+  const projected = projectRun(runPath, current, events, { includeResponses: true });
+  assert.equal(projected.responses.onboarding.bestPossibleSelf.writeup, 'PRIVATE FUTURE');
+  assert.equal(projected.responses.onboarding.bestPossibleSelf.domains['Work & Learning'],
+    'PRIVATE WORK');
+  assert.equal(projected.responses.onboarding.currentSelf.writeup, 'PRIVATE CURRENT');
+  assert.equal(projected.responses.onboarding.currentSelf.domains.Relationships,
+    'PRIVATE RELATIONSHIPS');
+  assert.equal(projected.run.current_self_present, true);
+  assert.equal('goal' in projected.responses.onboarding, false);
+  assert.equal('essay' in projected.responses.onboarding.currentSelf, false);
+  assert.equal(JSON.stringify(projected).includes('admin_skipped'), false);
+  const defaultExport = projectRun(runPath, current, events);
+  assert.equal(JSON.stringify(defaultExport).includes('PRIVATE FUTURE'), false);
+  assert.equal(JSON.stringify(defaultExport).includes('PRIVATE CURRENT'), false);
 });
 
 test('demographic fields reject unapproved values and CSV formula text', () => {
@@ -169,6 +205,19 @@ test('participant details screen is retained as a safe event code', () => {
 
 test('preview and admin skip runs are excluded unless explicitly included', () => {
   assert.equal(projectRun(runPath, { ...paid, participant: { source: 'preview' } }, events).excluded, 'preview');
+  const markedPreview = { ...paid, schemaVersion: 4,
+    participant: { source: 'preview' }, onboarding: {
+      ...paid.onboarding, adminSkipped: true, skippedAt: '2026-12-02T00:00:00Z',
+      calendarByDate: { '2026-11-26': { events: [
+        { id: 'preview-admin-event', title: 'PRIVATE PREVIEW EVENT', adminSkipped: true },
+      ], savedAt: '2026-11-27T02:00:00Z' } },
+  } };
+  const includedPreview = projectRun(runPath, markedPreview, events,
+    { includePreview: true, includeResponses: true });
+  assert.ok(includedPreview.run);
+  assert.equal(JSON.stringify(includedPreview).includes('admin_skipped'), false);
+  assert.equal(JSON.stringify(includedPreview).includes('adminSkipped'), false);
+  assert.equal(includedPreview.responses.onboarding.skippedAt, '2026-12-02T00:00:00Z');
   assert.equal(projectRun(runPath, { ...paid, onboarding: {
     ...paid.onboarding, adminSkipped: true,
   } }, events).excluded, 'admin_skip');
@@ -212,7 +261,8 @@ test('dated calendar admin marker excludes run and private event text stays out'
   } };
   assert.equal(projectRun(runPath, marked, events).excluded, 'admin_skip');
   const included = projectRun(runPath, marked, events, { includeAdminSkips: true });
-  assert.equal(included.calendarDays[0].admin_skipped, true);
+  assert.equal('admin_skipped' in included.calendarDays[0], false);
+  assert.equal(JSON.stringify(included).includes('admin_skipped'), false);
   assert.equal(JSON.stringify(included).includes('PRIVATE SYNTHETIC'), false);
 });
 

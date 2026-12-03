@@ -18,6 +18,7 @@ import {
   saveCalendarDate,
   saveComparativeFeedback,
   saveDemographics,
+  adminSkipStep,
   saveOnboardingProgress,
   saveOnboarding,
   saveSession,
@@ -88,7 +89,6 @@ type ViewOverride = { step: MainStep; review: boolean };
 type OnboardingDraft = {
   essay: string;
   domains: DomainSummaries;
-  goal: string;
   imageryEndsAt: number | null;
   currentSelf: CurrentSelfDraft;
   quadrantGap: QuadrantGapDraft;
@@ -118,6 +118,28 @@ function emptyCurrentSelf(): CurrentSelfDraft {
 
 function emptyQuadrantGap(): QuadrantGapDraft {
   return { alignment: Object.fromEntries(DOMAINS.map((domain) => [domain, 0])) as Record<Domain, number>, largestGap: '' };
+}
+
+function clearLegacyPreviewAnswers(draft: OnboardingDraft): OnboardingDraft {
+  const cleaned = { ...draft };
+  delete (cleaned as OnboardingDraft & { goal?: string }).goal;
+  const clear = (value: string | undefined, synthetic: string) =>
+    value === synthetic || value?.startsWith('Preview admin skip:') ? '' : value ?? '';
+  const oldGap = draft.quadrantGap?.largestGap === 'Synthetic preview values gap.';
+  return {
+    ...cleaned,
+    essay: clear(draft.essay, 'Preview admin skip: synthetic Best Possible Self response for interface testing.'),
+    domains: Object.fromEntries(DOMAINS.map((domain) => [domain,
+      clear(draft.domains?.[domain], `Synthetic preview summary for ${domain}.`),
+    ])) as DomainSummaries,
+    currentSelf: {
+      essay: clear(draft.currentSelf?.essay, 'Synthetic current self response for preview testing.'),
+      domains: Object.fromEntries(DOMAINS.map((domain) => [domain,
+        clear(draft.currentSelf?.domains?.[domain], `Synthetic current situation for ${domain}.`),
+      ])) as DomainSummaries,
+    },
+    quadrantGap: oldGap ? emptyQuadrantGap() : draft.quadrantGap ?? emptyQuadrantGap(),
+  };
 }
 
 function initialCalendarDrafts(): Record<string, CalendarEvent[]> {
@@ -152,8 +174,8 @@ function deriveStep(state: StudyState, isAdmin: boolean): MainStep {
   const details = state.participant?.demographics;
   const legacySessionStarted = Object.keys(state.sessions).length > 0;
   if (!isAdmin && !legacySessionStarted && (!details?.birthDate || !details.gender || !details.country || !details.education)) return { kind: 'details' };
-  if (!state.onboarding?.essay) return { kind: 'onboarding' };
-  if (!availableCalendarDates(state).length) return { kind: 'calendar' };
+  if (!state.onboardingSavedAt && !state.onboarding?.bestPossibleSelf?.writeup) return { kind: 'onboarding' };
+  if (!availableCalendarDates(state).length && !state.calendarSkippedAt) return { kind: 'calendar' };
   const order = state.protocol?.sessionOrder ?? SESSION_ORDER;
   for (let index = 0; index < order.length; index += 1) {
     const key = order[index];
@@ -246,6 +268,7 @@ function selectedReflectionDate(state: StudyState, key: SessionKey, draft: Recor
 }
 
 function reflectionDay(dateKey: string): { text: string; key: string } {
+  if (!dateKey) return { key: '', text: 'a day from your calendar' };
   return { key: dateKey, text: dateKey === yesterdayDateKey() ? 'yesterday' : dayLabel(dateKey) };
 }
 
@@ -629,7 +652,7 @@ function SessionContent({
     case 'reflection_active': return <ReflectionActive state={state} draft={draft} update={update} busy={busy} calendarControls={calendarControls} onComplete={onComplete} />;
     case 'philosophy_baseline': return <PhilosophyBaseline draft={draft} update={update} busy={busy} onComplete={onComplete} />;
     case 'philosophy_active': return <PhilosophyActive profile={state.onboarding!} draft={draft} update={update} busy={busy} skipMode={skipMode} onComplete={onComplete} />;
-    case 'challenge_baseline': return <ChallengeBaseline state={state} draft={draft} update={update} busy={busy} onComplete={onComplete} />;
+    case 'challenge_baseline': return <ChallengeBaseline draft={draft} update={update} busy={busy} onComplete={onComplete} />;
     case 'challenge_active': return <ChallengeActive state={state} draft={draft} update={update} busy={busy} onComplete={onComplete} />;
   }
 }
@@ -658,13 +681,16 @@ function SavedStepReview({ step, state }: { step: MainStep; state: StudyState })
   }
   if (step.kind === 'onboarding') {
     const profile = state.onboarding;
-    return <><p className="eyebrow">Saved onboarding</p><h2>Your reflections</h2><p className="lead">Your onboarding responses have been saved.</p>
-      <div className="panel review-panel"><ReviewItem label="Best possible self" value={profile?.essay} /><ReviewItem label="Current realistic self" value={profile?.currentSelf?.essay} /><ReviewItem label="Largest gap" value={profile?.quadrantGap?.largestGap} /></div>
+    const hasReflection = !!profile?.bestPossibleSelf?.writeup || !!profile?.currentSelf?.writeup ||
+      !!profile?.quadrantGap?.largestGap || DOMAINS.some((domain) =>
+        !!profile?.bestPossibleSelf?.domains?.[domain] || !!profile?.currentSelf?.domains?.[domain]);
+    return <><p className="eyebrow">Saved onboarding</p><h2>Your reflections</h2><p className="lead">{hasReflection ? 'Your onboarding responses have been saved.' : 'This phase was skipped.'}</p>
+      <div className="panel review-panel"><ReviewItem label="Best possible self" value={profile?.bestPossibleSelf?.writeup} /><ReviewItem label="Current realistic self" value={profile?.currentSelf?.writeup} /><ReviewItem label="Largest gap" value={profile?.quadrantGap?.largestGap} /></div>
     </>;
   }
   if (step.kind === 'calendar') {
     const dated = calendarDates(state);
-    return <><p className="eyebrow">Saved calendar</p><h2>Your calendar dates</h2><p className="lead">These events were used for your reflections.</p>
+    return <><p className="eyebrow">Saved calendar</p><h2>Your calendar dates</h2><p className="lead">{availableCalendarDates(state).length ? 'These events were used for your reflections.' : 'This phase was skipped.'}</p>
       {availableCalendarDates(state).map((day) => <div className="panel review-panel" key={day}><h3>{dayLabel(day)}</h3>
         {dated[day].events.map((event) => <div className="review-item" key={event.id}><strong>{event.title}</strong><p>{clockTime(event.start)}–{clockTime(event.end)}{event.notes ? ` · ${event.notes}` : ''}</p></div>)}
       </div>)}
@@ -685,26 +711,26 @@ function SavedStepReview({ step, state }: { step: MainStep; state: StudyState })
     const answers = Array.isArray(data.answers) ? data.answers : [];
     const questions = Array.isArray(data.questions) ? data.questions : [];
     const messages = Array.isArray(data.messages) ? data.messages.map(asRecord) : [];
-    return <><p className="eyebrow">Saved activity · {step.index + 1} of 6</p><h2>{SESSION_LABELS[step.key]}</h2><p className="lead">This activity has been saved.</p>
-      {data.adminSkipped === true ? <div className="panel tint"><p className="body-copy">This activity was filled with preview data by an admin.</p></div> : <>
+    return <><p className="eyebrow">Saved activity · {step.index + 1} of 6</p><h2>{SESSION_LABELS[step.key]}</h2><p className="lead">{state.sessions[step.key]?.skippedAt ? 'This activity was skipped.' : 'This activity has been saved.'}</p>
+      <>
         {!!rows.length && <div className="panel review-panel">{rows.map(({ label, value }) => <ReviewItem key={label} label={label} value={value} />)}</div>}
         {events.map((event, index) => <div className="panel review-panel" key={index}><h3>{savedText(event.eventTitle) || `Event ${index + 1}`}</h3>
           <ReviewItem label="Life area" value={event.domain} /><ReviewItem label="Alignment" value={event.alignment} /><ReviewItem label="Pleasantness during" value={event.affectDuring} /><ReviewItem label="Pleasantness looking back" value={event.affectNow} /><ReviewItem label="Activation during" value={event.arousalDuring} /><ReviewItem label="Activation looking back" value={event.arousalNow} /><ReviewItem label="Meaning" value={event.meaning} /><ReviewItem label="What made it meaningful" value={event.meaningNote} />
         </div>)}
         {answers.map((answer, index) => <div className="panel review-panel" key={index}><h3>{savedText(questions[index]) || `Question ${index + 1}`}</h3><p className="body-copy">{savedText(answer)}</p></div>)}
         {messages.map((message, index) => <div className="panel review-panel" key={index}><ReviewItem label={message.role === 'user' ? 'You' : 'Eudia'} value={message.content} /></div>)}
-      </>}
+      </>
     </>;
   }
   if (step.kind === 'survey') {
     const answers = state.sessions[step.key]?.survey ?? state.surveys?.postIntervention?.[step.key]?.answers;
-    return <><p className="eyebrow">Saved check-in</p><h2>{SESSION_LABELS[step.key]}</h2><p className="lead">Your answers to the activity check-in have been saved.</p><div className="panel review-panel">
+    return <><p className="eyebrow">Saved check-in</p><h2>{SESSION_LABELS[step.key]}</h2><p className="lead">{state.surveys?.postIntervention?.[step.key]?.skippedAt ? 'This check-in was skipped.' : 'Your answers to the activity check-in have been saved.'}</p><div className="panel review-panel">
       {SURVEY_QUESTIONS.map(({ key, label }) => <ReviewItem key={key} label={label} value={answers?.[key] ? `${answers[key]} / 7` : ''} />)}<ReviewItem label="Anything else" value={answers?.comment} />
     </div></>;
   }
   if (step.kind === 'comparative') {
     const feedback = state.comparativeFeedback ?? state.surveys?.comparative?.answers;
-    return <><p className="eyebrow">Saved final feedback</p><h2>Your comparison</h2><p className="lead">Your final feedback has been saved.</p><div className="panel review-panel">
+    return <><p className="eyebrow">Saved final feedback</p><h2>Your comparison</h2><p className="lead">{state.comparativeFeedback?.skippedAt ? 'This comparison was skipped.' : 'Your final feedback has been saved.'}</p><div className="panel review-panel">
       {(['reflection', 'philosophy', 'challenge'] as ExerciseKind[]).map((exercise) => <ReviewItem key={exercise} label={EXERCISE_LABELS[exercise]} value={feedback?.preferredConditionByExercise?.[exercise] === 'same' ? 'About the same' : feedback?.preferredConditionByExercise?.[exercise] ? COMPARISON_PAIRS[exercise][feedback.preferredConditionByExercise[exercise]] : ''} />)}
       <ReviewItem label="Exercise you would do again" value={feedback?.preferredExercise ? EXERCISE_LABELS[feedback.preferredExercise] : ''} /><ReviewItem label="Your comment" value={feedback?.comment} />
     </div></>;
@@ -725,7 +751,7 @@ export default function App() {
   const [demographics, setDemographics] = useState<Demographics>({ birthDate: '', gender: '', country: '', education: '' });
   const [onboardingStage, setOnboardingStage] = useStoredState<OnboardingStage>('eudia-study-onboarding-stage', 'intro');
   const [onboarding, setOnboarding] = useStoredState<OnboardingDraft>('eudia-study-onboarding-draft', {
-    essay: '', domains: emptyDomains(), goal: '', imageryEndsAt: null,
+    essay: '', domains: emptyDomains(), imageryEndsAt: null,
     currentSelf: emptyCurrentSelf(), quadrantGap: emptyQuadrantGap(),
   });
   const [targetDay, setTargetDay] = useStoredState('eudia-study-target-day', yesterdayDateKey());
@@ -757,7 +783,7 @@ export default function App() {
     if (prior !== uid) {
       setViewOverride(null);
       setOnboardingStage('intro');
-      setOnboarding({ essay: '', domains: emptyDomains(), goal: '', imageryEndsAt: null,
+      setOnboarding({ essay: '', domains: emptyDomains(), imageryEndsAt: null,
         currentSelf: emptyCurrentSelf(), quadrantGap: emptyQuadrantGap() });
       setTargetDay(yesterdayDateKey());
       setCalendarDrafts({});
@@ -784,6 +810,7 @@ export default function App() {
       setAuthUser(current);
       const changedDraftOwner = localStorage.getItem('eudia-study-draft-owner') !== current.uid;
       ensureDraftOwner(current.uid);
+      if (current.isAdmin) setOnboarding((previous) => clearLegacyPreviewAnswers(previous));
       const loaded = await getStudy();
       setStudy(loaded);
       setViewOverride(null);
@@ -794,14 +821,13 @@ export default function App() {
       if (savedProgress) {
         setOnboarding((previous) => ({
           ...previous,
-          essay: previous.essay.trim() || savedBps?.essay || savedProfile?.essay || '',
+          essay: previous.essay.trim() || savedBps?.writeup || savedProfile?.bestPossibleSelf?.writeup || '',
           domains: Object.fromEntries(DOMAINS.map((domain) => [
             domain, previous.domains[domain]?.trim() ||
-              (savedBps?.domains ? savedBps.domains[domain] : savedProfile?.domains?.[domain]) || '',
+              (savedBps?.domains ? savedBps.domains[domain] : savedProfile?.bestPossibleSelf?.domains?.[domain]) || '',
           ])) as DomainSummaries,
-          goal: previous.goal.trim() || savedBps?.goal || savedProfile?.goal || '',
           currentSelf: {
-            essay: previous.currentSelf?.essay.trim() || savedProgress.currentSelf?.essay || savedProfile?.currentSelf?.essay || '',
+            essay: previous.currentSelf?.essay.trim() || savedProgress.currentSelf?.writeup || savedProfile?.currentSelf?.writeup || '',
             domains: Object.fromEntries(DOMAINS.map((domain) => [
               domain, previous.currentSelf?.domains[domain]?.trim() ||
                 (savedProgress.currentSelf?.domains
@@ -818,7 +844,7 @@ export default function App() {
           },
         }));
         if (changedDraftOwner) {
-          setOnboardingStage(savedProgress.stage ?? (savedBps?.domains ? 'domains' : savedBps?.essay ? 'essay' : 'intro'));
+          setOnboardingStage(savedProgress.stage ?? (savedBps?.domains ? 'domains' : savedBps?.writeup ? 'essay' : 'intro'));
         }
       }
       if (loaded.onboarding || availableCalendarDates(loaded).length || Object.keys(loaded.sessions).length) trackSafe('study_resumed');
@@ -916,9 +942,7 @@ export default function App() {
     try {
       setStudy(await saveOnboardingProgress({
         stage: 'domains',
-        essay,
-        domains: onboarding.domains,
-        goal: onboarding.goal.trim(),
+        bestPossibleSelf: { writeup: essay, domains: onboarding.domains },
       }));
     } catch (cause) {
       setError(`Your Best Possible Self response could not be saved. Please try again. ${errorText(cause)}`);
@@ -936,7 +960,7 @@ export default function App() {
       setOnboarding((previous) => ({ ...previous, domains }));
       trackAi('categorize_bps', 'success', startedAt);
       try {
-        setStudy(await saveOnboardingProgress({ stage: 'domains', essay, domains }));
+        setStudy(await saveOnboardingProgress({ stage: 'domains', bestPossibleSelf: { writeup: essay, domains } }));
       } catch (cause) {
         setError(`Your writing was saved, but the suggested area notes could not be saved yet. ${errorText(cause)}`);
       }
@@ -958,7 +982,7 @@ export default function App() {
       const domains = Object.fromEntries(DOMAINS.map((domain) => [
         domain, onboarding.domains[domain].trim(),
       ])) as DomainSummaries;
-      setStudy(await saveOnboardingProgress({ stage: 'current_self', essay, domains, goal: onboarding.goal.trim() }));
+      setStudy(await saveOnboardingProgress({ stage: 'current_self', bestPossibleSelf: { writeup: essay, domains } }));
       setOnboardingStage('current_self');
     } catch (cause) {
       setError(`Your Best Possible Self response could not be saved. Please try again. ${errorText(cause)}`);
@@ -977,7 +1001,7 @@ export default function App() {
     try {
       setStudy(await saveOnboardingProgress({
         stage: 'current_self_domains',
-        currentSelf: { essay, domains: existingDomains },
+        currentSelf: { writeup: essay, domains: existingDomains },
       }));
     } catch (cause) {
       setError(`Your Current Realistic Self response could not be saved. Please try again. ${errorText(cause)}`);
@@ -997,7 +1021,7 @@ export default function App() {
       } }));
       trackAi('categorize_current_self', 'success', startedAt);
       try {
-        setStudy(await saveOnboardingProgress({ stage: 'current_self_domains', currentSelf: { essay, domains } }));
+        setStudy(await saveOnboardingProgress({ stage: 'current_self_domains', currentSelf: { writeup: essay, domains } }));
       } catch (cause) {
         setError(`Your writing was saved, but the suggested area notes could not be saved yet. ${errorText(cause)}`);
       }
@@ -1015,7 +1039,7 @@ export default function App() {
     if (!currentSelf.essay.trim() || DOMAINS.some((domain) => !currentSelf.domains[domain]?.trim())) return;
     await advanceOnboarding('quadrant_gap', {
       currentSelf: {
-        essay: currentSelf.essay.trim(),
+        writeup: currentSelf.essay.trim(),
         domains: Object.fromEntries(DOMAINS.map((domain) => [
           domain, currentSelf.domains[domain].trim(),
         ])) as DomainSummaries,
@@ -1028,13 +1052,14 @@ export default function App() {
     const quadrantGap = onboarding.quadrantGap ?? emptyQuadrantGap();
     const savedProfile = study?.onboarding;
     const profile: ParticipantProfile = {
-      essay: onboarding.essay.trim() || savedProfile?.essay || '',
-      domains: Object.fromEntries(DOMAINS.map((domain) => [
-        domain, onboarding.domains[domain].trim() || savedProfile?.domains[domain] || '',
-      ])) as DomainSummaries,
-      goal: onboarding.goal.trim() || savedProfile?.goal || '',
+      bestPossibleSelf: {
+        writeup: onboarding.essay.trim() || savedProfile?.bestPossibleSelf?.writeup || '',
+        domains: Object.fromEntries(DOMAINS.map((domain) => [
+          domain, onboarding.domains[domain].trim() || savedProfile?.bestPossibleSelf?.domains[domain] || '',
+        ])) as DomainSummaries,
+      },
       currentSelf: {
-        essay: currentSelf.essay.trim() || savedProfile?.currentSelf?.essay || '',
+        writeup: currentSelf.essay.trim() || savedProfile?.currentSelf?.writeup || '',
         domains: Object.fromEntries(DOMAINS.map((domain) => [
           domain, currentSelf.domains[domain].trim() || savedProfile?.currentSelf?.domains[domain] || '',
         ])) as DomainSummaries,
@@ -1045,7 +1070,6 @@ export default function App() {
         ])) as Record<Domain, number>,
         largestGap: quadrantGap.largestGap.trim() || savedProfile?.quadrantGap?.largestGap || '',
       },
-      ...(savedProfile?.adminSkipped ? { adminSkipped: true as const } : {}),
     };
     void commit(async () => {
       await saveOnboardingProgress({ stage: 'quadrant_gap', quadrantGap: profile.quadrantGap });
@@ -1144,11 +1168,12 @@ export default function App() {
     if (target.kind === 'onboarding' && !review) {
       if (study.onboarding && !onboarding.essay.trim()) {
         setOnboarding({
-          essay: study.onboarding.essay,
-          domains: study.onboarding.domains,
-          goal: study.onboarding.goal ?? '',
+          essay: study.onboarding.bestPossibleSelf.writeup,
+          domains: study.onboarding.bestPossibleSelf.domains,
           imageryEndsAt: null,
-          currentSelf: study.onboarding.currentSelf ?? emptyCurrentSelf(),
+          currentSelf: study.onboarding.currentSelf
+            ? { essay: study.onboarding.currentSelf.writeup, domains: study.onboarding.currentSelf.domains }
+            : emptyCurrentSelf(),
           quadrantGap: study.onboarding.quadrantGap ?? emptyQuadrantGap(),
         });
       }
@@ -1220,80 +1245,71 @@ export default function App() {
   };
 
   const handleAdminSkip = async () => {
-    if (!adminCanSkip || !study || busy || audioBusy || adminSkipInFlight.current) return;
+    if (!adminCanSkip || !study || busy || audioBusy || adminSkipInFlight.current ||
+      step.kind === 'details') return;
     adminSkipInFlight.current = true;
     setBusy(true);
     setError('');
     try {
-      let next: StudyState;
-      if (step.kind === 'onboarding') {
-        const savedBps = study.onboardingDraft?.bestPossibleSelf;
-        const savedCurrentSelf = study.onboardingDraft?.currentSelf;
-        const savedGap = study.onboardingDraft?.quadrantGap;
-        const currentSelfDraft = onboarding.currentSelf ?? emptyCurrentSelf();
-        const gapDraft = onboarding.quadrantGap ?? emptyQuadrantGap();
-        const profile: ParticipantProfile = {
-          essay: onboarding.essay.trim() || savedBps?.essay || 'Preview admin skip: synthetic Best Possible Self response for interface testing.',
-          domains: Object.fromEntries(DOMAINS.map((domain) => [domain,
-            onboarding.domains[domain]?.trim() || savedBps?.domains?.[domain] || `Synthetic preview summary for ${domain}.`,
-          ])) as DomainSummaries,
-          goal: onboarding.goal.trim() || savedBps?.goal || 'Try one small meaningful action',
-          currentSelf: {
-            essay: currentSelfDraft.essay.trim() || savedCurrentSelf?.essay || 'Synthetic current self response for preview testing.',
+      const stripSynthetic = (value: string | undefined, synthetic: string) => {
+        const text = value?.trim() ?? '';
+        return text === synthetic || text.startsWith('Preview admin skip:') ? '' : text;
+      };
+      const firstReal = (synthetic: string, ...values: Array<string | undefined>) =>
+        values.map((value) => stripSynthetic(value, synthetic)).find(Boolean) ?? '';
+      const skipOnboarding = step.kind === 'onboarding' ? (() => {
+        const draftBps = study.onboardingDraft?.bestPossibleSelf;
+        const profileBps = study.onboarding?.bestPossibleSelf;
+        const draftCurrent = study.onboardingDraft?.currentSelf;
+        const profileCurrent = study.onboarding?.currentSelf;
+        const draftGap = study.onboardingDraft?.quadrantGap;
+        const profileGap = study.onboarding?.quadrantGap;
+        const current = onboarding.currentSelf ?? emptyCurrentSelf();
+        const gap = onboarding.quadrantGap ?? emptyQuadrantGap();
+        const alignment = Object.fromEntries(DOMAINS.flatMap((domain) => {
+          const localRating = gap.alignment[domain];
+          const savedRating = draftGap?.alignment?.[domain] ?? profileGap?.alignment?.[domain];
+          const oldSynthetic = draftGap?.largestGap === 'Synthetic preview values gap.' ||
+            profileGap?.largestGap === 'Synthetic preview values gap.';
+          const rating = oldSynthetic
+            ? (localRating && localRating !== savedRating ? localRating : 0)
+            : localRating || savedRating;
+          return Number.isInteger(rating) && rating! >= 1 && rating! <= 5 ? [[domain, rating]] : [];
+        })) as Partial<Record<Domain, number>>;
+        return {
+          bestPossibleSelf: {
+            writeup: firstReal('Preview admin skip: synthetic Best Possible Self response for interface testing.',
+              onboarding.essay, draftBps?.writeup, profileBps?.writeup),
             domains: Object.fromEntries(DOMAINS.map((domain) => [domain,
-              currentSelfDraft.domains[domain]?.trim() || savedCurrentSelf?.domains?.[domain] || `Synthetic current situation for ${domain}.`,
+              firstReal(`Synthetic preview summary for ${domain}.`, onboarding.domains[domain],
+                draftBps?.domains?.[domain], profileBps?.domains?.[domain]),
+            ])) as DomainSummaries,
+          },
+          currentSelf: {
+            writeup: firstReal('Synthetic current self response for preview testing.',
+              current.essay, draftCurrent?.writeup, profileCurrent?.writeup),
+            domains: Object.fromEntries(DOMAINS.map((domain) => [domain,
+              firstReal(`Synthetic current situation for ${domain}.`, current.domains[domain],
+                draftCurrent?.domains?.[domain], profileCurrent?.domains?.[domain]),
             ])) as DomainSummaries,
           },
           quadrantGap: {
-            alignment: Object.fromEntries(DOMAINS.map((domain) => [domain,
-              gapDraft.alignment[domain] || savedGap?.alignment?.[domain] || 3,
-            ])) as Record<Domain, number>,
-            largestGap: gapDraft.largestGap.trim() || savedGap?.largestGap || 'Synthetic preview values gap.',
+            alignment,
+            largestGap: firstReal('Synthetic preview values gap.', gap.largestGap,
+              draftGap?.largestGap, profileGap?.largestGap),
           },
-          adminSkipped: true,
         };
-        next = await saveOnboarding(profile);
-        setStudy(next);
-        trackSafe('admin_skip', { screen: 'onboarding' });
-      } else if (step.kind === 'calendar') {
-        const day = yesterdayDateKey();
-        const event: CalendarEvent = {
-          id: 'preview-admin-yesterday-event',
-          title: 'Preview calendar event',
-          start: new Date(`${day}T12:00:00`).toISOString(),
-          end: new Date(`${day}T12:30:00`).toISOString(),
-          dateKey: day,
-          adminSkipped: true,
-        };
-        next = await saveCalendarDate(day, [event]);
-        setStudy(next);
-        trackSafe('admin_skip', { screen: 'calendar' });
-      } else if (step.kind === 'session') {
-        const reflectionDayKey = step.key === 'reflection_baseline' || step.key === 'reflection_active'
-          ? selectedReflectionDate(study, step.key, sessionDrafts[step.key] ?? {}) : undefined;
-        next = await saveSession(step.key, { adminSkipped: true, preview: true, sessionKey: step.key,
-          ...(reflectionDayKey ? { day: reflectionDayKey } : {}) });
-        setStudy(next);
-        next = await saveSurvey(step.key, {
-          helpful: 4, relevant: 4, clarity: 4, motivation: 4, comment: 'Preview admin skip',
-        });
-        setStudy(next);
-        trackSafe('admin_skip', { screen: 'session', sessionKey: step.key });
-      } else if (step.kind === 'survey') {
-        next = await saveSurvey(step.key, {
-          helpful: 4, relevant: 4, clarity: 4, motivation: 4, comment: 'Preview admin skip',
-        });
-        setStudy(next);
-        trackSafe('admin_skip', { screen: 'survey', sessionKey: step.key });
-      } else if (step.kind === 'comparative') {
-        next = await saveComparativeFeedback({
-          preferredExercise: 'reflection',
-          preferredConditionByExercise: { reflection: 'same', philosophy: 'same', challenge: 'same' },
-          adminSkipped: true,
-        });
-        setStudy(next);
-        trackSafe('admin_skip', { screen: 'comparative' });
-      }
+      })() : undefined;
+      const next = await adminSkipStep({
+        step: step.kind,
+        ...(('key' in step) ? { key: step.key } : {}),
+        ...(skipOnboarding ? { onboarding: skipOnboarding } : {}),
+      });
+      setStudy(next);
+      trackSafe('admin_skip', {
+        screen: step.kind,
+        ...(('key' in step) ? { sessionKey: step.key } : {}),
+      });
       setViewOverride(null);
       setAdminOpen(false);
     } catch (cause) {
@@ -1352,7 +1368,7 @@ export default function App() {
             <button ref={adminButtonRef} type="button" className="admin-trigger" aria-expanded={adminOpen} aria-controls="account-controls" onClick={() => setAdminOpen((open) => !open)}>{authUser.isAdmin ? authUser.displayName || 'Admin' : 'Account'}</button>
             <div id="account-controls" className="admin-popover" role="region" aria-label="Account controls" hidden={!adminOpen}>
               <strong>{authUser.isAdmin ? authUser.displayName || 'Admin account' : 'Study account'}</strong>
-              {adminCanSkip && <><p>Skip this phase with synthetic data.</p><button type="button" className="admin-skip-button" disabled={busy || audioBusy || adminAuthBusy} onClick={() => void handleAdminSkip()}>{busy ? 'Skipping…' : 'Skip this phase'}</button></>}
+              {adminCanSkip && <><p>Skip this phase and leave unanswered fields empty.</p><button type="button" className="admin-skip-button" disabled={busy || audioBusy || adminAuthBusy} onClick={() => void handleAdminSkip()}>{busy ? 'Skipping…' : 'Skip this phase'}</button></>}
               <button type="button" className="admin-signout-button" disabled={busy || adminAuthBusy} onClick={() => void handleAdminSignOut()}>{adminAuthBusy ? 'Signing out…' : 'Sign out'}</button>
               {adminError && <span className="admin-auth-error" role="alert">{adminError}</span>}
             </div>
@@ -1485,14 +1501,14 @@ export default function App() {
     const dates = availableCalendarDates(study);
     const selectedDay = selectedReflectionDate(study, step.key, sessionDrafts[step.key] ?? {});
     return <div className="reflection-calendar-panel">
-      <label className="field"><span className="field-label">Calendar date for this reflection</span>
+      {dates.length ? <label className="field"><span className="field-label">Calendar date for this reflection</span>
         <select className="select-input" value={selectedDay} disabled={busy} onChange={(event) => {
           updateSessionDraft(step.key, { day: event.target.value, eventId: '', selectedIds: [], eventReflections: {} });
           setCalendarEditorOpen(false);
         }}>
           {dates.map((day) => <option key={day} value={day}>{dayLabel(day)} · {calendarDates(study)[day].events.length} event{calendarDates(study)[day].events.length === 1 ? '' : 's'}</option>)}
         </select>
-      </label>
+      </label> : <p className="body-copy">Add a calendar date to do this reflection.</p>}
       <button className="btn secondary small" type="button" disabled={busy || (dates.length >= MAX_CALENDAR_DATES && !calendarEditorOpen)} aria-expanded={calendarEditorOpen} aria-controls="inline-calendar-editor" onClick={() => {
         if (!calendarEditorOpen) changeCalendarDay(calendarDrafts[targetDay]?.length && !calendarDates(study)[targetDay]?.events.length ? targetDay : firstUnsavedCalendarDate(study));
         setCalendarEditorOpen((open) => !open);
@@ -1651,7 +1667,7 @@ function PhilosophyActive({ profile, draft, update, busy, skipMode, onComplete }
       }
     }).finally(() => { if (!cancelled) setRecommending(false); });
     return () => { cancelled = true; };
-  }, [profile.essay, skipMode]);
+  }, [profile.bestPossibleSelf.writeup, skipMode]);
   useEffect(() => { chatEnd.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); }, [messages.length]);
 
   const beginChat = async () => {
@@ -1729,11 +1745,11 @@ function ActionCheckin({ outcome, note, onOutcome, onNote, onFinish, busy }: {
   </>;
 }
 
-function ChallengeBaseline({ state, draft, update, busy, onComplete }: {
-  state: StudyState; draft: Record<string, unknown>; update: (patch: Record<string, unknown>) => void;
+function ChallengeBaseline({ draft, update, busy, onComplete }: {
+  draft: Record<string, unknown>; update: (patch: Record<string, unknown>) => void;
   busy: boolean; onComplete: (data: unknown) => void;
 }) {
-  const goal = typeof draft.goal === 'string' ? draft.goal : state.onboarding?.goal ?? '';
+  const goal = typeof draft.goal === 'string' ? draft.goal : '';
   const situation = typeof draft.situation === 'string' ? draft.situation : '';
   const value = typeof draft.value === 'string' ? draft.value : '';
   const away = typeof draft.away === 'string' ? draft.away : '';
@@ -1766,7 +1782,7 @@ function ChallengeActive({ state, draft, update, busy, onComplete }: {
   busy: boolean; onComplete: (data: unknown) => void;
 }) {
   const baseline = state.sessions.challenge_baseline?.data as { goal?: string; situation?: string } | undefined;
-  const goal = typeof draft.goal === 'string' ? draft.goal : baseline?.goal ?? state.onboarding?.goal ?? '';
+  const goal = typeof draft.goal === 'string' ? draft.goal : baseline?.goal ?? '';
   const situation = typeof draft.situation === 'string' ? draft.situation : baseline?.situation ?? '';
   const phase = typeof draft.phase === 'string' ? draft.phase : 'prepare';
   const proposal = draft.proposal && typeof draft.proposal === 'object' ? draft.proposal as GeneratedChallenge : null;

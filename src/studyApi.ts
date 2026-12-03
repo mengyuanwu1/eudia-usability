@@ -35,19 +35,15 @@ export const SESSION_ORDER: SessionKey[] = [
 ];
 
 export interface ParticipantProfile {
-  essay: string;
-  domains: DomainSummaries;
-  goal?: string;
-  currentSelf?: { essay: string; domains: DomainSummaries };
+  bestPossibleSelf: { writeup: string; domains: DomainSummaries };
+  currentSelf?: { writeup: string; domains: DomainSummaries };
   quadrantGap?: { alignment: Record<Domain, number>; largestGap: string };
   calendarByDate?: Record<string, CalendarDay>;
-  adminSkipped?: true;
 }
 
 export interface BestPossibleSelfDraft {
-  essay: string;
+  writeup: string;
   domains?: DomainSummaries;
-  goal?: string;
   updatedAt?: string;
 }
 
@@ -57,17 +53,15 @@ export type OnboardingProgressStage =
 
 export interface OnboardingProgressInput {
   stage: OnboardingProgressStage;
-  essay?: string;
-  domains?: DomainSummaries;
-  goal?: string;
-  currentSelf?: { essay?: string; domains?: DomainSummaries };
+  bestPossibleSelf?: { writeup?: string; domains?: DomainSummaries };
+  currentSelf?: { writeup?: string; domains?: DomainSummaries };
   quadrantGap?: { alignment?: Record<Domain, number>; largestGap?: string };
 }
 
 export interface OnboardingProgressDraft {
   stage?: OnboardingProgressStage;
   bestPossibleSelf?: BestPossibleSelfDraft;
-  currentSelf?: { essay?: string; domains?: DomainSummaries; updatedAt?: string };
+  currentSelf?: { writeup?: string; domains?: DomainSummaries; updatedAt?: string };
   quadrantGap?: { alignment?: Record<Domain, number>; largestGap?: string; updatedAt?: string };
   updatedAt?: string;
 }
@@ -79,7 +73,6 @@ export interface CalendarEvent {
   end: string;
   notes?: string;
   dateKey?: string;
-  adminSkipped?: true;
 }
 
 export interface CalendarDay {
@@ -140,18 +133,19 @@ export interface ComparativeFeedbackInput {
   preferredExercise: ExerciseKind;
   preferredConditionByExercise: Record<ExerciseKind, ConditionPreference>;
   comment?: string;
-  adminSkipped?: true;
 }
 
-export interface ComparativeFeedback extends ComparativeFeedbackInput {
+export interface ComparativeFeedback extends Partial<ComparativeFeedbackInput> {
   submittedAt: string;
+  skippedAt?: string;
 }
 
 export interface StudySession {
   data: unknown;
   completedAt: string;
-  survey?: SurveyAnswers;
+  survey?: Partial<SurveyAnswers>;
   surveySubmittedAt?: string;
+  skippedAt?: string;
 }
 
 export interface StudyState {
@@ -159,6 +153,8 @@ export interface StudyState {
   protocol: StudyProtocol;
   onboarding?: ParticipantProfile;
   onboardingDraft?: OnboardingProgressDraft;
+  onboardingSavedAt?: string;
+  calendarSkippedAt?: string;
   participant?: {
     source: 'prolific' | 'preview';
     prolificPid?: string;
@@ -169,8 +165,8 @@ export interface StudyState {
   calendarEvents: CalendarEvent[];
   sessions: Partial<Record<SessionKey, StudySession>>;
   surveys?: {
-    postIntervention?: Partial<Record<SessionKey, { answers: SurveyAnswers; submittedAt: string }>>;
-    comparative?: { answers: ComparativeFeedbackInput; submittedAt: string };
+    postIntervention?: Partial<Record<SessionKey, { answers: Partial<SurveyAnswers>; submittedAt: string; skippedAt?: string }>>;
+    comparative?: { answers: Partial<ComparativeFeedbackInput>; submittedAt: string; skippedAt?: string };
   };
   comparativeFeedback?: ComparativeFeedback;
   launchContext?: StoredLaunchContext;
@@ -387,6 +383,71 @@ function savedCalendarDays(value: unknown): Record<string, CalendarDay> {
     !Array.isArray(day) && Array.isArray((day as CalendarDay).events)));
 }
 
+function record(value: unknown): Record<string, unknown> {
+  return value && typeof value === 'object' && !Array.isArray(value)
+    ? value as Record<string, unknown> : {};
+}
+
+function textField(value: unknown): string {
+  return typeof value === 'string' ? value : '';
+}
+
+function domainSummaries(value: unknown): DomainSummaries {
+  const fields = record(value);
+  return Object.fromEntries(DOMAINS.map((domain) => [domain, textField(fields[domain])])) as DomainSummaries;
+}
+
+function normalizeProfile(value: unknown): ParticipantProfile | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
+  const raw = record(value);
+  const bestPossibleSelf = record(raw.bestPossibleSelf);
+  const currentSelf = record(raw.currentSelf);
+  const gap = record(raw.quadrantGap);
+  return {
+    bestPossibleSelf: {
+      writeup: textField('writeup' in bestPossibleSelf ? bestPossibleSelf.writeup : raw.essay),
+      domains: domainSummaries(bestPossibleSelf.domains ?? raw.domains),
+    },
+    ...(raw.currentSelf ? { currentSelf: {
+      writeup: textField('writeup' in currentSelf ? currentSelf.writeup : currentSelf.essay),
+      domains: domainSummaries(currentSelf.domains),
+    } } : {}),
+    ...(raw.quadrantGap ? { quadrantGap: {
+      alignment: record(gap.alignment) as Record<Domain, number>,
+      largestGap: textField(gap.largestGap),
+    } } : {}),
+    calendarByDate: savedCalendarDays(raw.calendarByDate),
+  };
+}
+
+function normalizeProgressDraft(value: unknown): OnboardingProgressDraft | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
+  const raw = record(value);
+  const bestPossibleSelf = record(raw.bestPossibleSelf);
+  const currentSelf = record(raw.currentSelf);
+  const gap = record(raw.quadrantGap);
+  return {
+    ...(typeof raw.stage === 'string' ? { stage: raw.stage as OnboardingProgressStage } : {}),
+    ...(raw.bestPossibleSelf ? { bestPossibleSelf: {
+      writeup: textField('writeup' in bestPossibleSelf ? bestPossibleSelf.writeup : bestPossibleSelf.essay),
+      ...(bestPossibleSelf.domains ? { domains: domainSummaries(bestPossibleSelf.domains) } : {}),
+      ...(bestPossibleSelf.updatedAt ? { updatedAt: textField(bestPossibleSelf.updatedAt) } : {}),
+    } } : {}),
+    ...(raw.currentSelf ? { currentSelf: {
+      ...(('writeup' in currentSelf || 'essay' in currentSelf)
+        ? { writeup: textField('writeup' in currentSelf ? currentSelf.writeup : currentSelf.essay) } : {}),
+      ...(currentSelf.domains ? { domains: domainSummaries(currentSelf.domains) } : {}),
+      ...(currentSelf.updatedAt ? { updatedAt: textField(currentSelf.updatedAt) } : {}),
+    } } : {}),
+    ...(raw.quadrantGap ? { quadrantGap: {
+      ...(gap.alignment ? { alignment: record(gap.alignment) as Record<Domain, number> } : {}),
+      ...(gap.largestGap ? { largestGap: textField(gap.largestGap) } : {}),
+      ...(gap.updatedAt ? { updatedAt: textField(gap.updatedAt) } : {}),
+    } } : {}),
+    ...(raw.updatedAt ? { updatedAt: textField(raw.updatedAt) } : {}),
+  };
+}
+
 function demoState(): StudyState {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
@@ -395,8 +456,10 @@ function demoState(): StudyState {
     return {
       protocolVersion: 1,
       protocol: parsed.protocol ?? fixedProtocol(),
-      onboarding: parsed.onboarding,
-      onboardingDraft: parsed.onboardingDraft,
+      onboarding: normalizeProfile(parsed.onboarding),
+      onboardingDraft: normalizeProgressDraft(parsed.onboardingDraft),
+      onboardingSavedAt: parsed.onboardingSavedAt,
+      calendarSkippedAt: parsed.calendarSkippedAt,
       participant: parsed.participant,
       startedAt: parsed.startedAt,
       completedAt: parsed.completedAt,
@@ -617,11 +680,10 @@ function cleanState(value: StudyState): StudyState {
   return {
     protocolVersion: 1,
     protocol: value.protocol ?? fixedProtocol(),
-    onboarding: value.onboarding ? {
-      ...value.onboarding,
-      calendarByDate: savedCalendarDays(value.onboarding.calendarByDate),
-    } : undefined,
-    onboardingDraft: value.onboardingDraft,
+    onboarding: normalizeProfile(value.onboarding),
+    onboardingDraft: normalizeProgressDraft(value.onboardingDraft),
+    onboardingSavedAt: value.onboardingSavedAt,
+    calendarSkippedAt: value.calendarSkippedAt,
     participant: value.participant,
     startedAt: value.startedAt,
     completedAt: value.completedAt,
@@ -657,7 +719,8 @@ export async function trackEvent(
 export async function saveOnboarding(data: ParticipantProfile): Promise<StudyState> {
   if (backendMode === 'demo') {
     const state = demoState();
-    return saveDemoState({ ...state, onboardingDraft: undefined, onboarding: {
+    return saveDemoState({ ...state, onboardingDraft: undefined,
+      onboardingSavedAt: new Date().toISOString(), onboarding: {
       ...data, calendarByDate: state.onboarding?.calendarByDate ?? {},
     } });
   }
@@ -665,7 +728,7 @@ export async function saveOnboarding(data: ParticipantProfile): Promise<StudySta
 }
 
 export async function saveBestPossibleSelfDraft(
-  data: { essay: string; domains?: DomainSummaries; goal?: string },
+  data: { writeup: string; domains?: DomainSummaries },
 ): Promise<StudyState> {
   if (backendMode === 'demo') {
     const state = demoState();
@@ -675,9 +738,10 @@ export async function saveBestPossibleSelfDraft(
         onboardingDraft: undefined,
         onboarding: {
           ...state.onboarding,
-          essay: data.essay,
-          ...(data.domains !== undefined ? { domains: data.domains } : {}),
-          ...(data.goal !== undefined ? { goal: data.goal } : {}),
+          bestPossibleSelf: {
+            writeup: data.writeup,
+            domains: data.domains ?? state.onboarding.bestPossibleSelf.domains,
+          },
         },
       });
     }
@@ -689,7 +753,9 @@ export async function saveBestPossibleSelfDraft(
       },
     });
   }
-  return cleanState(await callStudy<StudyState>('studySaveBestPossibleSelfDraft', { data }));
+  return cleanState(await callStudy<StudyState>('studySaveBestPossibleSelfDraft', {
+    data: { essay: data.writeup, ...(data.domains ? { domains: data.domains } : {}) },
+  }));
 }
 
 export async function saveOnboardingProgress(data: OnboardingProgressInput): Promise<StudyState> {
@@ -698,18 +764,17 @@ export async function saveOnboardingProgress(data: OnboardingProgressInput): Pro
     const updatedAt = new Date().toISOString();
     const previousDraft = state.onboardingDraft;
     const previousBps = previousDraft?.bestPossibleSelf;
-    const essay = data.essay ?? previousBps?.essay;
-    const hasBpsChange = data.essay !== undefined || data.domains !== undefined || data.goal !== undefined;
+    const bpsInput = data.bestPossibleSelf;
+    const writeup = bpsInput?.writeup ?? previousBps?.writeup ?? state.onboarding?.bestPossibleSelf.writeup;
     const onboardingDraft: OnboardingProgressDraft = {
       ...previousDraft,
       stage: data.stage,
       updatedAt,
-      ...(hasBpsChange && essay ? {
+      ...(bpsInput && writeup ? {
         bestPossibleSelf: {
           ...previousBps,
-          essay,
-          ...(data.domains !== undefined ? { domains: data.domains } : {}),
-          ...(data.goal !== undefined ? { goal: data.goal } : {}),
+          writeup,
+          ...(bpsInput.domains !== undefined ? { domains: bpsInput.domains } : {}),
           updatedAt,
         },
       } : {}),
@@ -724,7 +789,7 @@ export async function saveOnboardingProgress(data: OnboardingProgressInput): Pro
       !!domains && DOMAINS.every((domain) => !!domains[domain]?.trim());
     const currentSelf = state.onboarding?.currentSelf && data.currentSelf
       ? {
-        essay: data.currentSelf.essay || state.onboarding.currentSelf.essay,
+        writeup: data.currentSelf.writeup || state.onboarding.currentSelf.writeup,
         domains: completeDomains(data.currentSelf.domains)
           ? data.currentSelf.domains! : state.onboarding.currentSelf.domains,
       }
@@ -737,9 +802,11 @@ export async function saveOnboardingProgress(data: OnboardingProgressInput): Pro
       : state.onboarding?.quadrantGap;
     const onboarding = state.onboarding ? {
       ...state.onboarding,
-      ...(data.essay ? { essay: data.essay } : {}),
-      ...(completeDomains(data.domains) ? { domains: data.domains! } : {}),
-      ...(data.goal ? { goal: data.goal } : {}),
+      bestPossibleSelf: {
+        writeup: bpsInput?.writeup || state.onboarding.bestPossibleSelf.writeup,
+        domains: bpsInput?.domains && completeDomains(bpsInput.domains)
+          ? bpsInput.domains : state.onboarding.bestPossibleSelf.domains,
+      },
       ...(currentSelf ? { currentSelf } : {}),
       ...(quadrantGap ? { quadrantGap } : {}),
     } : undefined;
@@ -750,6 +817,81 @@ export async function saveOnboardingProgress(data: OnboardingProgressInput): Pro
     });
   }
   return cleanState(await callStudy<StudyState>('studySaveOnboardingProgress', { data }));
+}
+
+export type AdminSkippableStep = 'onboarding' | 'calendar' | 'session' | 'survey' | 'comparative';
+
+export interface AdminSkipInput {
+  step: AdminSkippableStep;
+  key?: SessionKey;
+  onboarding?: {
+    bestPossibleSelf?: { writeup?: string; domains?: DomainSummaries };
+    currentSelf?: { writeup?: string; domains?: DomainSummaries };
+    quadrantGap?: { alignment?: Partial<Record<Domain, number>>; largestGap?: string };
+  };
+}
+
+export async function adminSkipStep(input: AdminSkipInput): Promise<StudyState> {
+  const { step, key } = input;
+  if (backendMode === 'demo') {
+    const state = demoState();
+    const skippedAt = new Date().toISOString();
+    if (step === 'onboarding') {
+      const emptyDomains = domainSummaries({});
+      const savedBps = state.onboarding?.bestPossibleSelf ?? state.onboardingDraft?.bestPossibleSelf;
+      const savedCurrent = state.onboarding?.currentSelf ?? state.onboardingDraft?.currentSelf;
+      const savedGap = state.onboarding?.quadrantGap ?? state.onboardingDraft?.quadrantGap;
+      const savedGapIsSynthetic = savedGap?.largestGap === 'Synthetic preview values gap.';
+      return saveDemoState({ ...state, onboardingDraft: undefined, onboardingSavedAt: skippedAt,
+        onboarding: {
+          bestPossibleSelf: {
+            writeup: input.onboarding?.bestPossibleSelf?.writeup ?? savedBps?.writeup ?? '',
+            domains: input.onboarding?.bestPossibleSelf?.domains ?? savedBps?.domains ?? emptyDomains,
+          },
+          currentSelf: {
+            writeup: input.onboarding?.currentSelf?.writeup ?? savedCurrent?.writeup ?? '',
+            domains: input.onboarding?.currentSelf?.domains ?? savedCurrent?.domains ?? emptyDomains,
+          },
+          quadrantGap: {
+            alignment: {
+              ...(savedGapIsSynthetic ? {} : savedGap?.alignment),
+              ...input.onboarding?.quadrantGap?.alignment,
+            } as Record<Domain, number>,
+            largestGap: input.onboarding?.quadrantGap?.largestGap ??
+              (savedGapIsSynthetic ? '' : savedGap?.largestGap ?? ''),
+          },
+          calendarByDate: state.onboarding?.calendarByDate ?? {},
+        } });
+    }
+    if (step === 'calendar') return saveDemoState({ ...state, calendarSkippedAt: skippedAt });
+    if ((step === 'session' || step === 'survey') && !key) {
+      throw new Error('Choose an activity to skip.');
+    }
+    if (step === 'session' && key) {
+      return saveDemoState({ ...state, sessions: {
+        ...state.sessions, [key]: { data: {}, completedAt: skippedAt, skippedAt },
+      } });
+    }
+    if (step === 'survey' && key) {
+      const session = state.sessions[key];
+      if (!session) throw new Error('Finish the activity before its survey.');
+      return saveDemoState({ ...state,
+        sessions: { ...state.sessions, [key]: {
+          ...session, survey: {}, surveySubmittedAt: skippedAt,
+        } },
+        surveys: { ...state.surveys, postIntervention: {
+          ...state.surveys?.postIntervention,
+          [key]: { answers: {}, submittedAt: skippedAt, skippedAt },
+        } },
+      });
+    }
+    return saveDemoState({ ...state,
+      comparativeFeedback: { submittedAt: skippedAt, skippedAt }, completedAt: skippedAt,
+      surveys: { ...state.surveys,
+        comparative: { answers: {}, submittedAt: skippedAt, skippedAt } },
+    });
+  }
+  return cleanState(await callStudy<StudyState>('studyAdminSkipStep', input));
 }
 
 export async function saveDemographics(data: Demographics): Promise<StudyState> {
@@ -908,7 +1050,7 @@ export async function recommendPhilosopher(
   profile: ParticipantProfile,
 ): Promise<PhilosopherRecommendation> {
   if (backendMode === 'demo') {
-    const text = `${profile.essay} ${Object.values(profile.domains).join(' ')}`;
+    const text = `${profile.bestPossibleSelf.writeup} ${Object.values(profile.bestPossibleSelf.domains).join(' ')}`;
     const match = /family|friend|relationship|community/i.test(text)
       ? PHILOSOPHERS[3]
       : /control|stress|uncertain|anxious/i.test(text)
