@@ -174,7 +174,8 @@ h3 { font: 800 18px/1.25 Manrope,sans-serif; letter-spacing: -.025em; color: #23
 .admin-preview-note { border: 1px solid #bcdad8; border-radius: 12px; background: #eef9f7; padding: 15px 17px; margin-bottom: 24px; color: #245a5d; }
 .admin-preview-note strong { display: block; font-size: 14px; }
 .admin-preview-note p { margin: 5px 0 12px; font-size: 13px; line-height: 1.5; }
-.test-reset-control { display: flex; justify-content: flex-end; margin: -7px 0 18px; }
+.test-reset-control { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin: -7px 0 18px; }
+.test-reset-control > .btn { white-space: nowrap; }
 .test-reset-trigger { color: #9b4c45 !important; border-color: #e8bdb8 !important; }
 .test-reset-confirm { width: 100%; padding: 14px 16px; border: 1px solid #e8bdb8; border-radius: 12px; background: #fff6f4; }
 .test-reset-confirm p { margin: 0 0 12px; color: #713e38; font-size: 14px; line-height: 1.5; }
@@ -225,17 +226,28 @@ h3 { font: 800 18px/1.25 Manrope,sans-serif; letter-spacing: -.025em; color: #23
 .baseline-event-progress h3 { margin-bottom: 4px; }
 .baseline-event-progress p { margin: 0; color: #688387; font-size: 14px; line-height: 1.5; }
 .baseline-event-progress strong { flex: none; border-radius: 999px; background: #e1f5f2; color: #176b67; padding: 8px 12px; font-size: 13px; }
-.baseline-event-card { background: #fff; margin: 12px 0; padding: 18px 20px; }
+.baseline-reflection-calendar { border: 1px solid #c9e1e1; border-radius: 16px; overflow: hidden; background: #fff; }
+.baseline-reflection-scroll { max-height: 600px; overflow-y: auto; overscroll-behavior: contain; scrollbar-color: #9fcac8 #f0f7f7; }
+.baseline-reflection-scroll:focus-visible { outline: 3px solid #0a8986; outline-offset: -3px; }
+.baseline-reflection-row { display: grid; grid-template-columns: 64px minmax(130px,.9fr) minmax(0,1.3fr); gap: 10px; align-items: stretch; padding: 12px 14px 12px 0; border-bottom: 1px solid #dceaea; background: #fbfefe; }
+.baseline-reflection-row:last-child { border-bottom: 0; }
+.baseline-reflection-time { border-right: 1px solid #d7e8e9; padding: 5px 7px 0 0; color: #67888a; font-size: 10px; text-align: right; }
+.baseline-calendar-event { min-width: 0; padding: 12px; border: 1px solid #66b7b2; border-left: 4px solid #178f8b; border-radius: 7px; background: #def4f1; color: #164f50; }
+.baseline-calendar-event.is-fixed { border-color: #b5b0d4; border-left-color: #786ba6; background: #f0eef8; color: #514577; }
+.baseline-calendar-event strong, .baseline-calendar-event span { display: block; overflow-wrap: anywhere; }
+.baseline-calendar-event strong { font-size: 14px; line-height: 1.35; }
+.baseline-calendar-event span { margin-top: 5px; font-size: 12px; line-height: 1.4; }
+.baseline-event-card { min-width: 0; background: #fff; margin: 0; padding: 12px 14px; }
 .baseline-event-card.is-complete { border-color: #9cd5d0; }
 .baseline-event-card.is-skipped { background: #f6f9f9; border-color: #d7e5e5; }
-.baseline-event-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 16px; }
+.baseline-event-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 9px; }
 .baseline-event-header h3 { margin-bottom: 4px; }
 .baseline-event-header p { color: #688387; font-size: 13px; margin: 0; }
 .baseline-event-status { flex: none; color: #5e7b7d; background: #ecf5f4; border-radius: 999px; font-size: 12px; font-weight: 800; padding: 5px 9px; }
 .baseline-event-card.is-complete:not(.is-skipped) .baseline-event-status { color: #14736e; background: #dbf2ee; }
 .baseline-event-card .field { margin-bottom: 8px; }
 .baseline-event-card .textarea { min-height: 95px; }
-.baseline-event-card .btn { margin: 0 -12px -7px; }
+.baseline-event-card .btn { margin: 0; }
 .baseline-event-skipped { color: #688387; font-size: 14px; margin: 0 0 10px; }
 .baseline-saved-events .review-panel h3 { margin-bottom: 4px; }
 .baseline-saved-events .review-panel > .field-hint { margin: 0 0 12px; }
@@ -349,7 +361,13 @@ h3 { font: 800 18px/1.25 Manrope,sans-serif; letter-spacing: -.025em; color: #23
   .comparison-options span { min-height: 43px; }
   .reflection-calendar-panel { padding: 15px; }
   .baseline-event-progress { align-items: flex-start; flex-direction: column; gap: 10px; }
-  .baseline-event-card { padding: 16px; }
+  .baseline-reflection-scroll { max-height: 520px; }
+  .baseline-reflection-row { grid-template-columns: 46px minmax(0,1fr); gap: 8px; padding: 10px 10px 10px 0; }
+  .baseline-reflection-time { grid-row: 1 / span 2; padding-right: 4px; font-size: 9px; }
+  .baseline-calendar-event, .baseline-event-card { grid-column: 2; }
+  .baseline-calendar-event { padding: 9px 11px; }
+  .baseline-event-card { padding: 12px; }
+  .baseline-event-header { flex-wrap: wrap; }
   .timer-card { flex-direction: column; text-align: center; gap: 12px; }
   .bullseye-card { flex-direction: column; align-items: flex-start; }
   .actions .btn { flex: 1 1 100%; }

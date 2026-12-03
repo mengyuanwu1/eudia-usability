@@ -2304,7 +2304,10 @@ export default function App() {
                     <button type="button" className="btn secondary small" disabled={busy} onClick={() => setResetConfirmKey(null)}>Cancel</button>
                     <button type="button" className="btn small test-reset-danger" disabled={busy} onClick={() => void handleResetTestSession(step.key)}>{busy ? 'Resetting…' : 'Reset this version'}</button>
                   </div>
-                </div> : <button type="button" className="btn secondary small test-reset-trigger" disabled={busy || audioBusy} onClick={() => setResetConfirmKey(step.key)}>Reset Version {sessionVersion(step.key, sessionOrder).versionNumber}</button>}
+                </div> : <>
+                  {step.kind === 'session' && step.key === 'reflection_baseline' && !isReview && renderReflectionAddDateButton(true)}
+                  <button type="button" className="btn secondary small test-reset-trigger" disabled={busy || audioBusy} onClick={() => setResetConfirmKey(step.key)}>Reset Version {sessionVersion(step.key, sessionOrder).versionNumber}</button>
+                </>}
               </div>}
               {isReview && <SavedStepReview step={step} state={study} onEditBaseline={study.comparativeFeedback?.submittedAt || study.sessions.reflection_baseline?.skippedAt ? undefined : startEditingBaseline} baselineEditSaved={baselineEditSaved} />}
               <fieldset className="admin-preview-fields" disabled={adminPreview}>
@@ -2431,6 +2434,26 @@ export default function App() {
     }
   }
 
+  function renderReflectionAddDateButton(compact = false) {
+    if (!study || step.kind !== 'session' || step.key !== 'reflection_baseline') return null;
+    const dates = availableCalendarDates(study);
+    const dateLocked = editingBaseline && !!study.sessions.reflection_active?.completedAt;
+    if (dateLocked || editingSavedCalendar) return null;
+    const label = calendarEditorOpen ? 'Close calendar editor'
+      : study.calendarSetupDraft ? 'Continue remembering your day' : 'Add another calendar date';
+    return <button className="btn secondary small" type="button"
+      disabled={busy || (dates.length >= MAX_CALENDAR_DATES && !calendarEditorOpen && !study.calendarSetupDraft)}
+      aria-label={label} aria-expanded={calendarEditorOpen} aria-controls="inline-calendar-editor" onClick={() => {
+        if (!calendarEditorOpen) {
+          const pending = study.calendarSetupDraft;
+          changeCalendarDay(pending?.dateKey ??
+            (calendarDrafts[targetDay]?.length && !calendarDates(study)[targetDay]?.events.length ? targetDay : firstUnsavedCalendarDate(study)));
+          setCalendarStage(pending ? 'plan' : 'setup');
+        }
+        setCalendarEditorOpen((open) => !open);
+      }}>{compact ? calendarEditorOpen ? 'Close calendar' : study.calendarSetupDraft ? 'Continue calendar' : 'Add date' : label}</button>;
+  }
+
   function renderReflectionCalendarPicker() {
     if (!study || step.kind !== 'session' || (step.key !== 'reflection_baseline' && step.key !== 'reflection_active')) return null;
     const dates = availableCalendarDates(study);
@@ -2455,15 +2478,7 @@ export default function App() {
         if (editingSavedCalendar && calendarEditorOpen) closeSavedCalendarEditor();
         else openSavedCalendarEditor();
       }}>{editingSavedCalendar && calendarEditorOpen ? 'Cancel calendar changes' : 'Edit this calendar'}</button>}
-      {!dateLocked && !editingSavedCalendar && <button className="btn secondary small" type="button" disabled={busy || (dates.length >= MAX_CALENDAR_DATES && !calendarEditorOpen && !study.calendarSetupDraft)} aria-expanded={calendarEditorOpen} aria-controls="inline-calendar-editor" onClick={() => {
-        if (!calendarEditorOpen) {
-          const pending = study.calendarSetupDraft;
-          changeCalendarDay(pending?.dateKey ??
-            (calendarDrafts[targetDay]?.length && !calendarDates(study)[targetDay]?.events.length ? targetDay : firstUnsavedCalendarDate(study)));
-          setCalendarStage(pending ? 'plan' : 'setup');
-        }
-        setCalendarEditorOpen((open) => !open);
-      }}>{calendarEditorOpen ? 'Close calendar editor' : study.calendarSetupDraft ? 'Continue remembering your day' : 'Add another calendar date'}</button>}
+      {authUser?.uid !== 'study-admin-eudia-test' && renderReflectionAddDateButton()}
       {dates.length >= MAX_CALENDAR_DATES && !calendarEditorOpen && <p className="calendar-limit-note">You’ve saved {MAX_CALENDAR_DATES} dates. Choose one of them to continue.</p>}
       <div id="inline-calendar-editor" className="inline-calendar-editor" hidden={!calendarEditorOpen}>{calendarEditorOpen && renderCalendar(true, editingSavedCalendar)}</div>
     </div>;
@@ -2571,8 +2586,12 @@ function ReflectionBaseline({ state, draft, update, busy, editing, editingCalend
   state: StudyState; draft: Record<string, unknown>; update: (patch: Record<string, unknown>) => void;
   busy: boolean; editing?: boolean; editingCalendar?: boolean; calendarControls?: React.ReactNode; onComplete: (data: unknown) => void;
 }) {
+  const timelineRef = useRef<HTMLDivElement>(null);
   const dayKey = selectedReflectionDate(state, 'reflection_baseline', draft);
+  useEffect(() => { if (timelineRef.current) timelineRef.current.scrollTop = 0; }, [dayKey]);
   const calendar = calendarDates(state)[dayKey];
+  const orderedEvents = [...(calendar?.events ?? [])].sort((a, b) =>
+    a.start.localeCompare(b.start) || a.end.localeCompare(b.end));
   const answers = baselineEventDrafts(draft.eventReflections);
   const completed = calendar?.events.filter((event) => {
     const answer = answers[event.id];
@@ -2593,27 +2612,42 @@ function ReflectionBaseline({ state, draft, update, busy, editing, editingCalend
     } } });
   };
   return <>
-    <h2>Look back at {day.text}.</h2>
+    <h2>Look back and reflect.</h2>
     <p className="lead">{legacyMode ? 'Look over your calendar, then reflect on the day as a whole.' : 'Look over your calendar and reflect on each event. You can skip any event you do not want to describe.'}</p>
     {calendarControls}
-    {calendar && !editingCalendar && <CalendarDayGrid dateKey={day.key} events={calendar.events} wakeTime={calendar.wakeTime} bedTime={calendar.bedTime} readOnly heading="Your calendar" onSelectRange={() => {}} onEdit={() => {}} />}
+    {legacyMode && calendar && !editingCalendar && <CalendarDayGrid dateKey={day.key} events={calendar.events} wakeTime={calendar.wakeTime} bedTime={calendar.bedTime} readOnly heading="Your calendar" onSelectRange={() => {}} onEdit={() => {}} />}
     {legacyMode ? <>
       <label className="field"><span className="field-label">Reflect on your day overall</span><textarea className="textarea lined" maxLength={12000} value={legacyReflection} onChange={(event) => update({ legacyReflection: event.target.value })} placeholder="Looking back on the day, I remember…" /></label>
       {editingCalendar && <p className="field-hint">Save or cancel your calendar changes before saving the reflection text.</p>}
       <div className="actions"><button className="btn" disabled={!calendar || !legacyReflection.trim() || busy || editingCalendar} onClick={() => onComplete({ day: day.key, reflection: legacyReflection.trim() })}>{busy ? 'Saving…' : editing ? 'Save reflection changes' : 'Finish reflection'}</button></div>
     </> : <>
-    {calendar && <section className="baseline-event-reflections" aria-label="Event reflections">
+    {calendar && <section className="baseline-event-reflections" aria-label="Calendar event reflections">
       <div className="baseline-event-progress"><div><h3>Reflect on each event</h3><p>You can write a few words or choose Skip for any event.</p></div><strong role="status" aria-live="polite">{completed} of {eventCount} complete</strong></div>
-      {calendar.events.map((event) => {
+      <div className="baseline-reflection-calendar">
+        <div className="calendar-grid-heading"><h2>Your calendar</h2><div className="calendar-scroll-controls">
+          <button type="button" className="btn ghost small" onClick={() => timelineRef.current?.scrollBy({ top: -400, behavior: 'smooth' })}>Earlier</button>
+          <button type="button" className="btn ghost small" onClick={() => timelineRef.current?.scrollBy({ top: 400, behavior: 'smooth' })}>Later</button>
+        </div></div>
+        <div className="baseline-reflection-scroll" ref={timelineRef} role="region" tabIndex={0}
+          aria-label={`Calendar and reflections for ${dayLabel(day.key)}`}>
+      {orderedEvents.map((event) => {
         const answer = answers[event.id];
         const skipped = answer?.skipped === true;
         const done = skipped || !!answer?.reflection.trim();
-        return <div key={event.id} className={`panel baseline-event-card${done ? ' is-complete' : ''}${skipped ? ' is-skipped' : ''}`}>
-          <div className="baseline-event-header"><div><h3>{event.title}</h3><p>{calendarEventTimeRange(event)}</p></div><span className="baseline-event-status">{skipped ? 'Skipped' : done ? 'Reflected' : 'To do'}</span></div>
-          {skipped ? <p className="baseline-event-skipped">You skipped this event.</p> : <label className="field"><span className="field-label">Your reflection on {event.title}</span><textarea className="textarea" maxLength={2000} value={answer?.reflection ?? ''} onChange={(input) => updateAnswer(event.id, { reflection: input.target.value })} placeholder="What do you remember about this event?" /></label>}
-          <button type="button" className="btn ghost small" disabled={busy || editingCalendar} onClick={() => updateAnswer(event.id, skipped ? { skipped: false } : { skipped: true, reflection: '' })}>{skipped ? 'Write a reflection instead' : 'Skip this event'}</button>
+        return <div key={event.id} className="baseline-reflection-row">
+          <span className="baseline-reflection-time" aria-hidden="true">{clockTime(event.start)}</span>
+          <div className={`baseline-calendar-event${isSystemCalendarEvent(event) ? ' is-fixed' : ''}`}>
+            <strong>{event.title}</strong><span>{calendarEventTimeRange(event)}</span>
+          </div>
+          <div className={`panel baseline-event-card${done ? ' is-complete' : ''}${skipped ? ' is-skipped' : ''}`}>
+            <div className="baseline-event-header"><h3>Reflection</h3><span className="baseline-event-status">{skipped ? 'Skipped' : done ? 'Reflected' : 'To do'}</span></div>
+            {skipped ? <p className="baseline-event-skipped">You skipped this event.</p> : <label className="field"><span className="field-label">Your reflection on {event.title}</span><textarea className="textarea" maxLength={2000} value={answer?.reflection ?? ''} onChange={(input) => updateAnswer(event.id, { reflection: input.target.value })} placeholder="What do you remember about this event?" /></label>}
+            <button type="button" className="btn ghost small" disabled={busy || editingCalendar} aria-label={skipped ? `Write a reflection for ${event.title}` : `Skip ${event.title}`} onClick={() => updateAnswer(event.id, skipped ? { skipped: false } : { skipped: true, reflection: '' })}>{skipped ? 'Write a reflection instead' : 'Skip this event'}</button>
+          </div>
         </div>;
       })}
+        </div>
+      </div>
     </section>}
     {editingCalendar && <p className="field-hint">Save or cancel your calendar changes before saving the event reflections.</p>}
     <div className="actions"><button className="btn" disabled={!calendar || !ready || busy || editingCalendar} onClick={() => { if (calendar) onComplete(baselineResponsesForEvents(day.key, calendar.events, draft.eventReflections)); }}>{busy ? 'Saving…' : editing ? 'Save reflection changes' : 'Finish reflection'}</button></div>
