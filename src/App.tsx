@@ -1987,7 +1987,7 @@ export default function App() {
     const planning = calendarStage === 'plan' && !chooseNewDate &&
       CALENDAR_CLOCK.test(calendarTimes.wakeTime) && CALENDAR_CLOCK.test(calendarTimes.bedTime);
     if (!planning) return <>
-      {inline ? <h3>Add a calendar date</h3> : <><p className="eyebrow">Onboarding · calendar</p><h2>Choose your day.</h2></>}
+      {inline ? <h3>Add a calendar date</h3> : <><p className="eyebrow">Onboarding · calendar</p><h2>Choose your day to reflect on.</h2></>}
       <label className="field calendar-date-field"><span className="field-label">Exact date</span><input className="text-input" type="date" value={calendarDay} max={todayDateKey()} onInput={(event) => changeCalendarDay(event.currentTarget.value)} onChange={(event) => changeCalendarDay(event.target.value)} /></label>
       {chooseNewDate ? <p className="body-copy">This date is already saved. Choose another date here.</p> : <>
         <div className="calendar-sleep-times two-cols">
