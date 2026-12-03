@@ -2586,10 +2586,14 @@ function PhilosophyActive({ profile, baselineAnswers, draft, update, busy, previ
     restoredPhilosopherRecommendation(draft, profile, baselineAnswers, selectedId)
     ?? (preview || phase !== 'choose'
       ? normalizePhilosopherRecommendation(null, profile, baselineAnswers, selectedId) : null));
+  const [needsFreshRecommendation, setNeedsFreshRecommendation] = useState(() =>
+    !preview && !restoredPhilosopherRecommendation(draft, profile, baselineAnswers, selectedId));
   const [recommending, setRecommending] = useState(!preview && !recommendation && phase === 'choose');
   const [sending, setSending] = useState(false);
   const [localError, setLocalError] = useState('');
   const chatEnd = useRef<HTMLDivElement>(null);
+  const selectedIdRef = useRef(selectedId);
+  selectedIdRef.current = selectedId;
   const input = typeof draft.input === 'string' ? draft.input : '';
   const messages = Array.isArray(draft.messages) ? draft.messages.filter((message): message is ChatMessage => !!message && typeof message === 'object' && (message as ChatMessage).role !== undefined && typeof (message as ChatMessage).content === 'string') : [];
   const options = recommendation?.options ?? [];
@@ -2603,25 +2607,30 @@ function PhilosophyActive({ profile, baselineAnswers, draft, update, busy, previ
     profile.currentSelf?.writeup ?? '', ...baselineAnswers].join('|');
 
   useEffect(() => {
-    if (preview || recommendation || phase !== 'choose') return;
+    if (preview || !needsFreshRecommendation) return;
     let cancelled = false;
     const startedAt = performance.now();
     void recommendPhilosopher(profile, baselineAnswers).then((result) => {
       if (cancelled) return;
-      const personalized = normalizePhilosopherRecommendation(result, profile, baselineAnswers, selectedId);
+      const personalized = normalizePhilosopherRecommendation(result, profile, baselineAnswers, selectedIdRef.current);
       setRecommendation(personalized);
       update({ recommendation: personalized });
       trackAi('recommend_philosopher', 'success', startedAt);
     }).catch((cause) => {
       if (cancelled) return;
       trackAi('recommend_philosopher', 'error', startedAt);
-      const fallback = normalizePhilosopherRecommendation(null, profile, baselineAnswers, selectedId);
+      const fallback = normalizePhilosopherRecommendation(null, profile, baselineAnswers, selectedIdRef.current);
       setRecommendation(fallback);
       update({ recommendation: fallback });
       setLocalError(`Personalized suggestions are unavailable right now. You can still choose a perspective below. ${errorText(cause)}`);
-    }).finally(() => { if (!cancelled) setRecommending(false); });
+    }).finally(() => {
+      if (!cancelled) {
+        setRecommending(false);
+        setNeedsFreshRecommendation(false);
+      }
+    });
     return () => { cancelled = true; };
-  }, [preview, contextKey, phase]);
+  }, [preview, needsFreshRecommendation, contextKey]);
   useEffect(() => { chatEnd.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); }, [messages.length]);
 
   const beginChat = async () => {
