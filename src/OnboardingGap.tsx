@@ -24,6 +24,17 @@ const DOMAIN_DETAILS: Record<Domain, { short: string; color: string; angle: numb
   'Growth & Well-being': { short: 'Growth', color: '#4e9a72', angle: 135 },
 };
 
+function isRating(value: number | undefined): value is number {
+  return Number.isInteger(value) && value !== undefined && value >= 1 && value <= 5;
+}
+
+/** Least aligned areas represent the largest gaps; ties keep the four-area order. */
+export function rankedDomains(alignment: Partial<Record<Domain, number>>): Domain[] {
+  return DOMAINS.filter((domain) => isRating(alignment[domain]))
+    .sort((left, right) => alignment[left]! - alignment[right]! ||
+      DOMAINS.indexOf(left) - DOMAINS.indexOf(right));
+}
+
 type CurrentSelfProps = SharedProps & {
   value: CurrentSelfDraft;
   onChange: (value: CurrentSelfDraft) => void;
@@ -67,16 +78,25 @@ export function CurrentSelfDomainsScreen({ value, onChange, busy, onBack, onNext
   </>;
 }
 
-export function QuadrantGapScreen({ value, onChange, busy, onBack, onNext }: SharedProps & {
+export function QuadrantGapScreen({ value, onChange, busy, onBack, onNext, suggesting = false, suggestionError }: SharedProps & {
   value: QuadrantGapDraft;
   onChange: (value: QuadrantGapDraft) => void;
+  suggesting?: boolean;
+  suggestionError?: string;
 }) {
-  const complete = DOMAINS.every((domain) => value.alignment[domain] >= 1 && value.alignment[domain] <= 5) && value.largestGap.trim();
+  const ranking = rankedDomains(value.alignment);
+  const complete = ranking.length === DOMAINS.length;
   const summary = DOMAINS.map((domain) => `${domain}: ${value.alignment[domain] || 'not rated'} out of 5`).join('; ');
+  const changeRating = (domain: Domain, rating: number) => {
+    const alignment = { ...value.alignment, [domain]: rating };
+    onChange({ ...value, alignment, largestGap: rankedDomains(alignment)[0] ?? '' });
+  };
   return <>
     <p className="eyebrow">Onboarding · ACT values bullseye</p>
     <h2>See the space between now and your best possible self.</h2>
-    <p className="lead">For each area, choose how closely your current life reflects the direction you described. This is a snapshot, not a score of your worth.</p>
+    <p className="lead">Eudia suggests how closely each area of your current life reflects the direction you described. Adjust any rating to fit your experience.</p>
+    {suggesting && <p className="gap-suggestion-status" role="status">Eudia is comparing your two reflections and suggesting ratings…</p>}
+    {suggestionError && <p className="gap-suggestion-error" role="alert">Eudia could not suggest ratings automatically. You can set each rating yourself. {suggestionError}</p>}
     <div className="gap-panel">
       <div className="gap-bullseye-wrap">
         <svg className="gap-bullseye" viewBox="0 0 240 240" role="img" aria-label={`Values bullseye. Closer to the center means closer to your chosen direction. ${summary}`}>
@@ -112,7 +132,7 @@ export function QuadrantGapScreen({ value, onChange, busy, onBack, onNext }: Sha
           <legend><span className="gap-domain-dot" style={{ background: DOMAIN_DETAILS[domain].color }} />{domain}</legend>
           <div className="gap-scale" role="group" aria-label={`${domain} alignment rating`}>
             {[1, 2, 3, 4, 5].map((rating) => <label key={rating}>
-              <input type="radio" name={`gap-${domain}`} value={rating} checked={value.alignment[domain] === rating} onChange={() => onChange({ ...value, alignment: { ...value.alignment, [domain]: rating } })} />
+              <input type="radio" name={`gap-${domain}`} value={rating} checked={value.alignment[domain] === rating} onChange={() => changeRating(domain, rating)} />
               <span>{rating}</span>
             </label>)}
           </div>
@@ -120,10 +140,17 @@ export function QuadrantGapScreen({ value, onChange, busy, onBack, onNext }: Sha
         </fieldset>)}
       </div>
     </div>
-    <label className="field gap-reflection">
-      <span className="field-label">Which gap feels most important right now?</span>
-      <textarea className="textarea" value={value.largestGap} onChange={(event) => onChange({ ...value, largestGap: event.target.value })} placeholder="The gap I most want to explore is…" />
-    </label>
+    <section className="gap-ranking" aria-labelledby="gap-ranking-title">
+      <h3 id="gap-ranking-title">Your areas, ranked by gap</h3>
+      <p>Areas farther from your chosen direction appear first. Adjusting a rating updates this order.</p>
+      {ranking.length ? <ol className="gap-ranking-list" aria-live="polite">
+        {ranking.map((domain, index) => <li key={domain} className="gap-ranking-row">
+          <span className="gap-ranking-number">{index + 1}</span>
+          <span className="gap-ranking-domain"><span className="gap-domain-dot" style={{ background: DOMAIN_DETAILS[domain].color }} />{domain}</span>
+          <span className="gap-ranking-rating">{value.alignment[domain]} / 5 aligned</span>
+        </li>)}
+      </ol> : <p className="gap-ranking-empty">The ranking will appear after the suggested ratings arrive or you choose them.</p>}
+    </section>
     <div className="actions">
       <button className="btn" disabled={!complete || busy} onClick={onNext}>{busy ? 'Saving…' : 'Save and continue to calendar'}</button>
       <button className="btn ghost" disabled={busy} onClick={onBack}>Back</button>

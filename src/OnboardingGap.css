@@ -15,6 +15,17 @@
 .gap-scale input:checked + span { background: #c5ece8; border-color: #5ebbb3; color: #155c5b; }
 .gap-scale input:focus-visible + span { outline: 3px solid #3baaa2; outline-offset: 2px; }
 .gap-scale-ends { display: flex; justify-content: space-between; margin-top: 5px; color: #718c8f; font-size: 11px; }
-.gap-reflection { margin-top: 16px; }
+.gap-suggestion-status, .gap-suggestion-error { margin: 4px 0 16px; padding: 12px 15px; border-radius: 10px; line-height: 1.5; font-size: 14px; }
+.gap-suggestion-status { background: #eaf7f6; color: #28666a; }
+.gap-suggestion-error { background: #fff5eb; color: #825322; }
+.gap-ranking { margin: 4px 0 24px; padding: 20px; border: 1px solid #d4e8e9; border-radius: 16px; background: #fff; }
+.gap-ranking h3 { margin: 0 0 5px; color: #244f53; font-size: 18px; }
+.gap-ranking > p { margin: 0; color: #5a797b; font-size: 14px; line-height: 1.5; }
+.gap-ranking-list { display: grid; gap: 9px; margin: 16px 0 0; padding: 0; list-style: none; }
+.gap-ranking-row { display: grid; grid-template-columns: 28px minmax(0, 1fr) auto; align-items: center; gap: 12px; min-width: 0; padding: 10px 12px; border: 1px solid #e1eded; border-radius: 10px; background: #f9fcfc; }
+.gap-ranking-number { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; background: #d7f2ef; color: #147475; font-weight: 700; font-size: 13px; }
+.gap-ranking-domain { display: inline-flex; align-items: center; gap: 8px; min-width: 0; color: #244f53; font-weight: 700; font-size: 14px; }
+.gap-ranking-rating { color: #557579; font-size: 12px; white-space: nowrap; }
+.gap-ranking-empty { margin-top: 14px !important; }
 @media (max-width: 780px) { .gap-panel { grid-template-columns: 1fr; } }
-@media (max-width: 420px) { .gap-panel { padding: 15px; } }
+@media (max-width: 420px) { .gap-panel { padding: 15px; } .gap-ranking { padding: 15px; } .gap-ranking-row { grid-template-columns: 28px minmax(0, 1fr); } .gap-ranking-rating { grid-column: 2; } }

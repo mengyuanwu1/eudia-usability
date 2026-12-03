@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import './App.css';
 import { AuthGate, type AuthMode } from './AuthGate';
 import { COUNTRY_OPTIONS } from './countries';
-import { CurrentSelfWriteScreen, CurrentSelfDomainsScreen, QuadrantGapScreen, type CurrentSelfDraft, type QuadrantGapDraft } from './OnboardingGap';
+import { CurrentSelfWriteScreen, CurrentSelfDomainsScreen, QuadrantGapScreen, rankedDomains, type CurrentSelfDraft, type QuadrantGapDraft } from './OnboardingGap';
 import {
   DOMAINS,
   SESSION_ORDER,
@@ -24,6 +24,7 @@ import {
   saveSession,
   saveSurvey,
   signOutStudy,
+  suggestQuadrantGap,
   trackEvent,
   transcribeBpsAudio,
   type CalendarEvent,
@@ -298,7 +299,7 @@ function trackSafe(name: Parameters<typeof trackEvent>[0], metadata?: Parameters
   void trackEvent(name, metadata).catch(() => {});
 }
 
-function trackAi(operation: 'categorize_bps' | 'categorize_current_self' | 'recommend_philosopher' | 'philosophy_turn' | 'generate_challenge' | 'transcribe_bps', outcome: 'success' | 'error', startedAt: number): void {
+function trackAi(operation: 'categorize_bps' | 'categorize_current_self' | 'recommend_philosopher' | 'philosophy_turn' | 'generate_challenge' | 'transcribe_bps' | 'suggest_quadrant_gap', outcome: 'success' | 'error', startedAt: number): void {
   trackSafe('ai_request', { operation, outcome, latencyMs: Math.min(120000, Math.max(0, Math.round(performance.now() - startedAt))) });
 }
 
@@ -777,6 +778,9 @@ export default function App() {
   const [adminAuthBusy, setAdminAuthBusy] = useState(false);
   const [adminError, setAdminError] = useState('');
   const [redirecting, setRedirecting] = useState(false);
+  const [gapSuggesting, setGapSuggesting] = useState(false);
+  const [gapSuggestionError, setGapSuggestionError] = useState('');
+  const gapSuggestionAttempted = useRef('');
 
   const ensureDraftOwner = (uid: string) => {
     const prior = localStorage.getItem('eudia-study-draft-owner');
@@ -874,6 +878,51 @@ export default function App() {
   const progressStep = useMemo(() => study ? deriveStep(study, authUser?.isAdmin === true) : { kind: 'details' } as MainStep, [study, authUser?.isAdmin]);
   const step = viewOverride?.step ?? progressStep;
   const isReview = viewOverride?.review === true;
+  const bestForGap = study?.onboarding?.bestPossibleSelf ?? study?.onboardingDraft?.bestPossibleSelf;
+  const currentForGap = study?.onboarding?.currentSelf ?? study?.onboardingDraft?.currentSelf;
+  const gapSourceKey = bestForGap?.writeup && currentForGap?.writeup
+    ? JSON.stringify([bestForGap.writeup, bestForGap.domains, currentForGap.writeup, currentForGap.domains]) : '';
+  useEffect(() => {
+    if (loading || step.kind !== 'onboarding' || onboardingStage !== 'quadrant_gap' || isReview || !gapSourceKey) return;
+    const ratings = onboarding.quadrantGap?.alignment;
+    if (DOMAINS.every((domain) => Number.isInteger(ratings?.[domain]) &&
+      ratings![domain] >= 1 && ratings![domain] <= 5)) return;
+    if (gapSuggestionAttempted.current === gapSourceKey) return;
+    gapSuggestionAttempted.current = gapSourceKey;
+    let cancelled = false;
+    let settled = false;
+    const startedAt = performance.now();
+    setGapSuggesting(true);
+    setGapSuggestionError('');
+    void suggestQuadrantGap().then((suggested) => {
+      if (cancelled) return;
+      setOnboarding((previous) => {
+        const existing = previous.quadrantGap ?? emptyQuadrantGap();
+        const alignment = Object.fromEntries(DOMAINS.map((domain) => {
+          const rating = existing.alignment[domain];
+          return [domain, Number.isInteger(rating) && rating >= 1 && rating <= 5
+            ? rating : suggested[domain]];
+        })) as Record<Domain, number>;
+        return { ...previous, quadrantGap: {
+          alignment, largestGap: rankedDomains(alignment)[0] ?? '',
+        } };
+      });
+      trackAi('suggest_quadrant_gap', 'success', startedAt);
+    }).catch((cause) => {
+      if (cancelled) return;
+      setGapSuggestionError(errorText(cause));
+      trackAi('suggest_quadrant_gap', 'error', startedAt);
+    }).finally(() => {
+      settled = true;
+      if (!cancelled) setGapSuggesting(false);
+    });
+    return () => {
+      cancelled = true;
+      if (!settled && gapSuggestionAttempted.current === gapSourceKey) {
+        gapSuggestionAttempted.current = '';
+      }
+    };
+  }, [loading, step.kind, onboardingStage, isReview, gapSourceKey]);
   const calendarDay = targetDay;
   const calendarDraft = calendarDrafts[calendarDay] ?? (study ? calendarDates(study)[calendarDay]?.events : undefined) ?? [];
   const setCalendarDraft = (value: CalendarEvent[] | ((prior: CalendarEvent[]) => CalendarEvent[])) => {
@@ -1051,6 +1100,14 @@ export default function App() {
     const currentSelf = onboarding.currentSelf ?? emptyCurrentSelf();
     const quadrantGap = onboarding.quadrantGap ?? emptyQuadrantGap();
     const savedProfile = study?.onboarding;
+    const alignment = Object.fromEntries(DOMAINS.map((domain) => [
+      domain, quadrantGap.alignment[domain],
+    ])) as Record<Domain, number>;
+    const ranking = rankedDomains(alignment);
+    if (ranking.length !== DOMAINS.length) {
+      setError('Choose a rating for each area before continuing.');
+      return;
+    }
     const profile: ParticipantProfile = {
       bestPossibleSelf: {
         writeup: onboarding.essay.trim() || savedProfile?.bestPossibleSelf?.writeup || '',
@@ -1065,10 +1122,8 @@ export default function App() {
         ])) as DomainSummaries,
       },
       quadrantGap: {
-        alignment: Object.fromEntries(DOMAINS.map((domain) => [
-          domain, quadrantGap.alignment[domain] || savedProfile?.quadrantGap?.alignment[domain] || 0,
-        ])) as Record<Domain, number>,
-        largestGap: quadrantGap.largestGap.trim() || savedProfile?.quadrantGap?.largestGap || '',
+        alignment,
+        largestGap: ranking[0],
       },
     };
     void commit(async () => {
@@ -1492,7 +1547,7 @@ export default function App() {
       </>;
       case 'current_self': return <CurrentSelfWriteScreen value={onboarding.currentSelf ?? emptyCurrentSelf()} onChange={(value) => setOnboarding((previous) => ({ ...previous, currentSelf: value }))} busy={busy} onBack={() => setOnboardingStage('domains')} onNext={() => void handleCategorizeCurrentSelf()} />;
       case 'current_self_domains': return <CurrentSelfDomainsScreen value={onboarding.currentSelf ?? emptyCurrentSelf()} onChange={(value) => setOnboarding((previous) => ({ ...previous, currentSelf: value }))} busy={busy} onBack={() => setOnboardingStage('current_self')} onNext={() => void handleContinueFromCurrentSelfDomains()} />;
-      case 'quadrant_gap': return <QuadrantGapScreen value={onboarding.quadrantGap ?? emptyQuadrantGap()} onChange={(value) => setOnboarding((previous) => ({ ...previous, quadrantGap: value }))} busy={busy} onBack={() => setOnboardingStage('current_self_domains')} onNext={handleSaveOnboarding} />;
+      case 'quadrant_gap': return <QuadrantGapScreen value={onboarding.quadrantGap ?? emptyQuadrantGap()} onChange={(value) => setOnboarding((previous) => ({ ...previous, quadrantGap: value }))} busy={busy} suggesting={gapSuggesting} suggestionError={gapSuggestionError} onBack={() => setOnboardingStage('current_self_domains')} onNext={handleSaveOnboarding} />;
     }
   }
 

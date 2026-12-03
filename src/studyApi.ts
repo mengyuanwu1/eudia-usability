@@ -207,7 +207,7 @@ export interface StudyEventMetadata {
   sessionKey?: SessionKey;
   count?: number;
   operation?: 'categorize_bps' | 'categorize_current_self' | 'recommend_philosopher' | 'philosophy_turn' |
-    'generate_challenge' | 'transcribe_bps';
+    'generate_challenge' | 'transcribe_bps' | 'suggest_quadrant_gap';
   outcome?: 'success' | 'error' | 'done' | 'partly' | 'not_today';
   visibility?: 'visible' | 'hidden';
   latencyMs?: number;
@@ -1016,6 +1016,30 @@ export async function categorizeCurrentSelf(essay: string): Promise<DomainSummar
   if (backendMode === 'demo') return demoCategories(essay, null);
   const result = await callStudy<{ domains: DomainSummaries }>('studyCategorizeCurrentSelf', { essay });
   return result.domains;
+}
+
+export async function suggestQuadrantGap(): Promise<Record<Domain, number>> {
+  if (backendMode === 'demo') {
+    const state = demoState();
+    const best = state.onboarding?.bestPossibleSelf.domains ?? state.onboardingDraft?.bestPossibleSelf?.domains;
+    const current = state.onboarding?.currentSelf?.domains ?? state.onboardingDraft?.currentSelf?.domains;
+    const words = (text: string) => new Set((text.toLowerCase().match(/[a-z]{3,}/g) ?? [])
+      .filter((word) => !['the', 'and', 'for', 'with', 'that', 'this', 'have', 'want', 'will', 'from', 'into'].includes(word)));
+    return Object.fromEntries(DOMAINS.map((domain) => {
+      const desired = words(best?.[domain] ?? '');
+      const present = words(current?.[domain] ?? '');
+      const shared = [...desired].filter((word) => present.has(word)).length;
+      const overlap = desired.size && present.size ? shared / Math.min(desired.size, present.size) : 0;
+      return [domain, !desired.size || !present.size ? 3
+        : Math.max(1, Math.min(5, 1 + Math.round(overlap * 4)))];
+    })) as Record<Domain, number>;
+  }
+  const result = await callStudy<{ alignment: Record<Domain, number> }>('studySuggestQuadrantGap', {});
+  if (DOMAINS.some((domain) => !Number.isInteger(result.alignment?.[domain]) ||
+    result.alignment[domain] < 1 || result.alignment[domain] > 5)) {
+    throw new Error('Eudia could not estimate the four areas. Please choose a rating for each one.');
+  }
+  return result.alignment;
 }
 
 /** Transcribes a short recording in memory. The audio itself is never saved by this app. */

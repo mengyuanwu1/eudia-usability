@@ -1,6 +1,6 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
-const { aiLimit, nextQuotaCounts } = require('../lib/studyAi.js');
+const { aiLimit, nextQuotaCounts, parseSuggestedAlignment } = require('../lib/studyAi.js');
 
 const DAY = '2026-12-03';
 
@@ -43,4 +43,36 @@ test('verified admin onboarding previews have twenty requests per UTC day', () =
   assert.equal(counts.categorizeCurrent, 20);
   assert.throws(() => nextQuotaCounts({ day: DAY, counts }, DAY,
     'categorizeCurrent', true), { code: 'resource-exhausted' });
+});
+
+test('gap suggestions use a bounded daily quota', () => {
+  assert.equal(aiLimit('suggestGap', false), 4);
+  assert.equal(aiLimit('suggestGap', true), 20);
+  let counts = {};
+  for (let i = 0; i < 4; i += 1) {
+    counts = nextQuotaCounts({ day: DAY, counts }, DAY, 'suggestGap', false);
+  }
+  assert.throws(() => nextQuotaCounts({ day: DAY, counts }, DAY,
+    'suggestGap', false), { code: 'resource-exhausted' });
+  assert.deepEqual(nextQuotaCounts({ day: '2026-12-02', counts }, DAY,
+    'suggestGap', false), { suggestGap: 1 });
+});
+
+test('gap suggestions require four bounded numeric ratings', () => {
+  const alignment = {
+    'Work & Learning': 4,
+    'Leisure & Enjoyment': 2,
+    Relationships: 3,
+    'Growth & Well-being': 5,
+  };
+  assert.deepEqual(parseSuggestedAlignment(alignment), alignment);
+  assert.throws(() => parseSuggestedAlignment({
+    ...alignment, Relationships: 0,
+  }), /Invalid suggested alignment/);
+  assert.throws(() => parseSuggestedAlignment({
+    ...alignment, Relationships: '3',
+  }), /Invalid suggested alignment/);
+  assert.throws(() => parseSuggestedAlignment({
+    'Work & Learning': 4,
+  }), /Invalid suggested alignment/);
 });

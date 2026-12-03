@@ -39,7 +39,7 @@ const SCREEN_NAMES = [
 ] as const;
 const AI_OPERATIONS = [
   'categorize_bps', 'categorize_current_self', 'recommend_philosopher', 'philosophy_turn',
-  'generate_challenge', 'transcribe_bps',
+  'generate_challenge', 'transcribe_bps', 'suggest_quadrant_gap',
 ] as const;
 const OUTCOMES = ['success', 'error', 'done', 'partly', 'not_today'] as const;
 const VISIBILITY_STATES = ['visible', 'hidden'] as const;
@@ -901,7 +901,7 @@ function parseProfile(value: unknown): Profile {
       alignment[domain] = score;
     }
     const largestGap = cleanText(gap['largestGap'], 1000, 'Largest gap');
-    if (!largestGap) throw new HttpsError('invalid-argument', 'Describe your largest gap.');
+    if (!largestGap) throw new HttpsError('invalid-argument', 'A largest-gap area is required.');
     quadrantGap = { alignment, largestGap };
   }
   return { bestPossibleSelf: { writeup, domains },
