@@ -148,7 +148,7 @@ export function CalendarDayGrid({ dateKey, events, wakeTime, bedTime, disabled, 
   };
   return <section className="calendar-grid-section" aria-label={`Day schedule for ${dateKey}`}>
     <div className="calendar-grid-heading">
-      <h2>Plan your day</h2>
+      <h2>Remember your day</h2>
       <div className="calendar-scroll-controls">
         <button type="button" className="btn ghost small" onClick={() => scrollRef.current?.scrollBy({ top: -352, behavior: 'smooth' })}>Earlier</button>
         <button type="button" className="btn ghost small" onClick={() => scrollRef.current?.scrollBy({ top: 352, behavior: 'smooth' })}>Later</button>

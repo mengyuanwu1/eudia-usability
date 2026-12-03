@@ -1975,7 +1975,7 @@ export default function App() {
           setCalendarStage(pending ? 'plan' : 'setup');
         }
         setCalendarEditorOpen((open) => !open);
-      }}>{calendarEditorOpen ? 'Close calendar editor' : study.calendarSetupDraft ? 'Continue planning your date' : 'Add another calendar date'}</button>
+      }}>{calendarEditorOpen ? 'Close calendar editor' : study.calendarSetupDraft ? 'Continue remembering your day' : 'Add another calendar date'}</button>
       {dates.length >= MAX_CALENDAR_DATES && !calendarEditorOpen && <p className="calendar-limit-note">You’ve saved {MAX_CALENDAR_DATES} dates. Choose one of them to continue.</p>}
       <div id="inline-calendar-editor" className="inline-calendar-editor" hidden={!calendarEditorOpen}>{calendarEditorOpen && renderCalendar(true)}</div>
     </div>;
@@ -1998,7 +1998,7 @@ export default function App() {
         {eventError && <p className="field-error" role="alert">{eventError}</p>}
       </>}
       <div className="actions">
-        {!chooseNewDate && <button className="btn" disabled={busy || !calendarDay || !calendarTimes.wakeTime || !calendarTimes.bedTime} onClick={() => void continueCalendarSetup()}>{busy ? 'Saving…' : 'Continue to plan your day'}</button>}
+        {!chooseNewDate && <button className="btn" disabled={busy || !calendarDay || !calendarTimes.wakeTime || !calendarTimes.bedTime} onClick={() => void continueCalendarSetup()}>{busy ? 'Saving…' : 'Continue to remember your day'}</button>}
         <button type="button" className="btn ghost" disabled={busy} onClick={() => inline ? setCalendarEditorOpen(false) : goBack()}>Back</button>
       </div>
     </>;
