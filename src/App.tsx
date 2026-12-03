@@ -18,6 +18,7 @@ import {
   saveCalendarDate,
   saveComparativeFeedback,
   saveDemographics,
+  saveBestPossibleSelfDraft,
   saveOnboarding,
   saveSession,
   saveSurvey,
@@ -781,11 +782,24 @@ export default function App() {
         return;
       }
       setAuthUser(current);
+      const changedDraftOwner = localStorage.getItem('eudia-study-draft-owner') !== current.uid;
       ensureDraftOwner(current.uid);
       const loaded = await getStudy();
       setStudy(loaded);
       setViewOverride(null);
       setDemographics(loaded.participant?.demographics ?? { birthDate: '', gender: '', country: '', education: '' });
+      const savedBps = loaded.onboardingDraft?.bestPossibleSelf;
+      if (!loaded.onboarding && savedBps) {
+        setOnboarding((previous) => ({
+          ...previous,
+          essay: previous.essay.trim() || savedBps.essay,
+          domains: Object.fromEntries(DOMAINS.map((domain) => [
+            domain, previous.domains[domain]?.trim() || savedBps.domains?.[domain] || '',
+          ])) as DomainSummaries,
+          goal: previous.goal.trim() || savedBps.goal || '',
+        }));
+        if (changedDraftOwner) setOnboardingStage(savedBps.domains ? 'domains' : 'essay');
+      }
       if (loaded.onboarding || availableCalendarDates(loaded).length || Object.keys(loaded.sessions).length) trackSafe('study_resumed');
     } catch (cause) {
       setLoadError(errorText(cause));
@@ -856,12 +870,29 @@ export default function App() {
   };
 
   const handleCategorize = async () => {
-    if (!onboarding.essay.trim()) return;
+    const essay = onboarding.essay.trim();
+    if (!essay) return;
     setBusy(true);
     setError('');
+    const hasAreaNotes = DOMAINS.some((domain) => onboarding.domains[domain].trim());
+    try {
+      setStudy(await saveBestPossibleSelfDraft({
+        essay,
+        ...(hasAreaNotes ? { domains: onboarding.domains, goal: onboarding.goal.trim() } : {}),
+      }));
+    } catch (cause) {
+      setError(`Your Best Possible Self response could not be saved. Please try again. ${errorText(cause)}`);
+      setBusy(false);
+      return;
+    }
+    if (hasAreaNotes) {
+      setOnboardingStage('domains');
+      setBusy(false);
+      return;
+    }
     const startedAt = performance.now();
     try {
-      const domains = await categorizeBps(onboarding.essay.trim());
+      const domains = await categorizeBps(essay);
       setOnboarding((previous) => ({ ...previous, domains }));
       trackAi('categorize_bps', 'success', startedAt);
     } catch (cause) {
@@ -869,6 +900,24 @@ export default function App() {
       setError(`Eudia could not organize your writing automatically. You can fill the four areas yourself. ${errorText(cause)}`);
     } finally {
       setOnboardingStage('domains');
+      setBusy(false);
+    }
+  };
+
+  const handleContinueFromBpsDomains = async () => {
+    const essay = onboarding.essay.trim();
+    if (!essay || DOMAINS.some((domain) => !onboarding.domains[domain].trim())) return;
+    setBusy(true);
+    setError('');
+    try {
+      const domains = Object.fromEntries(DOMAINS.map((domain) => [
+        domain, onboarding.domains[domain].trim(),
+      ])) as DomainSummaries;
+      setStudy(await saveBestPossibleSelfDraft({ essay, domains, goal: onboarding.goal.trim() }));
+      setOnboardingStage('current_self');
+    } catch (cause) {
+      setError(`Your Best Possible Self response could not be saved. Please try again. ${errorText(cause)}`);
+    } finally {
       setBusy(false);
     }
   };
@@ -1084,15 +1133,27 @@ export default function App() {
     try {
       let next: StudyState;
       if (step.kind === 'onboarding') {
+        const savedBps = study.onboardingDraft?.bestPossibleSelf;
+        const currentSelfDraft = onboarding.currentSelf ?? emptyCurrentSelf();
+        const gapDraft = onboarding.quadrantGap ?? emptyQuadrantGap();
         const profile: ParticipantProfile = {
-          essay: 'Preview admin skip: synthetic Best Possible Self response for interface testing.',
-          domains: Object.fromEntries(DOMAINS.map((domain) => [domain, `Synthetic preview summary for ${domain}.`])) as DomainSummaries,
-          goal: 'Try one small meaningful action',
+          essay: onboarding.essay.trim() || savedBps?.essay || 'Preview admin skip: synthetic Best Possible Self response for interface testing.',
+          domains: Object.fromEntries(DOMAINS.map((domain) => [domain,
+            onboarding.domains[domain]?.trim() || savedBps?.domains?.[domain] || `Synthetic preview summary for ${domain}.`,
+          ])) as DomainSummaries,
+          goal: onboarding.goal.trim() || savedBps?.goal || 'Try one small meaningful action',
           currentSelf: {
-            essay: 'Synthetic current self response for preview testing.',
-            domains: Object.fromEntries(DOMAINS.map((domain) => [domain, `Synthetic current situation for ${domain}.`])) as DomainSummaries,
+            essay: currentSelfDraft.essay.trim() || 'Synthetic current self response for preview testing.',
+            domains: Object.fromEntries(DOMAINS.map((domain) => [domain,
+              currentSelfDraft.domains[domain]?.trim() || `Synthetic current situation for ${domain}.`,
+            ])) as DomainSummaries,
           },
-          quadrantGap: { alignment: Object.fromEntries(DOMAINS.map((domain) => [domain, 3])) as Record<Domain, number>, largestGap: 'Synthetic preview values gap.' },
+          quadrantGap: {
+            alignment: Object.fromEntries(DOMAINS.map((domain) => [domain,
+              gapDraft.alignment[domain] || 3,
+            ])) as Record<Domain, number>,
+            largestGap: gapDraft.largestGap.trim() || 'Synthetic preview values gap.',
+          },
           adminSkipped: true,
         };
         next = await saveOnboarding(profile);
@@ -1308,15 +1369,14 @@ export default function App() {
         <p className="lead">Imagine life a few years from now. Describe what matters in your work, leisure, relationships, and growth.</p>
         <label className="field"><span className="field-label">Your best possible self</span><span className="field-hint">Write as much as you need. Details help Eudia understand your direction.</span><textarea className="textarea lined" value={onboarding.essay} onChange={(event) => setOnboarding((previous) => ({ ...previous, essay: event.target.value }))} placeholder="In the life I’m building, I…" /></label>
         <BpsAudioRecorder onBusyChange={setAudioBusy} onTranscript={(text) => setOnboarding((previous) => ({ ...previous, essay: previous.essay.trim() ? `${previous.essay.trimEnd()}\n\n${text}` : text }))} />
-        <div className="actions"><button className="btn" disabled={!onboarding.essay.trim() || busy || audioBusy} onClick={() => void handleCategorize()}>{busy ? 'Organizing…' : 'Continue'}</button><button className="btn ghost" disabled={audioBusy} onClick={() => setOnboardingStage('imagery')}>Back</button></div>
+        <div className="actions"><button className="btn" disabled={!onboarding.essay.trim() || busy || audioBusy} onClick={() => void handleCategorize()}>{busy ? 'Saving and organizing…' : 'Save and continue'}</button><button className="btn ghost" disabled={audioBusy} onClick={() => setOnboardingStage('imagery')}>Back</button></div>
       </>;
       case 'domains': return <>
         <p className="eyebrow">Best possible self · review</p>
         <h2>Shape your future across four areas.</h2>
         <p className="lead">Eudia grouped your writing. Edit each area until it sounds like you. Add anything that belongs.</p>
         <div className="domain-grid">{DOMAINS.map((domain, index) => <div className="domain-card" key={domain}><span className="domain-number">{index + 1}</span><label className="field"><span className="field-label">{domain}</span><textarea className="textarea" value={onboarding.domains[domain]} onChange={(event) => setOnboarding((previous) => ({ ...previous, domains: { ...previous.domains, [domain]: event.target.value } }))} placeholder={`What does your best possible self look like in ${domain.toLowerCase()}?`} /></label></div>)}</div>
-        <label className="field" style={{ marginTop: 22 }}><span className="field-label">One goal that matters to you <span className="muted small">Optional</span></span><input className="text-input" value={onboarding.goal} onChange={(event) => setOnboarding((previous) => ({ ...previous, goal: event.target.value }))} placeholder="For example, reconnect with a friend" /></label>
-        <div className="actions"><button className="btn" disabled={busy || DOMAINS.some((domain) => !onboarding.domains[domain].trim())} onClick={() => setOnboardingStage('current_self')}>Continue to your current self</button><button className="btn ghost" onClick={() => setOnboardingStage('essay')}>Back</button></div>
+        <div className="actions"><button className="btn" disabled={busy || DOMAINS.some((domain) => !onboarding.domains[domain].trim())} onClick={() => void handleContinueFromBpsDomains()}>{busy ? 'Saving…' : 'Save and continue to your current self'}</button><button className="btn ghost" disabled={busy} onClick={() => setOnboardingStage('essay')}>Back</button></div>
       </>;
       case 'current_self': return <CurrentSelfWriteScreen value={onboarding.currentSelf ?? emptyCurrentSelf()} onChange={(value) => setOnboarding((previous) => ({ ...previous, currentSelf: value }))} busy={busy} onBack={() => setOnboardingStage('domains')} onNext={() => void handleCategorizeCurrentSelf()} />;
       case 'current_self_domains': return <CurrentSelfDomainsScreen value={onboarding.currentSelf ?? emptyCurrentSelf()} onChange={(value) => setOnboarding((previous) => ({ ...previous, currentSelf: value }))} busy={busy} onBack={() => setOnboardingStage('current_self')} onNext={() => setOnboardingStage('quadrant_gap')} />;

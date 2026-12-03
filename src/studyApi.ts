@@ -44,6 +44,13 @@ export interface ParticipantProfile {
   adminSkipped?: true;
 }
 
+export interface BestPossibleSelfDraft {
+  essay: string;
+  domains?: DomainSummaries;
+  goal?: string;
+  updatedAt?: string;
+}
+
 export interface CalendarEvent {
   id: string;
   title: string;
@@ -130,6 +137,7 @@ export interface StudyState {
   protocolVersion: number;
   protocol: StudyProtocol;
   onboarding?: ParticipantProfile;
+  onboardingDraft?: { bestPossibleSelf?: BestPossibleSelfDraft };
   participant?: {
     source: 'prolific' | 'preview';
     prolificPid?: string;
@@ -367,6 +375,7 @@ function demoState(): StudyState {
       protocolVersion: 1,
       protocol: parsed.protocol ?? fixedProtocol(),
       onboarding: parsed.onboarding,
+      onboardingDraft: parsed.onboardingDraft,
       participant: parsed.participant,
       startedAt: parsed.startedAt,
       completedAt: parsed.completedAt,
@@ -591,6 +600,7 @@ function cleanState(value: StudyState): StudyState {
       ...value.onboarding,
       calendarByDate: savedCalendarDays(value.onboarding.calendarByDate),
     } : undefined,
+    onboardingDraft: value.onboardingDraft,
     participant: value.participant,
     startedAt: value.startedAt,
     completedAt: value.completedAt,
@@ -626,11 +636,27 @@ export async function trackEvent(
 export async function saveOnboarding(data: ParticipantProfile): Promise<StudyState> {
   if (backendMode === 'demo') {
     const state = demoState();
-    return saveDemoState({ ...state, onboarding: {
+    return saveDemoState({ ...state, onboardingDraft: undefined, onboarding: {
       ...data, calendarByDate: state.onboarding?.calendarByDate ?? {},
     } });
   }
   return cleanState(await callStudy<StudyState>('studySaveOnboarding', { data }));
+}
+
+export async function saveBestPossibleSelfDraft(
+  data: { essay: string; domains?: DomainSummaries; goal?: string },
+): Promise<StudyState> {
+  if (backendMode === 'demo') {
+    const state = demoState();
+    return saveDemoState({
+      ...state,
+      onboardingDraft: {
+        ...state.onboardingDraft,
+        bestPossibleSelf: { ...data, updatedAt: new Date().toISOString() },
+      },
+    });
+  }
+  return cleanState(await callStudy<StudyState>('studySaveBestPossibleSelfDraft', { data }));
 }
 
 export async function saveDemographics(data: Demographics): Promise<StudyState> {

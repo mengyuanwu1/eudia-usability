@@ -59,6 +59,17 @@ interface Profile {
   adminSkipped?: true;
 }
 
+interface BestPossibleSelfDraft {
+  essay: string;
+  domains?: Profile['domains'];
+  goal?: string;
+  updatedAt: string;
+}
+
+interface OnboardingDraft {
+  bestPossibleSelf?: BestPossibleSelfDraft;
+}
+
 interface CalendarEvent {
   id: string;
   title: string;
@@ -129,6 +140,7 @@ interface StudyState {
   startedAt?: string;
   completedAt?: string;
   onboarding?: Profile;
+  onboardingDraft?: OnboardingDraft;
   calendarEvents: CalendarEvent[];
   calendarByDate: Record<string, CalendarDay>;
   sessions: Partial<Record<SessionKey, Session>>;
@@ -228,6 +240,7 @@ function timestampIso(value: unknown): string {
 function stateFrom(data: admin.firestore.DocumentData | undefined): StudyState {
   if (!data) return emptyState();
   const onboarding = data['onboarding'] as Profile | undefined;
+  const onboardingDraft = data['onboardingDraft'] as OnboardingDraft | undefined;
   const canonicalSurveys = asRecord(data['surveys']);
   const postIntervention = asRecord(canonicalSurveys['postIntervention']);
   const rawSessions = asRecord(data['sessions']);
@@ -290,6 +303,7 @@ function stateFrom(data: admin.firestore.DocumentData | undefined): StudyState {
     ...(startedAt ? { startedAt } : {}),
     ...(completedAt ? { completedAt } : {}),
     onboarding,
+    ...(onboardingDraft ? { onboardingDraft } : {}),
     calendarEvents: Array.isArray(data['calendarEvents'])
       ? data['calendarEvents'] as CalendarEvent[] : [],
     calendarByDate: asRecord(asRecord(onboarding)['calendarByDate']) as Record<string, CalendarDay>,
@@ -435,6 +449,26 @@ function cleanText(value: unknown, max: number, name: string): string {
     throw new HttpsError('invalid-argument', `${name} is too long.`);
   }
   return text;
+}
+
+export function parseBestPossibleSelfDraft(value: unknown): Omit<BestPossibleSelfDraft, 'updatedAt'> {
+  const raw = asRecord(value);
+  const essay = cleanText(raw['essay'], 12000, 'Best Possible Self');
+  if (!essay) {
+    throw new HttpsError('invalid-argument', 'Write your Best Possible Self first.');
+  }
+  let domains: Profile['domains'] | undefined;
+  if (raw['domains'] !== undefined) {
+    if (!plainRecord(raw['domains'])) {
+      throw new HttpsError('invalid-argument', 'Best Possible Self domains must be an object.');
+    }
+    const rawDomains = raw['domains'];
+    domains = Object.fromEntries(DOMAINS.map((domain) => [
+      domain, cleanText(rawDomains[domain] ?? '', 3000, domain),
+    ])) as Profile['domains'];
+  }
+  const goal = raw['goal'] === undefined ? '' : cleanText(raw['goal'], 1000, 'Goal');
+  return { essay, ...(domains ? { domains } : {}), ...(goal ? { goal } : {}) };
 }
 
 export function parseDemographics(value: unknown): Demographics {
@@ -805,6 +839,44 @@ export const studyLogEvent = onCall({ region: REGION }, async (request) => {
   return { ok: true };
 });
 
+export const studySaveBestPossibleSelfDraft = onCall({ region: REGION }, async (request) => {
+  const uid = uidOrThrow(request);
+  const draftInput = parseBestPossibleSelfDraft(asRecord(request.data)['data']);
+  const ref = runRef(uid);
+  return admin.firestore().runTransaction(async (tx) => {
+    const snap = await tx.get(ref);
+    if (!snap.exists) throw new HttpsError('failed-precondition', 'Open the study first.');
+    const state = await stateFromSnapshot(tx, uid, snap);
+    rejectAdminPaidRun(request, state);
+    if (!isStudyAdmin(request) && state.protocol.assignmentStrategy !== 'legacy_fixed' &&
+      !state.participant?.demographics) {
+      throw new HttpsError('failed-precondition', 'Complete participant details first.');
+    }
+    if (draftInput.essay.startsWith('Preview admin skip:')) {
+      requirePreviewAdmin(request, state);
+    }
+    if (Object.keys(state.sessions).length) {
+      throw new HttpsError('failed-precondition', 'Onboarding is locked after the first session.');
+    }
+    const bestPossibleSelf: BestPossibleSelfDraft = {
+      ...draftInput, updatedAt: new Date().toISOString(),
+    };
+    const onboardingDraft: OnboardingDraft = {
+      ...state.onboardingDraft, bestPossibleSelf,
+    };
+    const patch = {
+      onboardingDraft,
+      ...analysisMetadata(snap.data()).patch,
+      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+    };
+    ensureDocumentCapacity(snap.data(), patch);
+    // Replace the draft map as one field so removing an optional goal or domains
+    // does not leave old values behind in Firestore's recursive merge.
+    tx.set(ref, patch, { mergeFields: Object.keys(patch) });
+    return { ...state, onboardingDraft };
+  });
+});
+
 export const studySaveOnboarding = onCall({ region: REGION }, async (request) => {
   const uid = uidOrThrow(request);
   const profile = parseProfile(asRecord(request.data)['data']);
@@ -830,8 +902,10 @@ export const studySaveOnboarding = onCall({ region: REGION }, async (request) =>
     }
     const storedOnboarding = { ...profile, calendarByDate: state.calendarByDate };
     const next = { ...state, onboarding: storedOnboarding };
+    delete next.onboardingDraft;
     const patch = {
       onboarding: storedOnboarding,
+      onboardingDraft: admin.firestore.FieldValue.delete(),
       onboardingSavedAt: admin.firestore.FieldValue.serverTimestamp(),
       ...analysisMetadata(snap.data()).patch,
       updatedAt: admin.firestore.FieldValue.serverTimestamp(),

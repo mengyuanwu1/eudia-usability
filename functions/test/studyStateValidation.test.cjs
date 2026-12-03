@@ -1,8 +1,39 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
 const {
-  ensureDocumentCapacity, parseCalendarEvents, parseDemographics,
+  ensureDocumentCapacity, parseBestPossibleSelfDraft, parseCalendarEvents, parseDemographics,
 } = require('../lib/studyState.js');
+
+test('Best Possible Self checkpoint accepts a trimmed essay and optional bounded review fields', () => {
+  assert.deepEqual(parseBestPossibleSelfDraft({ essay: '  My future self  ' }), {
+    essay: 'My future self',
+  });
+  assert.deepEqual(parseBestPossibleSelfDraft({
+    essay: '  My future self  ',
+    domains: { 'Work & Learning': '  More purposeful work  ' },
+    goal: '  Call a friend  ',
+  }), {
+    essay: 'My future self',
+    domains: {
+      'Work & Learning': 'More purposeful work',
+      'Leisure & Enjoyment': '',
+      Relationships: '',
+      'Growth & Well-being': '',
+    },
+    goal: 'Call a friend',
+  });
+  assert.throws(() => parseBestPossibleSelfDraft({ essay: '  ' }),
+    /Write your Best Possible Self first/);
+  assert.throws(() => parseBestPossibleSelfDraft({ essay: 'x'.repeat(12001) }),
+    /Best Possible Self is too long/);
+  assert.throws(() => parseBestPossibleSelfDraft({ essay: 'valid', goal: 'x'.repeat(1001) }),
+    /Goal is too long/);
+  assert.throws(() => parseBestPossibleSelfDraft({
+    essay: 'valid', domains: { Relationships: 'x'.repeat(3001) },
+  }), /Relationships is too long/);
+  assert.throws(() => parseBestPossibleSelfDraft({ essay: 'valid', domains: [] }),
+    /domains must be an object/);
+});
 
 test('dated calendar events carry the selected local date despite UTC rollover', () => {
   const events = parseCalendarEvents([{
