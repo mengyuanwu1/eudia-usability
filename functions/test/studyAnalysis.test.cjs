@@ -3,11 +3,14 @@ const test = require('node:test');
 const { SESSION_ORDER, PROTOCOL, sessionCompleteForProgress,
   summarizeSession } = require('../lib/studyAnalysis.js');
 
-test('baseline day reflection completes without a survey while other activities need one', () => {
+test('all six activity versions require their check-in for progression', () => {
   const completedAt = '2026-11-28T12:00:00Z';
-  assert.equal(sessionCompleteForProgress('reflection_baseline', { completedAt }), true);
+  assert.equal(sessionCompleteForProgress('reflection_baseline', { completedAt }), false);
   assert.equal(sessionCompleteForProgress('reflection_active', { completedAt }), false);
   assert.equal(sessionCompleteForProgress('reflection_active', {
+    completedAt, surveySubmittedAt: '2026-11-28T12:03:00Z',
+  }), true);
+  assert.equal(sessionCompleteForProgress('reflection_baseline', {
     completedAt, surveySubmittedAt: '2026-11-28T12:03:00Z',
   }), true);
   assert.equal(sessionCompleteForProgress('reflection_baseline', undefined), false);

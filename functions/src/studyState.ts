@@ -167,6 +167,7 @@ type ComparativeFeedbackInput = Omit<ComparativeFeedback, 'submittedAt'>;
 interface Session {
   data: unknown;
   completedAt: string;
+  editedAt?: string;
   skippedAt?: string;
   survey?: SurveyAnswers;
   surveySubmittedAt?: string;
@@ -179,6 +180,22 @@ interface CalendarSetupDraft {
   savedAt: string;
 }
 
+type ReflectionActivePhase = 'during' | 'alignment' | 'now';
+
+interface ReflectionActiveDraft {
+  day: string;
+  phase: ReflectionActivePhase;
+  eventReflections: Record<string, {
+    affectDuring?: number;
+    arousalDuring?: number;
+    alignment?: number;
+    affectNow?: number;
+    arousalNow?: number;
+    meaningNote?: string;
+  }>;
+  updatedAt: string;
+}
+
 interface StudyState {
   protocolVersion: 1;
   protocol: StudyProtocol;
@@ -189,6 +206,7 @@ interface StudyState {
   onboardingSavedAt?: string;
   calendarSkippedAt?: string;
   calendarSetupDraft?: CalendarSetupDraft;
+  reflectionActiveDraft?: ReflectionActiveDraft;
   onboardingDraft?: OnboardingDraft;
   calendarEvents: CalendarEvent[];
   calendarByDate: Record<string, CalendarDay>;
@@ -642,6 +660,15 @@ function stateFrom(data: admin.firestore.DocumentData | undefined): StudyState {
   const onboardingSavedAt = timestampIso(data['onboardingSavedAt']);
   const calendarSkippedAt = timestampIso(data['calendarSkippedAt']);
   const calendarSetupDraft = normalizeStoredCalendarSetupDraft(data['calendarSetupDraft']);
+  const calendarByDate = asRecord(asRecord(onboarding)['calendarByDate']) as Record<string, CalendarDay>;
+  const activeDraftDay = asRecord(data['reflectionActiveDraft'])['day'];
+  const activeDraftEvents = typeof activeDraftDay === 'string'
+    ? calendarByDate[activeDraftDay]?.events ??
+      (Object.keys(calendarByDate).length === 0 && Array.isArray(data['calendarEvents'])
+        ? data['calendarEvents'] as CalendarEvent[] : []) : [];
+  const reflectionActiveDraft = normalizeStoredReflectionActiveDraft(
+    data['reflectionActiveDraft'], activeDraftEvents,
+  );
   const prolificPid = participant?.prolificPid;
   const launchContext = participant?.source === 'prolific' &&
     typeof prolificPid === 'string'
@@ -662,10 +689,11 @@ function stateFrom(data: admin.firestore.DocumentData | undefined): StudyState {
     ...(onboardingSavedAt ? { onboardingSavedAt } : {}),
     ...(calendarSkippedAt ? { calendarSkippedAt } : {}),
     ...(calendarSetupDraft ? { calendarSetupDraft } : {}),
+    ...(reflectionActiveDraft ? { reflectionActiveDraft } : {}),
     ...(onboardingDraft ? { onboardingDraft } : {}),
     calendarEvents: Array.isArray(data['calendarEvents'])
       ? data['calendarEvents'] as CalendarEvent[] : [],
-    calendarByDate: asRecord(asRecord(onboarding)['calendarByDate']) as Record<string, CalendarDay>,
+    calendarByDate,
     sessions,
     surveys: {
       postIntervention: normalizedPost,
@@ -1282,6 +1310,97 @@ function parseSessionData(value: unknown): unknown {
   return JSON.parse(encoded) as unknown;
 }
 
+const REFLECTION_RATING_FIELDS = [
+  'affectDuring', 'arousalDuring', 'alignment', 'affectNow', 'arousalNow',
+] as const;
+type ReflectionRatingField = (typeof REFLECTION_RATING_FIELDS)[number];
+
+function hasRatings(value: Record<string, unknown>, fields: readonly ReflectionRatingField[]): boolean {
+  return fields.every((field) => Number.isInteger(value[field]) &&
+    (value[field] as number) >= 1 && (value[field] as number) <= 5);
+}
+
+export function parseReflectionActiveDraft(
+  value: unknown, savedEventIds: ReadonlySet<string>,
+): Omit<ReflectionActiveDraft, 'updatedAt'> {
+  const raw = asRecord(value);
+  const day = raw['day'];
+  if (!isCalendarDateKey(day)) {
+    throw new HttpsError('invalid-argument', 'Choose a saved reflection date.');
+  }
+  const phase = raw['phase'];
+  if (phase !== 'during' && phase !== 'alignment' && phase !== 'now') {
+    throw new HttpsError('invalid-argument', 'Choose a valid reflection step.');
+  }
+  if (!plainRecord(raw['eventReflections'])) {
+    throw new HttpsError('invalid-argument', 'Reflection ratings must be an object.');
+  }
+  const entries = Object.entries(raw['eventReflections']);
+  if (entries.length > 15) {
+    throw new HttpsError('invalid-argument', 'Too many calendar events were rated.');
+  }
+  const eventReflections: ReflectionActiveDraft['eventReflections'] = {};
+  for (const [eventId, value] of entries) {
+    if (!savedEventIds.has(eventId) || !plainRecord(value)) {
+      throw new HttpsError('invalid-argument', 'Rate events from the saved calendar date.');
+    }
+    const item: ReflectionActiveDraft['eventReflections'][string] = {};
+    for (const field of REFLECTION_RATING_FIELDS) {
+      if (value[field] !== undefined) item[field] = rating(value[field], field);
+    }
+    if (value['meaningNote'] !== undefined) {
+      const note = cleanText(value['meaningNote'], 1000, 'Meaning note');
+      if (note) item.meaningNote = note;
+    }
+    eventReflections[eventId] = item;
+  }
+  const values = Object.values(eventReflections) as Record<string, unknown>[];
+  const duringFields = ['affectDuring', 'arousalDuring'] as const;
+  if (phase !== 'during' && values.filter((item) => hasRatings(item, duringFields)).length < 3) {
+    throw new HttpsError('invalid-argument', 'Rate how at least three events felt first.');
+  }
+  if (phase === 'now' && values.filter((item) =>
+    hasRatings(item, [...duringFields, 'alignment'])).length < 3) {
+    throw new HttpsError('invalid-argument', 'Rate value alignment for at least three events.');
+  }
+  return { day, phase, eventReflections };
+}
+
+export function normalizeStoredReflectionActiveDraft(
+  value: unknown, dayEvents: readonly CalendarEvent[],
+): ReflectionActiveDraft | undefined {
+  try {
+    const updatedAt = timestampIso(asRecord(value)['updatedAt']);
+    if (!updatedAt || !dayEvents.length) return undefined;
+    const ids = new Set(dayEvents.map((event) => event.id));
+    return { ...parseReflectionActiveDraft(value, ids), updatedAt };
+  } catch {
+    return undefined;
+  }
+}
+
+export function validateActiveReflection(
+  value: unknown, savedEventIds: ReadonlySet<string>,
+): void {
+  const selected = asRecord(value)['events'];
+  if (!Array.isArray(selected) || selected.length < 3 || selected.length > 15) {
+    throw new HttpsError('invalid-argument', 'Rate at least three calendar events.');
+  }
+  const seen = new Set<string>();
+  for (const entry of selected) {
+    const item = asRecord(entry);
+    const eventId = item['eventId'];
+    if (typeof eventId !== 'string' || !savedEventIds.has(eventId) || seen.has(eventId)) {
+      throw new HttpsError('invalid-argument', 'Rate distinct events from the saved calendar date.');
+    }
+    seen.add(eventId);
+    if (!hasRatings(item, REFLECTION_RATING_FIELDS)) {
+      throw new HttpsError('invalid-argument', 'Complete all five ratings for each chosen event.');
+    }
+    if (item['meaningNote'] !== undefined) cleanText(item['meaningNote'], 1000, 'Meaning note');
+  }
+}
+
 export function validateBaselineReflection(
   value: unknown, savedEventIds: ReadonlySet<string>,
 ): void {
@@ -1522,8 +1641,13 @@ export const studyAdminSkipStep = onCall({ region: REGION }, async (request) => 
         updatedAt: admin.firestore.FieldValue.serverTimestamp(),
       };
       ensureDocumentCapacity(snap.data(), patch);
-      tx.update(ref, patch);
-      return { ...state, sessions };
+      tx.update(ref, { ...patch,
+        ...(key === 'reflection_active'
+          ? { reflectionActiveDraft: admin.firestore.FieldValue.delete() } : {}),
+      });
+      return { ...state, sessions,
+        ...(key === 'reflection_active' ? { reflectionActiveDraft: undefined } : {}),
+      };
     }
     if (step === 'survey' && key) {
       const session = state.sessions[key];
@@ -1981,6 +2105,106 @@ export const studySaveCalendarDate = onCall({ region: REGION }, async (request) 
   });
 });
 
+export const studySaveReflectionActiveDraft = onCall({ region: REGION }, async (request) => {
+  const uid = uidOrThrow(request);
+  const raw = asRecord(asRecord(request.data)['data']);
+  const dateKey = raw['day'];
+  if (!isCalendarDateKey(dateKey)) {
+    throw new HttpsError('invalid-argument', 'Choose a saved reflection date.');
+  }
+  const ref = runRef(uid);
+  return admin.firestore().runTransaction(async (tx) => {
+    const snap = await tx.get(ref);
+    if (!snap.exists) throw new HttpsError('failed-precondition', 'Open the study first.');
+    const state = await stateFromSnapshot(tx, uid, snap);
+    rejectAdminPaidRun(request, state);
+    if (!completedOnboarding(state, snap.data()) ||
+      !sessionCompleteForProgress('reflection_baseline', state.sessions.reflection_baseline)) {
+      throw new HttpsError('failed-precondition', 'Finish Version 1 and its check-in first.');
+    }
+    if (state.sessions.reflection_active?.completedAt || state.completedAt) {
+      throw new HttpsError('failed-precondition', 'This reflection is already finished.');
+    }
+    const dayEvents = state.calendarByDate[dateKey]?.events ??
+      (Object.keys(state.calendarByDate).length === 0 ? state.calendarEvents : []);
+    if (!dayEvents.length) {
+      throw new HttpsError('failed-precondition', 'Save this calendar date first.');
+    }
+    const parsed = parseReflectionActiveDraft(raw, new Set(dayEvents.map((event) => event.id)));
+    const previous = state.reflectionActiveDraft;
+    if (previous && JSON.stringify({ day: previous.day, phase: previous.phase,
+      eventReflections: previous.eventReflections }) === JSON.stringify(parsed)) return state;
+    const reflectionActiveDraft: ReflectionActiveDraft = {
+      ...parsed, updatedAt: new Date().toISOString(),
+    };
+    const patch = { reflectionActiveDraft, ...analysisMetadata(snap.data()).patch,
+      updatedAt: admin.firestore.FieldValue.serverTimestamp() };
+    ensureDocumentCapacity(snap.data(), patch);
+    tx.update(ref, patch);
+    return { ...state, reflectionActiveDraft };
+  });
+});
+
+export const studyUpdateBaselineReflection = onCall({ region: REGION }, async (request) => {
+  const uid = uidOrThrow(request);
+  const response = asRecord(parseSessionData(asRecord(request.data)['data']));
+  const day = response['day'];
+  if (!isCalendarDateKey(day)) {
+    throw new HttpsError('invalid-argument', 'Choose a saved reflection date.');
+  }
+  const reflection = cleanText(response['reflection'], 12000, 'Day reflection');
+  if (!reflection) {
+    throw new HttpsError('invalid-argument', 'Reflect on your day before continuing.');
+  }
+  const data = { day, reflection };
+  const ref = runRef(uid);
+  return admin.firestore().runTransaction(async (tx) => {
+    const snap = await tx.get(ref);
+    if (!snap.exists) throw new HttpsError('failed-precondition', 'Open the study first.');
+    const state = await stateFromSnapshot(tx, uid, snap);
+    rejectAdminPaidRun(request, state);
+    const previous = state.sessions.reflection_baseline;
+    if (!previous?.completedAt || previous.skippedAt) {
+      throw new HttpsError('failed-precondition', 'Finish Version 1 before editing it.');
+    }
+    if (state.completedAt) {
+      throw new HttpsError('failed-precondition', 'A completed study cannot be edited.');
+    }
+    const dayEvents = state.calendarByDate[day]?.events ??
+      (Object.keys(state.calendarByDate).length === 0 ? state.calendarEvents : []);
+    if (!dayEvents.length) {
+      throw new HttpsError('failed-precondition', 'Save this calendar date first.');
+    }
+    const previousDay = asRecord(previous.data)['day'];
+    const dayChanged = previousDay !== day;
+    if (dayChanged && state.sessions.reflection_active?.completedAt) {
+      throw new HttpsError('failed-precondition',
+        'This date cannot change after Version 2 is completed.');
+    }
+    if (JSON.stringify(previous.data) === JSON.stringify(data)) return state;
+    const editedAt = new Date().toISOString();
+    const saved: Session = { ...previous, data, editedAt };
+    const summary = summarizeSession('reflection_baseline', saved.completedAt, data,
+      saved.survey, saved.surveySubmittedAt, state.protocol, saved.skippedAt);
+    const metadata = analysisMetadata(snap.data()).patch;
+    ensureDocumentCapacity(snap.data(), {
+      sessions: { reflection_baseline: saved },
+      sessionAnalysis: { reflection_baseline: summary }, ...metadata,
+    });
+    tx.update(ref, {
+      'sessions.reflection_baseline': saved,
+      'sessionAnalysis.reflection_baseline': summary,
+      ...(dayChanged ? { reflectionActiveDraft: admin.firestore.FieldValue.delete() } : {}),
+      ...metadata,
+      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+    });
+    return { ...state,
+      sessions: { ...state.sessions, reflection_baseline: saved },
+      ...(dayChanged ? { reflectionActiveDraft: undefined } : {}),
+    };
+  });
+});
+
 export const studySaveSession = onCall({ region: REGION }, async (request) => {
   const uid = uidOrThrow(request);
   const raw = asRecord(request.data);
@@ -2018,13 +2242,7 @@ export const studySaveSession = onCall({ region: REGION }, async (request) => {
       if (key === 'reflection_baseline') {
         validateBaselineReflection(sessionData, ids);
       } else {
-        const selected = sessionData['events'];
-        if (!Array.isArray(selected) || !selected.length ||
-          selected.some((event) => typeof asRecord(event)['eventId'] !== 'string' ||
-            !ids.has(asRecord(event)['eventId'] as string))) {
-          throw new HttpsError('invalid-argument',
-            'Reflect on events from the saved calendar date.');
-        }
+        validateActiveReflection(sessionData, ids);
       }
     }
     const index = state.protocol.sessionOrder.indexOf(key);
@@ -2044,7 +2262,8 @@ export const studySaveSession = onCall({ region: REGION }, async (request) => {
       ...state.sessions,
       [key]: saved,
     };
-    const next = { ...state, sessions };
+    const next = { ...state, sessions,
+      ...(key === 'reflection_active' ? { reflectionActiveDraft: undefined } : {}) };
     const summary: SessionAnalysis = summarizeSession(
       key, completedAt, data, undefined, undefined, state.protocol,
     );
@@ -2053,6 +2272,8 @@ export const studySaveSession = onCall({ region: REGION }, async (request) => {
       sessionAnalysis: { [key]: summary },
       ...analysisMetadata(snap.data()).patch,
       updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+      ...(key === 'reflection_active'
+        ? { reflectionActiveDraft: admin.firestore.FieldValue.delete() } : {}),
     };
     ensureDocumentCapacity(snap.data(), patch);
     tx.set(ref, patch, { merge: true });

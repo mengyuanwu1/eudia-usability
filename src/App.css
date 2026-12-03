@@ -93,6 +93,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 .eudia-side p { margin: 1px 0 0; color: #426c6e; font-size: 14px; line-height: 1.5; }
 
 .eyebrow { margin: 0 0 15px; color: #168b87; font-size: 12px; letter-spacing: .13em; font-weight: 800; text-transform: uppercase; }
+.version-review-button { margin: 0 0 18px; }
 h1, h2, h3, p { overflow-wrap: anywhere; }
 h1 { font: 800 clamp(30px,4.2vw,47px)/1.12 Manrope,sans-serif; letter-spacing: -.055em; margin: 0 0 16px; color: #173e43; }
 h2 { font: 800 clamp(25px,3.4vw,36px)/1.2 Manrope,sans-serif; letter-spacing: -.045em; margin: 0 0 14px; color: #173e43; }

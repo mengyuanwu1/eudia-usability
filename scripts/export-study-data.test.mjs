@@ -79,8 +79,8 @@ test('default paid export is joinable and contains only metadata and ratings', (
   ]);
   assert.equal(projected.sessions[0].condition, 'baseline');
   assert.equal(projected.sessions[0].order_index, 0);
-  assert.equal(projected.sessions[0].survey_expected, false);
-  assert.equal(projected.run.surveys_expected, 5);
+  assert.equal(projected.sessions[0].survey_expected, true);
+  assert.equal(projected.run.surveys_expected, 6);
   assert.equal(projected.sessions[0].reflection_day, '2026-11-27');
   assert.equal(projected.sessions[0].helpful, 7);
   assert.equal(projected.sessions[0].survey_submitted_at, '2026-11-28T12:03:00.000Z');
@@ -93,7 +93,7 @@ test('default paid export is joinable and contains only metadata and ratings', (
   }
 });
 
-test('new baseline day reflection has no survey ratings and is counted as an activity', () => {
+test('baseline day reflection without its newly required survey remains visible as incomplete', () => {
   const run = structuredClone(paid);
   delete run.surveys.postIntervention.reflection_baseline;
   delete run.sessions.reflection_baseline.survey;
@@ -103,12 +103,26 @@ test('new baseline day reflection has no survey ratings and is counted as an act
   };
   const projected = projectRun(runPath, run, []);
   assert.equal(projected.run.sessions_completed, 1);
-  assert.equal(projected.run.surveys_expected, 5);
+  assert.equal(projected.run.surveys_expected, 6);
   assert.equal(projected.run.surveys_submitted, 0);
-  assert.equal(projected.sessions[0].survey_expected, false);
+  assert.equal(projected.sessions[0].survey_expected, true);
   assert.equal(projected.sessions[0].survey_submitted_at, '');
   assert.equal(projected.sessions[0].helpful, '');
   assert.equal(JSON.stringify(projected.sessions).includes('PRIVATE'), false);
+});
+
+test('edited reflection time is quantitative metadata and unfinished active draft is opt-in', () => {
+  const run = structuredClone(paid);
+  run.sessions.reflection_baseline.editedAt = '2026-11-28T12:08:00Z';
+  run.reflectionActiveDraft = { day: '2026-11-27', phase: 'alignment',
+    eventReflections: { third: { affectDuring: 3, arousalDuring: 4,
+      meaningNote: 'PRIVATE DRAFT NOTE' } }, updatedAt: '2026-11-28T12:09:00Z' };
+  const projected = projectRun(runPath, run, []);
+  assert.equal(projected.sessions[0].response_edited_at, '2026-11-28T12:08:00.000Z');
+  assert.equal(JSON.stringify(projected).includes('PRIVATE DRAFT NOTE'), false);
+  const full = projectRun(runPath, run, [], { includeResponses: true });
+  assert.equal(full.responses.reflection_active_draft.eventReflections.third.meaningNote,
+    'PRIVATE DRAFT NOTE');
 });
 
 test('dated calendar export separates automatic sleep markers from participant events', () => {

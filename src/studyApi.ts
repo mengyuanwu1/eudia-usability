@@ -110,6 +110,22 @@ export interface CalendarSetupDraft {
   savedAt: string;
 }
 
+export type ReflectionActivePhase = 'during' | 'alignment' | 'now';
+
+export interface ReflectionActiveDraft {
+  day: string;
+  phase: ReflectionActivePhase;
+  eventReflections: Record<string, {
+    affectDuring?: number;
+    arousalDuring?: number;
+    alignment?: number;
+    affectNow?: number;
+    arousalNow?: number;
+    meaningNote?: string;
+  }>;
+  updatedAt: string;
+}
+
 export interface Demographics {
   birthDate: string;
   gender: string;
@@ -173,14 +189,14 @@ export interface ComparativeFeedback extends Partial<ComparativeFeedbackInput> {
 export interface StudySession {
   data: unknown;
   completedAt: string;
+  editedAt?: string;
   survey?: Partial<SurveyAnswers>;
   surveySubmittedAt?: string;
   skippedAt?: string;
 }
 
-export function sessionCompleteForProgress(key: SessionKey, session: StudySession | undefined): boolean {
-  return !!session?.completedAt &&
-    (key === 'reflection_baseline' || !!session.surveySubmittedAt);
+export function sessionCompleteForProgress(_key: SessionKey, session: StudySession | undefined): boolean {
+  return !!session?.completedAt && !!session.surveySubmittedAt;
 }
 
 export interface StudyState {
@@ -191,6 +207,7 @@ export interface StudyState {
   onboardingSavedAt?: string;
   calendarSkippedAt?: string;
   calendarSetupDraft?: CalendarSetupDraft;
+  reflectionActiveDraft?: ReflectionActiveDraft;
   participant?: {
     source: 'prolific' | 'preview';
     prolificPid?: string;
@@ -548,6 +565,16 @@ function normalizeCalendarSetupDraft(value: unknown): CalendarSetupDraft | undef
     ? { dateKey, wakeTime, bedTime, savedAt } : undefined;
 }
 
+function normalizeReflectionActiveDraft(value: unknown): ReflectionActiveDraft | undefined {
+  const raw = record(value);
+  if (typeof raw.day !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(raw.day) ||
+    !['during', 'alignment', 'now'].includes(String(raw.phase)) ||
+    typeof raw.updatedAt !== 'string' || !Number.isFinite(Date.parse(raw.updatedAt)) ||
+    !raw.eventReflections || typeof raw.eventReflections !== 'object' ||
+    Array.isArray(raw.eventReflections)) return undefined;
+  return raw as unknown as ReflectionActiveDraft;
+}
+
 function normalizeProgressDraft(value: unknown): OnboardingProgressDraft | undefined {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
   const raw = record(value);
@@ -588,6 +615,7 @@ function demoState(): StudyState {
       onboardingSavedAt: parsed.onboardingSavedAt,
       calendarSkippedAt: parsed.calendarSkippedAt,
       calendarSetupDraft: normalizeCalendarSetupDraft(parsed.calendarSetupDraft),
+      reflectionActiveDraft: normalizeReflectionActiveDraft(parsed.reflectionActiveDraft),
       participant: parsed.participant,
       startedAt: parsed.startedAt,
       completedAt: parsed.completedAt,
@@ -815,6 +843,7 @@ function cleanState(value: StudyState): StudyState {
     onboardingSavedAt: value.onboardingSavedAt,
     calendarSkippedAt: value.calendarSkippedAt,
     calendarSetupDraft: normalizeCalendarSetupDraft(value.calendarSetupDraft),
+    reflectionActiveDraft: normalizeReflectionActiveDraft(value.reflectionActiveDraft),
     participant: value.participant,
     startedAt: value.startedAt,
     completedAt: value.completedAt,
@@ -1005,9 +1034,11 @@ export async function adminSkipStep(input: AdminSkipInput): Promise<StudyState> 
       throw new Error('Choose an activity to skip.');
     }
     if (step === 'session' && key) {
-      return saveDemoState({ ...state, sessions: {
+      return saveDemoState({ ...state,
+        ...(key === 'reflection_active' ? { reflectionActiveDraft: undefined } : {}),
+        sessions: {
         ...state.sessions, [key]: { data: {}, completedAt: skippedAt, skippedAt },
-      } });
+        } });
     }
     if (step === 'survey' && key) {
       const session = state.sessions[key];
@@ -1095,6 +1126,7 @@ export async function saveSession(key: SessionKey, data: unknown): Promise<Study
     const previous = state.sessions[key];
     return saveDemoState({
       ...state,
+      ...(key === 'reflection_active' ? { reflectionActiveDraft: undefined } : {}),
       sessions: {
         ...state.sessions,
         [key]: { ...previous, data, completedAt: previous?.completedAt ?? new Date().toISOString() },
@@ -1102,6 +1134,38 @@ export async function saveSession(key: SessionKey, data: unknown): Promise<Study
     });
   }
   return cleanState(await callStudy<StudyState>('studySaveSession', { key, data }));
+}
+
+export async function saveReflectionActiveDraft(data: Omit<ReflectionActiveDraft, 'updatedAt'>): Promise<StudyState> {
+  if (backendMode === 'demo') {
+    const state = demoState();
+    return saveDemoState({ ...state,
+      reflectionActiveDraft: { ...data, updatedAt: new Date().toISOString() },
+    });
+  }
+  return cleanState(await callStudy<StudyState>('studySaveReflectionActiveDraft', { data }));
+}
+
+export async function updateBaselineReflection(data: { day: string; reflection: string }): Promise<StudyState> {
+  if (backendMode === 'demo') {
+    const state = demoState();
+    const previous = state.sessions.reflection_baseline;
+    if (!previous?.completedAt || previous.skippedAt || state.completedAt) {
+      throw new Error('This day reflection cannot be edited.');
+    }
+    const previousDay = record(previous.data).day;
+    const dayChanged = previousDay !== data.day;
+    if (dayChanged && state.sessions.reflection_active?.completedAt) {
+      throw new Error('This date cannot change after Version 2 is completed.');
+    }
+    return saveDemoState({ ...state,
+      ...(dayChanged ? { reflectionActiveDraft: undefined } : {}),
+      sessions: { ...state.sessions,
+        reflection_baseline: { ...previous, data, editedAt: new Date().toISOString() },
+      },
+    });
+  }
+  return cleanState(await callStudy<StudyState>('studyUpdateBaselineReflection', { data }));
 }
 
 export async function saveSurvey(key: SessionKey, answers: SurveyAnswers): Promise<StudyState> {

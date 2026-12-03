@@ -8,7 +8,8 @@ const {
   mergeSkippedOnboarding, materializeOnboardingProgress, completedOnboarding,
   validateOnboardingProgressStage, parseGapInsights, parseImportanceOrder,
   parseEditedGaps, parseValuesAlignment, parseQuadrantActions,
-  validateBaselineReflection,
+  validateBaselineReflection, parseReflectionActiveDraft,
+  validateActiveReflection, normalizeStoredReflectionActiveDraft,
 } = require('../lib/studyState.js');
 
 test('baseline reflection accepts a day-level response without an event choice', () => {
@@ -24,6 +25,55 @@ test('baseline reflection accepts a day-level response without an event choice',
   assert.throws(() => validateBaselineReflection({
     eventId: 'other-day', reflection: 'An older response.',
   }, ids), /Choose an event/);
+});
+
+test('active reflection checkpoints require three completed ratings per confirmed stage', () => {
+  const ids = new Set(['one', 'two', 'three', 'four']);
+  const during = Object.fromEntries(['one', 'two', 'three'].map((eventId) =>
+    [eventId, { affectDuring: 3, arousalDuring: 4 }]));
+  const input = { day: '2026-11-27', phase: 'alignment', eventReflections: {
+    ...during, four: { affectDuring: 1 },
+  } };
+  assert.deepEqual(parseReflectionActiveDraft(input, ids).eventReflections.four,
+    { affectDuring: 1 });
+  assert.throws(() => parseReflectionActiveDraft({ ...input,
+    eventReflections: { one: during.one, two: during.two },
+  }, ids), /at least three events/);
+  assert.throws(() => parseReflectionActiveDraft({ ...input,
+    eventReflections: { ...during, unknown: { affectDuring: 2 } },
+  }, ids), /saved calendar date/);
+  const aligned = Object.fromEntries(Object.entries(during).map(([id, item]) =>
+    [id, { ...item, alignment: 5 }]));
+  assert.doesNotThrow(() => parseReflectionActiveDraft({ ...input,
+    phase: 'now', eventReflections: aligned,
+  }, ids));
+  assert.throws(() => parseReflectionActiveDraft({ ...input,
+    phase: 'now', eventReflections: during,
+  }, ids), /value alignment/);
+  assert.deepEqual(parseReflectionActiveDraft({ day: input.day,
+    phase: 'during', eventReflections: {},
+  }, ids).eventReflections, {});
+  assert.equal(normalizeStoredReflectionActiveDraft({ ...input,
+    updatedAt: '2026-11-28T12:00:00Z',
+  }, [...ids].map((id) => ({ id }))).phase, 'alignment');
+});
+
+test('active reflection final response requires three distinct fully rated events', () => {
+  const ids = new Set(['one', 'two', 'three']);
+  const event = (eventId) => ({ eventId, affectDuring: 2, arousalDuring: 3,
+    alignment: 4, affectNow: 5, arousalNow: 1 });
+  assert.doesNotThrow(() => validateActiveReflection({ events: [
+    event('one'), event('two'), event('three'),
+  ] }, ids));
+  assert.throws(() => validateActiveReflection({ events: [
+    event('one'), event('two'),
+  ] }, ids), /at least three/);
+  assert.throws(() => validateActiveReflection({ events: [
+    event('one'), event('one'), event('three'),
+  ] }, ids), /distinct/);
+  assert.throws(() => validateActiveReflection({ events: [
+    event('one'), event('two'), { ...event('three'), affectNow: undefined },
+  ] }, ids), /all five ratings/);
 });
 
 const domains = {

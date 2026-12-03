@@ -22,6 +22,8 @@ export {
   studySaveCalendarEvents,
   studySaveCalendarSetup,
   studySaveCalendarDate,
+  studySaveReflectionActiveDraft,
+  studyUpdateBaselineReflection,
   studySaveSession,
   studySaveSurvey,
   studySaveComparativeFeedback,

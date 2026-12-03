@@ -73,7 +73,7 @@ const RUN_COLUMNS = [
 ];
 const SESSION_COLUMNS = [
   'analysis_run_id', 'protocol_version', 'session_key', 'intervention',
-  'condition', 'order_index', 'reflection_day', 'completed_at',
+  'condition', 'order_index', 'reflection_day', 'completed_at', 'response_edited_at',
   'survey_expected', 'survey_submitted_at',
   'helpful', 'relevant', 'clarity', 'motivation',
 ];
@@ -398,7 +398,8 @@ function sessionRows(analysisRunId, data, sessionOrder) {
       order_index: orderIndex,
       reflection_day: intervention === 'reflection' ? calendarDate(raw.day) : '',
       completed_at: iso(summary.completedAt || session.completedAt),
-      survey_expected: key !== 'reflection_baseline',
+      response_edited_at: iso(session.editedAt),
+      survey_expected: true,
       survey_submitted_at: iso(canonical.submittedAt || canonical.surveySubmittedAt ||
         summary.surveySubmittedAt || session.surveySubmittedAt),
       helpful: rating(survey.helpful),
@@ -503,7 +504,7 @@ export function projectRun(runPath, rawData, eventDocs = [], options = {}) {
     calendar_participant_event_count: calendarDays.reduce((sum, row) => sum + row.participant_event_count, 0),
     calendar_system_event_count: calendarDays.reduce((sum, row) => sum + row.system_event_count, 0),
     sessions_completed: sessions.length,
-    surveys_expected: assigned.sessionOrder.filter((key) => key !== 'reflection_baseline').length,
+    surveys_expected: assigned.sessionOrder.length,
     surveys_submitted: sessions.filter((row) => row.survey_submitted_at).length,
     event_count: events.length,
     comparative_feedback_submitted: Boolean(comparativeSubmittedAt),
@@ -560,6 +561,7 @@ export function projectRun(runPath, rawData, eventDocs = [], options = {}) {
     },
     calendar_by_date: withoutLegacyAdminFlags(responseCalendarByDate),
     calendar_setup_draft: withoutLegacyAdminFlags(data.calendarSetupDraft ?? null),
+    reflection_active_draft: withoutLegacyAdminFlags(data.reflectionActiveDraft ?? null),
     calendar_events: withoutLegacyAdminFlags(data.calendarEvents ?? []),
     sessions: withoutLegacyAdminFlags(data.sessions ?? {}),
     surveys: withoutLegacyAdminFlags(data.surveys ?? null),

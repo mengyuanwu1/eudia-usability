@@ -15,14 +15,13 @@ export type Intervention = (typeof EXERCISES)[number];
 export type Condition = 'baseline' | 'active';
 export type AssignmentStrategy = 'randomized' | 'fixed_admin' | 'legacy_fixed';
 
-// Calendar reflection is completed by its day-level response. The other five
-// activities need their short check-in before the next activity can start.
+// Each of the six activity versions needs its short check-in before the next
+// activity can start.
 export function sessionCompleteForProgress(
-  key: SessionKey,
+  _key: SessionKey,
   session: { completedAt?: string; surveySubmittedAt?: string } | undefined,
 ): boolean {
-  return !!session?.completedAt &&
-    (key === 'reflection_baseline' || !!session.surveySubmittedAt);
+  return !!session?.completedAt && !!session.surveySubmittedAt;
 }
 
 export interface StudyProtocol {
@@ -34,7 +33,7 @@ export interface StudyProtocol {
   sessionOrder: SessionKey[];
 }
 
-export const ANALYSIS_SCHEMA_VERSION = 5 as const;
+export const ANALYSIS_SCHEMA_VERSION = 6 as const;
 export function buildProtocol(
   exerciseOrder: readonly Intervention[],
   assignmentStrategy: AssignmentStrategy,
