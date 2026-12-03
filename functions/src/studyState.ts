@@ -861,6 +861,23 @@ export const studySaveBestPossibleSelfDraft = onCall({ region: REGION }, async (
     const bestPossibleSelf: BestPossibleSelfDraft = {
       ...draftInput, updatedAt: new Date().toISOString(),
     };
+    if (state.onboarding) {
+      const onboarding = {
+        ...state.onboarding,
+        essay: draftInput.essay,
+        ...(draftInput.domains ? { domains: draftInput.domains } : {}),
+        ...(draftInput.goal ? { goal: draftInput.goal } : {}),
+      };
+      const patch = {
+        onboarding,
+        onboardingDraft: admin.firestore.FieldValue.delete(),
+        ...analysisMetadata(snap.data()).patch,
+        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+      };
+      ensureDocumentCapacity(snap.data(), patch);
+      tx.set(ref, patch, { merge: true });
+      return { ...state, onboarding, onboardingDraft: undefined };
+    }
     const onboardingDraft: OnboardingDraft = {
       ...state.onboardingDraft, bestPossibleSelf,
     };
