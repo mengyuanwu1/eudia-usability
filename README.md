@@ -45,11 +45,7 @@ The five fixed admin usernames map to existing Firebase Auth records with UIDs u
 
 The five admin usernames are `eudia-millie`, `eudia-ryan`, `eudia-orson`, `eudia-grace`, and `eudia-annie`. Admins have fixed Firebase UIDs and a `studyAdmin: true` custom claim. The server checks the UID, username, claim, and an authentication time within eight hours. The top-right **Admin** button opens their login; after sign-in, **Skip this phase** inserts marked synthetic data. Admins can use preview runs only.
 
-Disable Email/Password and Anonymous in the dedicated project using the `auth.providers` configuration in `firebase.json`. Both participant and admin sign-in use server-issued custom tokens:
-
-```bash
-firebase deploy --only auth --project eudia-usability-study-2026
-```
+Email/Password and Anonymous are disabled in the dedicated project's Firebase Authentication settings. Both participant and admin sign-in use server-issued custom tokens. Firebase CLI deployment does not apply provider settings from `firebase.json`; configure them in Firebase Console or the Identity Toolkit project configuration API when recreating the project.
 
 The five admin Auth records were seeded before username-only sign-in. If recreating the project, run the read-only collision check before seeding them:
 
