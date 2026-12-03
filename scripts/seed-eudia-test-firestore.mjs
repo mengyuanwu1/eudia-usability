@@ -3,8 +3,8 @@ import { randomBytes } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 
 const PROJECT_ID = 'eudia-usability-study-2026';
-const UID = 'study-admin-eudio-test';
-const EMAIL = 'eudio-test@users.eudia.invalid';
+const UID = 'study-admin-eudia-test';
+const EMAIL = 'eudia-test@users.eudia.invalid';
 const DAY = '2026-12-02';
 const SESSION_ORDER = [
   'reflection_baseline', 'reflection_active', 'philosophy_baseline',
@@ -127,7 +127,7 @@ export function buildSyntheticFixture({ now = new Date(), eventId = () =>
 function parseArgs(args) {
   if (args.length < 2 || args[0] !== '--project' || args[1] !== PROJECT_ID ||
     (args.length !== 2 && !(args.length === 3 && args[2] === '--preflight'))) {
-    throw new Error(`Usage: node scripts/seed-eudio-test-firestore.mjs --project ${PROJECT_ID} [--preflight]`);
+    throw new Error(`Usage: node scripts/seed-eudia-test-firestore.mjs --project ${PROJECT_ID} [--preflight]`);
   }
   return { preflightOnly: args[2] === '--preflight' };
 }
@@ -142,29 +142,29 @@ async function main() {
   const account = await getAuth(app).getUser(UID);
   if (account.email !== EMAIL || account.disabled ||
     account.customClaims?.studyAdmin !== true ||
-    account.customClaims?.studyAdminUsername !== 'eudio-test') {
-    throw new Error('The reserved Auth account is not configured as eudio-test.');
+    account.customClaims?.studyAdminUsername !== 'eudia-test') {
+    throw new Error('The reserved Auth account is not configured as eudia-test.');
   }
   const ref = getFirestore(app).collection('users').doc(UID);
   const existing = await ref.get();
   if (existing.exists) {
-    process.stdout.write('eudio-test Firestore record already exists; no changes made.\n');
+    process.stdout.write('eudia-test Firestore record already exists; no changes made.\n');
     return;
   }
   if (preflightOnly) {
-    process.stdout.write('eudio-test Auth account verified; Firestore record is absent; no changes made.\n');
+    process.stdout.write('eudia-test Auth account verified; Firestore record is absent; no changes made.\n');
     return;
   }
   try {
     await ref.create(buildSyntheticFixture());
   } catch (error) {
     if (error?.code === 6 || error?.code === 'already-exists') {
-      process.stdout.write('eudio-test Firestore record was created concurrently; no changes made.\n');
+      process.stdout.write('eudia-test Firestore record was created concurrently; no changes made.\n');
       return;
     }
     throw error;
   }
-  process.stdout.write('Created the synthetic eudio-test Firestore onboarding record.\n');
+  process.stdout.write('Created the synthetic eudia-test Firestore onboarding record.\n');
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

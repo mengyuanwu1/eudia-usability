@@ -4,7 +4,7 @@ import { createRequire } from 'node:module';
 import {
   ADMIN_USERNAMES, preflightAdminAccounts, seedAdminAccounts,
 } from './seed-admin-accounts.mjs';
-import { seedEudioTestAuth } from './seed-eudio-test-auth.mjs';
+import { seedEudiaTestAuth } from './seed-eudia-test-auth.mjs';
 
 const require = createRequire(new URL('../functions/package.json', import.meta.url));
 const backendAdmins = require('../functions/lib/studyAuth.js').ADMIN_USERNAMES;
@@ -44,7 +44,7 @@ test('first run creates six admins; rerun preserves their changed passwords', as
     { created: 6, existing: 0 });
   assert.equal(auth.creates, 6);
   const millie = auth.users.get('study-admin-eudia-millie');
-  const synthetic = auth.users.get('study-admin-eudio-test');
+  const synthetic = auth.users.get('study-admin-eudia-test');
   assert.notEqual(synthetic.password, 'initial-secret');
   assert.ok(synthetic.password.length >= 32);
   millie.password = 'changed-by-millie';
@@ -74,7 +74,7 @@ test('preflight refuses to promote an existing participant or unclaimed account'
   assert.equal(auth.creates, 0);
 });
 
-test('dedicated test seed creates only eudio-test and never replaces existing accounts', async () => {
+test('dedicated test seed creates only eudia-test and never replaces existing accounts', async () => {
   const auth = new FakeAuth();
   const millie = {
     uid: 'study-admin-eudia-millie',
@@ -83,32 +83,32 @@ test('dedicated test seed creates only eudio-test and never replaces existing ac
     customClaims: { studyAdmin: true, studyAdminUsername: 'eudia-millie' },
   };
   auth.users.set(millie.uid, millie);
-  assert.deepEqual(await seedEudioTestAuth(auth, () => 'x'.repeat(48)), {
-    created: true, uid: 'study-admin-eudio-test',
+  assert.deepEqual(await seedEudiaTestAuth(auth, () => 'x'.repeat(48)), {
+    created: true, uid: 'study-admin-eudia-test',
   });
   assert.equal(auth.creates, 1);
   assert.equal(auth.users.size, 2);
   assert.equal(auth.users.get(millie.uid), millie);
-  const testAccount = auth.users.get('study-admin-eudio-test');
-  assert.equal(testAccount.email, 'eudio-test@users.eudia.invalid');
+  const testAccount = auth.users.get('study-admin-eudia-test');
+  assert.equal(testAccount.email, 'eudia-test@users.eudia.invalid');
   assert.equal(testAccount.password, 'x'.repeat(48));
   assert.deepEqual(testAccount.customClaims,
-    { studyAdmin: true, studyAdminUsername: 'eudio-test' });
-  assert.deepEqual(await seedEudioTestAuth(auth, () => { throw new Error('must not regenerate'); }), {
-    created: false, uid: 'study-admin-eudio-test',
+    { studyAdmin: true, studyAdminUsername: 'eudia-test' });
+  assert.deepEqual(await seedEudiaTestAuth(auth, () => { throw new Error('must not regenerate'); }), {
+    created: false, uid: 'study-admin-eudia-test',
   });
   assert.equal(auth.creates, 1);
 });
 
 test('dedicated test seed refuses a colliding account or weak generator', async () => {
   const auth = new FakeAuth();
-  auth.users.set('study-admin-eudio-test', {
-    uid: 'study-admin-eudio-test', email: 'eudio-test@users.eudia.invalid',
+  auth.users.set('study-admin-eudia-test', {
+    uid: 'study-admin-eudia-test', email: 'eudia-test@users.eudia.invalid',
     customClaims: {},
   });
-  await assert.rejects(seedEudioTestAuth(auth), /unexpected account or role/);
+  await assert.rejects(seedEudiaTestAuth(auth), /unexpected account or role/);
   assert.equal(auth.creates, 0);
   auth.users.clear();
-  await assert.rejects(seedEudioTestAuth(auth, () => 'short'), /invalid value/);
+  await assert.rejects(seedEudiaTestAuth(auth, () => 'short'), /invalid value/);
   assert.equal(auth.creates, 0);
 });

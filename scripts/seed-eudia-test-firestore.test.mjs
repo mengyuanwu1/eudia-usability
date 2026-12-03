@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
-import { buildSyntheticFixture } from './seed-eudio-test-firestore.mjs';
+import { buildSyntheticFixture } from './seed-eudia-test-firestore.mjs';
 
 const require = createRequire(new URL('../functions/package.json', import.meta.url));
 const {

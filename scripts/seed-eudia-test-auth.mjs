@@ -4,11 +4,11 @@ import { pathToFileURL } from 'node:url';
 import { preflightAdminAccounts } from './seed-admin-accounts.mjs';
 
 const PROJECT_ID = 'eudia-usability-study-2026';
-const TEST_USERNAME = 'eudio-test';
+const TEST_USERNAME = 'eudia-test';
 
 /** Create only the dedicated test Auth record. The password is random and never printed;
  * the study UI signs in through the username-only custom-token callable. */
-export async function seedEudioTestAuth(auth, makePassword = () => randomBytes(48).toString('base64url')) {
+export async function seedEudiaTestAuth(auth, makePassword = () => randomBytes(48).toString('base64url')) {
   const slots = await preflightAdminAccounts(auth);
   const slot = slots.find((item) => item.username === TEST_USERNAME);
   if (!slot) throw new Error('The test account is missing from the admin allowlist.');
@@ -36,7 +36,7 @@ export async function seedEudioTestAuth(auth, makePassword = () => randomBytes(4
 function parseArgs(args) {
   if (args.length < 2 || args[0] !== '--project' || args[1] !== PROJECT_ID ||
     (args.length !== 2 && !(args.length === 3 && args[2] === '--preflight'))) {
-    throw new Error(`Usage: node scripts/seed-eudio-test-auth.mjs --project ${PROJECT_ID} [--preflight]`);
+    throw new Error(`Usage: node scripts/seed-eudia-test-auth.mjs --project ${PROJECT_ID} [--preflight]`);
   }
   return { preflightOnly: args[2] === '--preflight' };
 }
@@ -55,7 +55,7 @@ async function main() {
     process.stdout.write(`Test account preflight passed: ${slot.exists ? 'already configured' : 'ready to create'}.\n`);
     return;
   }
-  const result = await seedEudioTestAuth(auth);
+  const result = await seedEudiaTestAuth(auth);
   process.stdout.write(`Test account Auth seed complete: ${result.created ? 'created' : 'already configured'}.\n`);
 }
 

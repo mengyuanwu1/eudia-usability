@@ -5,10 +5,10 @@ import { pathToFileURL } from 'node:url';
 
 const PROJECT_ID = 'eudia-usability-study-2026';
 const USER_DOMAIN = 'users.eudia.invalid';
-const TEST_USERNAME = 'eudio-test';
+const TEST_USERNAME = 'eudia-test';
 export const ADMIN_USERNAMES = Object.freeze([
   'eudia-millie', 'eudia-ryan', 'eudia-orson', 'eudia-grace', 'eudia-annie',
-  'eudio-test',
+  'eudia-test',
 ]);
 
 function expectedAccount(username) {

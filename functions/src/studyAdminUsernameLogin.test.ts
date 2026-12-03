@@ -8,12 +8,13 @@ import {
 test('only reserved admin accounts can request a username-only token', () => {
   for (const name of [
     'eudia-millie', 'eudia-ryan', 'eudia-orson', 'eudia-grace', 'eudia-annie',
-    'eudio-test',
+    'eudia-test',
   ]) {
     assert.equal(canonicalAdminUsername(` ${name.toUpperCase()} `), name);
     assert.equal(adminUidForUsername(name), `study-admin-${name}`);
   }
   assert.equal(canonicalAdminUsername('eudia-other'), null);
+  assert.equal(canonicalAdminUsername('eudio-test'), null);
   assert.equal(canonicalAdminUsername(''), null);
   assert.equal(canonicalAdminUsername(123), null);
 });
