@@ -2,9 +2,11 @@
 .action-card { padding: 16px; border: 1px solid #d4e8e9; border-radius: 12px; background: #f9fdfc; }
 .action-card.is-dragging { opacity: .5; }
 .action-card.is-drop-target { outline: 2px solid #46aaa3; outline-offset: 2px; }
-.action-card-head { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; color: #244f53; }
-.action-card-head strong { margin-right: auto; font-size: 15px; }
-.action-rank { display: grid; flex: none; place-items: center; width: 28px; height: 28px; border-radius: 50%; background: #d7f2ef; color: #147475; font-size: 13px; font-weight: 700; }
-.action-text-label { display: block; }
+.action-card-content { display: flex; align-items: center; gap: 12px; color: #244f53; }
+.action-text-preview { flex: 1; min-width: 0; padding: 4px; border: 0; border-radius: 5px; background: transparent; color: inherit; text-align: left; white-space: pre-wrap; overflow-wrap: anywhere; cursor: text; font-size: 15px; line-height: 1.5; }
+.action-text-preview:hover:not(:disabled) { background: #eef8f7; }
+.action-text-preview:focus-visible { outline: 2px solid #3baaa2; outline-offset: 2px; }
+.action-text-placeholder { color: #728e91; }
+.action-text-label { flex: 1; min-width: 0; }
 .action-text-label .textarea { width: 100%; min-height: 78px; box-sizing: border-box; font-size: 15px; line-height: 1.5; }
-@media (max-width: 420px) { .action-card { padding: 12px; } .action-card-head { gap: 7px; } }
+@media (max-width: 420px) { .action-card { padding: 12px; } .action-card-content { gap: 7px; } }
