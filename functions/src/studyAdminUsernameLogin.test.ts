@@ -5,9 +5,10 @@ import {
   adminAccountReady, canonicalAdminUsername, nextAdminLoginCounter,
 } from './studyAdminUsernameLogin';
 
-test('only the five named admin accounts can request a username-only token', () => {
+test('only reserved admin accounts can request a username-only token', () => {
   for (const name of [
     'eudia-millie', 'eudia-ryan', 'eudia-orson', 'eudia-grace', 'eudia-annie',
+    'eudio-test',
   ]) {
     assert.equal(canonicalAdminUsername(` ${name.toUpperCase()} `), name);
     assert.equal(adminUidForUsername(name), `study-admin-${name}`);

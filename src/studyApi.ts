@@ -347,6 +347,7 @@ const ADMIN_UIDS = new Set([
   'study-admin-eudia-orson',
   'study-admin-eudia-grace',
   'study-admin-eudia-annie',
+  'study-admin-eudio-test',
 ]);
 
 function validProlificPid(value: string | null): string | undefined {

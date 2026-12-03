@@ -1,11 +1,14 @@
+import { randomBytes } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { fstatSync, readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
 const PROJECT_ID = 'eudia-usability-study-2026';
 const USER_DOMAIN = 'users.eudia.invalid';
+const TEST_USERNAME = 'eudio-test';
 export const ADMIN_USERNAMES = Object.freeze([
   'eudia-millie', 'eudia-ryan', 'eudia-orson', 'eudia-grace', 'eudia-annie',
+  'eudio-test',
 ]);
 
 function expectedAccount(username) {
@@ -61,7 +64,8 @@ export async function seedAdminAccounts(auth, password, slots) {
     await auth.createUser({
       uid: slot.uid,
       email: slot.email,
-      password,
+      password: slot.username === TEST_USERNAME
+        ? randomBytes(48).toString('base64url') : password,
       displayName: slot.username,
       emailVerified: false,
     });

@@ -5,6 +5,7 @@ export const STUDY_EMAIL_DOMAIN = 'users.eudia.invalid';
 export const PARTICIPANT_UID_PATTERN = /^study-participant-[0-9a-f]{64}$/;
 export const ADMIN_USERNAMES = [
   'eudia-millie', 'eudia-ryan', 'eudia-orson', 'eudia-grace', 'eudia-annie',
+  'eudio-test',
 ] as const;
 
 const ADMIN_UID_BY_USERNAME = new Map<string, string>(
