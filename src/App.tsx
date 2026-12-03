@@ -1408,10 +1408,10 @@ export default function App() {
           </main>
           <aside className="content-side" aria-label="Study overview">
             <div className="card side-card"><p className="side-title">Your path</p><ul className="side-list">
-              <li className={step.kind === 'details' || step.kind === 'onboarding' || step.kind === 'calendar' ? 'current' : 'done'}><span className="side-dot">{availableCalendarDates(study).length ? '✓' : '1'}</span><span className="side-item-copy"><strong>Onboarding</strong>{authUser?.isAdmin && <small>Best possible self · Current realistic self · ACT quadrant gap · Calendar</small>}</span></li>
+              <li className={step.kind === 'details' || step.kind === 'onboarding' || step.kind === 'calendar' ? 'current' : 'done'}><span className="side-dot">{availableCalendarDates(study).length || study.calendarSkippedAt ? '✓' : '1'}</span><span className="side-item-copy"><strong>Onboarding</strong></span></li>
               {exerciseOrder.map((exercise, index) => {
                 const done = !!study.sessions[sessionOrder[index * 2 + 1]]?.surveySubmittedAt;
-                return <li key={exercise} className={done ? 'done' : currentGroup === index ? 'current' : ''}><span className="side-dot">{done ? '✓' : index + 2}</span><span className="side-item-copy"><strong>Eudaimonic Exercise {index + 1}</strong>{authUser?.isAdmin && <small>{EXERCISE_LABELS[exercise]}</small>}</span></li>;
+                return <li key={exercise} className={done ? 'done' : currentGroup === index ? 'current' : ''}><span className="side-dot">{done ? '✓' : index + 2}</span><span className="side-item-copy"><strong>Eudaimonic Exercise {index + 1}</strong></span></li>;
               })}
               <li className={step.kind === 'complete' ? 'done' : step.kind === 'comparative' ? 'current' : ''}><span className="side-dot">{step.kind === 'complete' ? '✓' : '5'}</span><span className="side-item-copy"><strong>Comparative feedback</strong></span></li>
             </ul></div>
