@@ -1,0 +1,78 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { summarizeSession } from './studyAnalysis';
+import { parseBaselineReflection, parseBaselineReflectionEdit } from './studyState';
+
+const day = '2026-12-02';
+const ids = new Set([`system-wake:${day}`, 'meeting', `system-sleep:${day}`]);
+
+function response(eventReflections: unknown) {
+  return { day, eventReflections };
+}
+
+test('baseline saves one explicit answer or skip for every calendar event', () => {
+  const parsed = parseBaselineReflection(response([
+    { eventId: 'meeting', skipped: false, reflection: '  I felt heard.  ' },
+    { eventId: `system-sleep:${day}`, skipped: true },
+    { eventId: `system-wake:${day}`, skipped: false,
+      reflection: 'I had a quiet start.' },
+  ]), ids);
+  assert.deepEqual(parsed, { day, eventReflections: [
+    { eventId: `system-wake:${day}`, skipped: false,
+      reflection: 'I had a quiet start.' },
+    { eventId: 'meeting', skipped: false, reflection: 'I felt heard.' },
+    { eventId: `system-sleep:${day}`, skipped: true },
+  ] });
+  assert.deepEqual(summarizeSession('reflection_baseline', '2026-12-03T00:00:00Z', parsed),
+    {
+      sessionKey: 'reflection_baseline', intervention: 'reflection',
+      condition: 'baseline', orderIndex: 0, protocolVersion: 1,
+      completedAt: '2026-12-03T00:00:00Z',
+      reflectedEventCount: 2, skippedEventCount: 1,
+    });
+});
+
+test('skipping every event is valid and remains explicit in analysis', () => {
+  const parsed = parseBaselineReflection(response([...ids].map((eventId) =>
+    ({ eventId, skipped: true }))), ids);
+  assert.equal(parsed.eventReflections.length, 3);
+  assert.equal(summarizeSession('reflection_baseline', '2026-12-03T00:00:00Z', parsed)
+    .skippedEventCount, 3);
+});
+
+test('baseline rejects missing, duplicate, foreign, or ambiguous event answers', () => {
+  const valid = [...ids].map((eventId) => ({ eventId, skipped: true }));
+  const rejected = [
+    valid.slice(1),
+    [valid[0], valid[0], valid[2]],
+    [valid[0], { eventId: 'foreign', skipped: true }, valid[2]],
+    [valid[0], { eventId: 'meeting', skipped: false, reflection: '   ' }, valid[2]],
+    [valid[0], { eventId: 'meeting', skipped: true, reflection: 'A note' }, valid[2]],
+    [valid[0], { eventId: 'meeting', reflection: 'A note' }, valid[2]],
+    [valid[0], { eventId: 'meeting', skipped: false, reflection: 'x'.repeat(2001) },
+      valid[2]],
+    [valid[0], { eventId: 'meeting', skipped: true, extra: 'hidden' }, valid[2]],
+  ];
+  for (const items of rejected) {
+    assert.throws(() => parseBaselineReflection(response(items), ids));
+  }
+  assert.throws(() => parseBaselineReflection({ ...response(valid), reflection: 'bypass' }, ids));
+});
+
+test('legacy overall reflections keep their text-free summary without event counts', () => {
+  const summary = summarizeSession('reflection_baseline', '2026-12-03T00:00:00Z',
+    { day, reflection: 'An earlier saved reflection.' });
+  assert.equal(summary.reflectedEventCount, undefined);
+  assert.equal(summary.skippedEventCount, undefined);
+});
+
+test('only a previously saved legacy baseline can edit the old overall textbox', () => {
+  const legacy = { day, reflection: 'A saved day.' };
+  assert.deepEqual(parseBaselineReflectionEdit(
+    { day, reflection: '  A revised day.  ' }, legacy, ids),
+  { day, reflection: 'A revised day.' });
+  assert.throws(() => parseBaselineReflectionEdit(
+    { day, reflection: 'A revised day.' }, { day, eventReflections: [] }, ids));
+  assert.throws(() => parseBaselineReflectionEdit(
+    { day, reflection: '   ' }, legacy, ids));
+});

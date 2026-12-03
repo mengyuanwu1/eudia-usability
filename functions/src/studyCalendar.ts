@@ -1,6 +1,17 @@
 export const MAX_CALENDAR_DAYS = 7;
 export const MAX_EVENTS_PER_DAY = 15;
 
+/** A finished per-event response remains complete when event details change,
+ * but not when the saved day gains or loses an event. */
+export function sameEventIdSet(
+  before: readonly { id: string }[], after: readonly { id: string }[],
+): boolean {
+  if (before.length !== after.length) return false;
+  const ids = new Set(before.map((event) => event.id));
+  return ids.size === before.length && after.every((event) => ids.delete(event.id)) &&
+    ids.size === 0;
+}
+
 /** A participant's local calendar day, independent of its UTC event timestamps. */
 export function isCalendarDateKey(value: unknown): value is string {
   if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
@@ -43,6 +54,14 @@ export function reflectionReferencedEventIds(
   };
   const baseline = savedData('reflection_baseline');
   if (typeof baseline?.['eventId'] === 'string') used.add(baseline['eventId']);
+  if (Array.isArray(baseline?.['eventReflections'])) {
+    for (const item of baseline['eventReflections']) {
+      if (item && typeof item === 'object' && !Array.isArray(item)) {
+        const id = (item as Record<string, unknown>)['eventId'];
+        if (typeof id === 'string') used.add(id);
+      }
+    }
+  }
   const active = savedData('reflection_active');
   if (Array.isArray(active?.['events'])) {
     for (const item of active['events']) {

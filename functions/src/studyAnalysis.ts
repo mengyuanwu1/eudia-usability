@@ -74,6 +74,19 @@ export interface SessionAnalysis {
   surveySubmittedAt?: string;
   survey?: RatingSummary;
   skippedAt?: string;
+  reflectedEventCount?: number;
+  skippedEventCount?: number;
+}
+
+function baselineEventCounts(data: unknown): {
+  reflectedEventCount: number; skippedEventCount: number;
+} | Record<string, never> {
+  if (!data || typeof data !== 'object' || Array.isArray(data)) return {};
+  const events = (data as Record<string, unknown>)['eventReflections'];
+  if (!Array.isArray(events)) return {}; // Legacy overall day reflections.
+  const skippedEventCount = events.filter((item) =>
+    item && typeof item === 'object' && !Array.isArray(item) && item.skipped === true).length;
+  return { reflectedEventCount: events.length - skippedEventCount, skippedEventCount };
 }
 
 export function summarizeSession(
@@ -95,6 +108,7 @@ export function summarizeSession(
     completedAt,
     ...(surveySubmittedAt ? { surveySubmittedAt } : {}),
     ...(skippedAt ? { skippedAt } : {}),
+    ...(key === 'reflection_baseline' ? baselineEventCounts(data) : {}),
     ...(survey ? { survey: {
       helpful: survey.helpful,
       relevant: survey.relevant,

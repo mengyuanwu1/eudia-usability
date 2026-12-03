@@ -8,7 +8,7 @@ import {
 } from './studyAnalysis';
 import {
   isCalendarDateKey, MAX_CALENDAR_DAYS, MAX_EVENTS_PER_DAY,
-  reflectionReferencedEventIds, reflectionUsesDate,
+  reflectionReferencedEventIds, reflectionUsesDate, sameEventIdSet,
 } from './studyCalendar';
 import { COUNTRY_CODES } from './countryCodes';
 import { isEditableEudiaTestRun, isStudyAdmin, uidOrThrow } from './studyAuth';
@@ -1428,19 +1428,98 @@ export function validateActiveReflection(
   }
 }
 
+interface BaselineEventReflection {
+  eventId: string;
+  skipped: boolean;
+  reflection?: string;
+}
+
+interface BaselineReflection {
+  day: string;
+  eventReflections: BaselineEventReflection[];
+}
+
+/** A completed baseline explicitly accounts for every event, including wake
+ * and sleep. The saved order follows the calendar, independent of client order. */
+export function parseBaselineReflection(
+  value: unknown, savedEventIds: ReadonlySet<string>,
+): BaselineReflection {
+  const response = asRecord(value);
+  const day = response['day'];
+  if (!isCalendarDateKey(day)) {
+    throw new HttpsError('invalid-argument', 'Choose a saved reflection date.');
+  }
+  if (Object.keys(response).some((key) => key !== 'day' && key !== 'eventReflections')) {
+    throw new HttpsError('invalid-argument', 'Day reflection contains an unsupported field.');
+  }
+  const entries = response['eventReflections'];
+  if (!Array.isArray(entries) || entries.length !== savedEventIds.size || !savedEventIds.size) {
+    throw new HttpsError('invalid-argument',
+      'Reflect on or skip every calendar event before continuing.');
+  }
+  const byId = new Map<string, BaselineEventReflection>();
+  for (const entry of entries) {
+    if (!plainRecord(entry) || Object.keys(entry).some((key) =>
+      key !== 'eventId' && key !== 'skipped' && key !== 'reflection')) {
+      throw new HttpsError('invalid-argument', 'Event reflection has an unsupported field.');
+    }
+    const eventId = entry['eventId'];
+    if (typeof eventId !== 'string' || !savedEventIds.has(eventId) || byId.has(eventId)) {
+      throw new HttpsError('invalid-argument',
+        'Reflect on distinct events from the saved calendar date.');
+    }
+    if (typeof entry['skipped'] !== 'boolean') {
+      throw new HttpsError('invalid-argument',
+        'Choose to reflect on or skip each calendar event.');
+    }
+    if (entry['skipped']) {
+      if (entry['reflection'] !== undefined &&
+        (typeof entry['reflection'] !== 'string' || entry['reflection'].trim())) {
+        throw new HttpsError('invalid-argument',
+          'A skipped event cannot also have a reflection.');
+      }
+      byId.set(eventId, { eventId, skipped: true });
+    } else {
+      const reflection = cleanText(entry['reflection'], 2000, 'Event reflection');
+      if (!reflection) {
+        throw new HttpsError('invalid-argument',
+          'Reflect on or skip every calendar event before continuing.');
+      }
+      byId.set(eventId, { eventId, skipped: false, reflection });
+    }
+  }
+  return { day, eventReflections: [...savedEventIds].map((id) => byId.get(id)!) };
+}
+
 export function validateBaselineReflection(
   value: unknown, savedEventIds: ReadonlySet<string>,
 ): void {
+  parseBaselineReflection(value, savedEventIds);
+}
+
+/** Earlier completed baselines contained one overall textbox. Keep those
+ * responses editable without allowing new sessions to use the old format. */
+export function parseBaselineReflectionEdit(
+  value: unknown, previous: unknown, savedEventIds: ReadonlySet<string>,
+): BaselineReflection | { day: string; reflection: string } {
   const response = asRecord(value);
-  if (!cleanText(response['reflection'], 12000, 'Day reflection')) {
-    throw new HttpsError('invalid-argument', 'Reflect on your day before continuing.');
+  const old = asRecord(previous);
+  if (typeof old['reflection'] === 'string' &&
+    !Array.isArray(old['eventReflections']) && response['eventReflections'] === undefined) {
+    const day = response['day'];
+    if (!isCalendarDateKey(day)) {
+      throw new HttpsError('invalid-argument', 'Choose a saved reflection date.');
+    }
+    if (Object.keys(response).some((key) => key !== 'day' && key !== 'reflection')) {
+      throw new HttpsError('invalid-argument', 'Day reflection contains an unsupported field.');
+    }
+    const reflection = cleanText(response['reflection'], 12000, 'Day reflection');
+    if (!reflection) {
+      throw new HttpsError('invalid-argument', 'Reflect on your day before continuing.');
+    }
+    return { day, reflection };
   }
-  // Older clients selected an event. New responses cover the entire day.
-  if (response['eventId'] !== undefined &&
-    (typeof response['eventId'] !== 'string' || !savedEventIds.has(response['eventId']))) {
-    throw new HttpsError('invalid-argument',
-      'Choose an event from the saved calendar date.');
-  }
+  return parseBaselineReflection(value, savedEventIds);
 }
 
 function parseSurvey(value: unknown): SurveyAnswers {
@@ -2172,6 +2251,13 @@ export const studyUpdateReflectionCalendarDate = onCall({ region: REGION }, asyn
       existing.bedTime === dayTiming?.bedTime) return state;
     const oldIds = new Set(existing.events.map((event) => event.id));
     const newIds = new Set(events.map((event) => event.id));
+    // Each per-event baseline answers exactly this set. Editing event details is
+    // fine; adding or removing one would leave a completed response incomplete.
+    if (Array.isArray(asRecord(baseline.data)['eventReflections']) &&
+      !sameEventIdSet(existing.events, events)) {
+      throw new HttpsError('failed-precondition',
+        'This reflection covers every calendar event. Keep the same events while editing this day.');
+    }
     const referenced = reflectionReferencedEventIds(
       state.sessions as Record<string, unknown>, state.reflectionActiveDraft, dateKey);
     for (const id of referenced) {
@@ -2266,11 +2352,6 @@ export const studyUpdateBaselineReflection = onCall({ region: REGION }, async (r
   if (!isCalendarDateKey(day)) {
     throw new HttpsError('invalid-argument', 'Choose a saved reflection date.');
   }
-  const reflection = cleanText(response['reflection'], 12000, 'Day reflection');
-  if (!reflection) {
-    throw new HttpsError('invalid-argument', 'Reflect on your day before continuing.');
-  }
-  const data = { day, reflection };
   const ref = runRef(uid);
   return admin.firestore().runTransaction(async (tx) => {
     const snap = await tx.get(ref);
@@ -2289,6 +2370,8 @@ export const studyUpdateBaselineReflection = onCall({ region: REGION }, async (r
     if (!dayEvents.length) {
       throw new HttpsError('failed-precondition', 'Save this calendar date first.');
     }
+    const data = parseBaselineReflectionEdit(response, previous.data,
+      new Set(dayEvents.map((event) => event.id)));
     const previousDay = asRecord(previous.data)['day'];
     const dayChanged = previousDay !== day;
     if (dayChanged && state.sessions.reflection_active?.completedAt) {
@@ -2323,7 +2406,7 @@ export const studySaveSession = onCall({ region: REGION }, async (request) => {
   const uid = uidOrThrow(request);
   const raw = asRecord(request.data);
   const key = parseSessionKey(raw['key']);
-  const data = parseSessionData(raw['data']);
+  let data = parseSessionData(raw['data']);
   const ref = runRef(uid);
   return admin.firestore().runTransaction(async (tx) => {
     const snap = await tx.get(ref);
@@ -2355,7 +2438,7 @@ export const studySaveSession = onCall({ region: REGION }, async (request) => {
       }
       const ids = new Set(dayEvents.map((event) => event.id));
       if (key === 'reflection_baseline') {
-        validateBaselineReflection(sessionData, ids);
+        data = parseBaselineReflection(sessionData, ids);
       } else {
         validateActiveReflection(sessionData, ids);
         const draft = state.reflectionActiveDraft;

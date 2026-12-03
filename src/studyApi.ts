@@ -96,6 +96,22 @@ export interface CalendarEvent {
   dateKey?: string;
 }
 
+export interface BaselineEventReflection {
+  eventId: string;
+  reflection?: string;
+  skipped: boolean;
+}
+
+export interface BaselineReflectionData {
+  day: string;
+  eventReflections: BaselineEventReflection[];
+}
+
+export interface LegacyBaselineReflectionData {
+  day: string;
+  reflection: string;
+}
+
 export interface CalendarDay {
   events: CalendarEvent[];
   savedAt: string;
@@ -1271,7 +1287,7 @@ export async function saveReflectionActiveDraft(data: Omit<ReflectionActiveDraft
   return cleanState(await callStudy<StudyState>('studySaveReflectionActiveDraft', { data }));
 }
 
-export async function updateBaselineReflection(data: { day: string; reflection: string }): Promise<StudyState> {
+export async function updateBaselineReflection(data: BaselineReflectionData | LegacyBaselineReflectionData): Promise<StudyState> {
   if (backendMode === 'demo') {
     const state = demoState();
     const previous = state.sessions.reflection_baseline;
