@@ -9,9 +9,25 @@ function token(email: string, provider = 'password', extras: Record<string, unkn
   return { email, firebase: { sign_in_provider: provider }, auth_time: now, ...extras };
 }
 
-test('only password accounts with a valid study username alias can enter', () => {
+test('participants need a claimed custom token with a derived UID', () => {
+  const uid = `study-participant-${'a'.repeat(64)}`;
+  const participantToken = {
+    firebase: { sign_in_provider: 'custom' },
+    studyParticipant: true,
+    auth_time: now,
+  };
+  assert.equal(classifyStudyAuth(uid, participantToken, now), 'participant');
+  assert.equal(classifyStudyAuth(uid, { ...participantToken, studyParticipant: false }, now),
+    'invalid_user');
+  assert.equal(classifyStudyAuth('participant-1', participantToken, now), 'invalid_user');
+  assert.equal(classifyStudyAuth(uid, {
+    ...participantToken, firebase: { sign_in_provider: 'password' },
+  }, now), 'invalid_user');
+  assert.equal(classifyStudyAuth(uid, {
+    ...participantToken, email: 'alex_01@users.eudia.invalid',
+  }, now), 'invalid_user');
   assert.equal(classifyStudyAuth('participant-1', token('alex_01@users.eudia.invalid'), now),
-    'participant');
+    'invalid_user');
   assert.equal(classifyStudyAuth('participant-1', token('alex_01@users.eudia.invalid', 'anonymous'), now),
     'invalid_user');
   assert.equal(classifyStudyAuth('participant-1', token('alex@example.com'), now),
@@ -23,7 +39,7 @@ test('only password accounts with a valid study username alias can enter', () =>
   assert.equal(classifyStudyAuth(undefined, undefined, now), 'missing');
 });
 
-test('admin identity needs its fixed UID, reserved alias, claim, and recent password sign-in', () => {
+test('admin identity needs its fixed UID, claim, and recent sign-in', () => {
   const uid = 'study-admin-eudia-millie';
   const email = 'eudia-millie@users.eudia.invalid';
   const valid = token(email, 'password', { studyAdmin: true });
@@ -34,6 +50,23 @@ test('admin identity needs its fixed UID, reserved alias, claim, and recent pass
     { studyAdmin: true }), now), 'invalid_admin');
   assert.equal(classifyStudyAuth(uid, token(email, 'custom', { studyAdmin: true }), now),
     'invalid_admin');
+  assert.equal(classifyStudyAuth(uid, token(email, 'custom', {
+    studyAdmin: true, studyAdminUsername: 'eudia-millie',
+  }), now), 'admin');
+  assert.equal(classifyStudyAuth(uid, {
+    firebase: { sign_in_provider: 'custom' },
+    studyAdmin: true, studyAdminUsername: 'eudia-millie',
+    auth_time: now,
+  }, now), 'admin');
+  assert.equal(classifyStudyAuth(uid, token('wrong@example.com', 'custom', {
+    studyAdmin: true, studyAdminUsername: 'eudia-millie',
+  }), now), 'invalid_admin');
+  assert.equal(classifyStudyAuth(uid, token(email, 'custom', {
+    studyAdmin: true, studyAdminUsername: 'eudia-ryan',
+  }), now), 'invalid_admin');
+  assert.equal(classifyStudyAuth(uid, token(email, 'custom', {
+    studyAdmin: true, studyAdminUsername: 'eudia-millie', studyParticipant: true,
+  }), now), 'invalid_admin');
   assert.equal(classifyStudyAuth(uid, { ...valid, auth_time: now - 8 * 60 * 60 }, now),
     'invalid_admin');
   assert.equal(classifyStudyAuth('eudia-study-admin',

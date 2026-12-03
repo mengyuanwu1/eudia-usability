@@ -2,7 +2,7 @@
   "auth": {
     "providers": {
       "anonymous": false,
-      "emailPassword": true
+      "emailPassword": false
     }
   },
   "firestore": {

@@ -1,5 +1,5 @@
 import * as admin from 'firebase-admin';
-import { randomBytes, randomInt } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
 import { CallableRequest, HttpsError, onCall } from 'firebase-functions/v2/https';
 import {
   ANALYSIS_SCHEMA_VERSION, EXERCISES, PROTOCOL, SESSION_ORDER,
@@ -11,6 +11,7 @@ import {
 } from './studyCalendar';
 import { COUNTRY_CODES } from './countryCodes';
 import { isStudyAdmin, uidOrThrow } from './studyAuth';
+import { canonicalProlificPid } from './studyParticipantLogin';
 
 const REGION = 'us-central1';
 const RUN_ID = PROTOCOL.id;
@@ -212,15 +213,6 @@ function protocolFrom(data: admin.firestore.DocumentData | undefined): StudyProt
   return protocol;
 }
 
-function randomizedExercises(): Intervention[] {
-  const order: Intervention[] = [...EXERCISES];
-  for (let index = order.length - 1; index > 0; index -= 1) {
-    const swap = randomInt(index + 1);
-    [order[index], order[swap]] = [order[swap], order[index]];
-  }
-  return order;
-}
-
 function timestampIso(value: unknown): string {
   if (typeof value === 'string' && Number.isFinite(Date.parse(value))) {
     return new Date(value).toISOString();
@@ -321,8 +313,8 @@ async function stateFromSnapshot(
 function parseLaunchContext(value: unknown): StoredLaunchContext | null {
   const raw = asRecord(value);
   if (raw['source'] !== 'prolific') return null;
-  const prolificPid = raw['prolificPid'];
-  if (typeof prolificPid !== 'string' || !/^[A-Za-z0-9]{24}$/.test(prolificPid)) {
+  const prolificPid = canonicalProlificPid(raw['prolificPid']);
+  if (!prolificPid) {
     throw new HttpsError('invalid-argument', 'A valid Prolific participant ID is required.');
   }
   return {
@@ -656,42 +648,42 @@ function parseComparativeFeedback(value: unknown): ComparativeFeedbackInput {
 export const studyGetState = onCall({ region: REGION }, async (request) => {
   const uid = uidOrThrow(request);
   const ref = runRef(uid);
-  const launchContext = parseLaunchContext(asRecord(request.data)['launchContext']);
-  if (isStudyAdmin(request) && launchContext) {
-    throw new HttpsError('permission-denied', 'Admin accounts can use preview runs only.');
-  }
+  const adminSession = isStudyAdmin(request);
+  // Admin preview ignores Prolific URL data, even when the admin button is
+  // opened from a paid launch page.
+  const launchContext = adminSession ? null
+    : parseLaunchContext(asRecord(request.data)['launchContext']);
   return admin.firestore().runTransaction(async (tx) => {
     const snap = await tx.get(ref);
     if (snap.exists) {
       const state = await stateFromSnapshot(tx, uid, snap);
       rejectAdminPaidRun(request, state);
-      if (state.launchContext && launchContext && (
-        state.launchContext.prolificPid !== launchContext.prolificPid
-      )) {
-        throw new HttpsError('failed-precondition',
-          'This browser has a different participant session. Use a separate browser profile.');
+      if (!adminSession) {
+        const storedPid = canonicalProlificPid(state.participant?.prolificPid);
+        if (!storedPid || !['prolific', 'preview'].includes(state.participant?.source ?? '')) {
+          throw new HttpsError('failed-precondition',
+            'This study account has conflicting participant details. Contact the study team.');
+        }
+        if (launchContext && (launchContext.prolificPid !== storedPid ||
+          state.participant?.source !== 'prolific')) {
+          throw new HttpsError('failed-precondition',
+            'This ID cannot be used for this Prolific launch. Contact the study team.');
+        }
+      } else if (state.participant?.source !== 'preview') {
+        throw new HttpsError('permission-denied', 'Admin accounts can use preview runs only.');
       }
-      if (state.launchContext || !launchContext) {
-        const { patch } = analysisMetadata(snap.data());
-        if (Object.keys(patch).length) tx.set(ref, patch, { merge: true });
-        return state;
-      }
-      throw new HttpsError('failed-precondition',
-        'A preview study already exists in this browser. Use a separate browser profile.');
+      const { patch } = analysisMetadata(snap.data());
+      if (Object.keys(patch).length) tx.set(ref, patch, { merge: true });
+      return state;
+    }
+    if (!adminSession) {
+      throw new HttpsError('failed-precondition', 'Sign in with a Prolific ID to start the study.');
     }
     const analysisRunId = randomBytes(16).toString('hex');
-    const protocol = isStudyAdmin(request)
-      ? buildProtocol(EXERCISES, 'fixed_admin')
-      : buildProtocol(randomizedExercises(), 'randomized');
-    const participant: Participant = launchContext
-      ? { source: 'prolific', prolificPid: launchContext.prolificPid }
-      : { source: 'preview' };
+    const protocol = buildProtocol(EXERCISES, 'fixed_admin');
+    const participant: Participant = { source: 'preview' };
     const state = { ...emptyState(), protocol, participant,
-      startedAt: new Date().toISOString(),
-      ...(launchContext ? { launchContext: {
-        source: 'prolific' as const, prolificPid: launchContext.prolificPid,
-        verified: false as const, capturedAt: launchContext.capturedAt,
-      } } : {}) };
+      startedAt: new Date().toISOString() };
     tx.create(ref, {
       schemaVersion: 3,
       analysisSchemaVersion: ANALYSIS_SCHEMA_VERSION,
@@ -712,9 +704,9 @@ export const studySaveDemographics = onCall({ region: REGION }, async (request) 
   const uid = uidOrThrow(request);
   const raw = asRecord(request.data);
   const demographics = parseDemographics(raw['data']);
-  const providedPid = raw['prolificPid'];
-  if (providedPid !== undefined &&
-    (typeof providedPid !== 'string' || !/^[A-Za-z0-9]{24}$/.test(providedPid))) {
+  const providedPid = raw['prolificPid'] === undefined ? undefined
+    : canonicalProlificPid(raw['prolificPid']);
+  if (providedPid === null) {
     throw new HttpsError('invalid-argument', 'Invalid Prolific participant ID.');
   }
   const ref = runRef(uid);
@@ -726,10 +718,6 @@ export const studySaveDemographics = onCall({ region: REGION }, async (request) 
     if (isStudyAdmin(request) && providedPid) {
       throw new HttpsError('permission-denied', 'Admin preview cannot attach a participant ID.');
     }
-    if (Object.keys(state.sessions).length) {
-      throw new HttpsError('failed-precondition',
-        'Participant details are locked after the first activity.');
-    }
     const existing = state.participant ?? {
       source: state.launchContext ? 'prolific' as const : 'preview' as const,
       ...(state.launchContext?.prolificPid
@@ -738,6 +726,17 @@ export const studySaveDemographics = onCall({ region: REGION }, async (request) 
     if (providedPid && existing.prolificPid && providedPid !== existing.prolificPid) {
       throw new HttpsError('failed-precondition',
         'This participant ID differs from the one already saved.');
+    }
+    if (!isStudyAdmin(request) && (!existing.prolificPid ||
+      !canonicalProlificPid(existing.prolificPid))) {
+      throw new HttpsError('failed-precondition',
+        'This study account has no valid Prolific ID. Sign in again.');
+    }
+    if (existing.demographics &&
+      JSON.stringify(existing.demographics) === JSON.stringify(demographics)) return state;
+    if (Object.keys(state.sessions).length) {
+      throw new HttpsError('failed-precondition',
+        'Participant details are locked after the first activity.');
     }
     const participant: Participant = {
       ...existing,

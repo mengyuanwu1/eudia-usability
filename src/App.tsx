@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import './App.css';
-import { AuthGate, ChangePasswordForm, type AuthMode } from './AuthGate';
+import { AuthGate, type AuthMode } from './AuthGate';
 import { COUNTRY_OPTIONS } from './countries';
 import { CurrentSelfScreen, QuadrantGapScreen, type CurrentSelfDraft, type QuadrantGapDraft } from './OnboardingGap';
 import {
@@ -721,8 +721,6 @@ export default function App() {
   const [busy, setBusy] = useState(false);
   const [audioBusy, setAudioBusy] = useState(false);
   const [demographics, setDemographics] = useState<Demographics>({ birthDate: '', gender: '', country: '', education: '' });
-  const [manualProlificPid, setManualProlificPid] = useState('');
-  const [detailsError, setDetailsError] = useState('');
   const [onboardingStage, setOnboardingStage] = useStoredState<OnboardingStage>('eudia-study-onboarding-stage', 'intro');
   const [onboarding, setOnboarding] = useStoredState<OnboardingDraft>('eudia-study-onboarding-draft', {
     essay: '', domains: emptyDomains(), goal: '', imageryEndsAt: null,
@@ -747,8 +745,7 @@ export default function App() {
   const adminMenuRef = useRef<HTMLDivElement>(null);
   const adminButtonRef = useRef<HTMLButtonElement>(null);
   const [adminOpen, setAdminOpen] = useState(false);
-  const [authMode, setAuthMode] = useState<AuthMode>('login');
-  const [changePasswordOpen, setChangePasswordOpen] = useState(false);
+  const [authMode, setAuthMode] = useState<AuthMode>('participant');
   const [adminAuthBusy, setAdminAuthBusy] = useState(false);
   const [adminError, setAdminError] = useState('');
   const [redirecting, setRedirecting] = useState(false);
@@ -774,11 +771,7 @@ export default function App() {
     setLoadError('');
     try {
       const context = getLaunchContext();
-      let current = await getCurrentUser();
-      if (current?.isAdmin && context.source === 'prolific') {
-        await signOutStudy();
-        current = await getCurrentUser();
-      }
+      const current = await getCurrentUser();
       setLaunch(context);
       if (!current) {
         setAuthUser(null);
@@ -792,7 +785,6 @@ export default function App() {
       setStudy(loaded);
       setViewOverride(null);
       setDemographics(loaded.participant?.demographics ?? { birthDate: '', gender: '', country: '', education: '' });
-      setManualProlificPid(loaded.participant?.prolificPid ?? '');
       if (loaded.onboarding || availableCalendarDates(loaded).length || Object.keys(loaded.sessions).length) trackSafe('study_resumed');
     } catch (cause) {
       setLoadError(errorText(cause));
@@ -983,7 +975,6 @@ export default function App() {
     const review = isSavedReview(study, target);
     if (target.kind === 'details' && !review) {
       setDemographics(study.participant?.demographics ?? { birthDate: '', gender: '', country: '', education: '' });
-      setManualProlificPid(study.participant?.prolificPid ?? '');
     }
     if (target.kind === 'onboarding' && !review) {
       if (study.onboarding && !onboarding.essay.trim()) {
@@ -1020,17 +1011,13 @@ export default function App() {
   const completedSessions = study ? sessionOrder.filter((key) => !!study.sessions[key]?.surveySubmittedAt).length : 0;
   const progress = progressStep.kind === 'complete' ? 100 : progressStep.kind === 'comparative' ? 96 : progressStep.kind === 'details' ? 1 : progressStep.kind === 'onboarding' ? 4 : progressStep.kind === 'calendar' ? 15 : 20 + (completedSessions / 6) * 75;
   const progressTitle = isReview ? 'Reviewing saved responses' : step.kind === 'details' ? 'Participant details' : step.kind === 'onboarding' ? 'Getting to know you' : step.kind === 'calendar' ? 'Calendar date' : step.kind === 'comparative' ? 'Final comparison' : step.kind === 'complete' ? 'All complete' : `Experience ${step.index + 1} of 6`;
-  const launchError = launch && 'error' in launch && typeof launch.error === 'string' ? launch.error : '';
+  const launchError = authUser?.isAdmin ? '' : launch && 'error' in launch && typeof launch.error === 'string' ? launch.error : '';
   const storedLaunch = study?.launchContext;
-  const paidRun = storedLaunch?.source === 'prolific' && /^[A-Za-z0-9]{24}$/.test(storedLaunch.prolificPid ?? '');
+  const paidRun = storedLaunch?.source === 'prolific' && /^[a-f0-9]{24}$/i.test(storedLaunch.prolificPid ?? '');
   const prolificParticipant = paidRun && !launchError;
   const completionUrl = safeProlificCompletionUrl(import.meta.env.VITE_PROLIFIC_COMPLETION_URL);
-  const adminAvailable = storedLaunch?.source !== 'prolific' && launch?.source !== 'prolific' && !launchError;
+  const adminAvailable = storedLaunch?.source !== 'prolific';
   const adminCanSkip = adminAvailable && authUser?.isAdmin === true && !viewOverride && step.kind !== 'complete';
-
-  useEffect(() => {
-    if (!adminOpen) setChangePasswordOpen(false);
-  }, [adminOpen]);
 
   useEffect(() => {
     if (!adminOpen) return;
@@ -1059,7 +1046,6 @@ export default function App() {
       setAuthUser(null);
       setStudy(null);
       setAdminOpen(false);
-      setChangePasswordOpen(false);
       await reload();
     } catch (cause) {
       setAdminError(errorText(cause));
@@ -1161,12 +1147,14 @@ export default function App() {
       <header className="topbar">
         <a className="brand" href="#main" aria-label="Eudia study home"><span className="brand-mark"><img src={avatarUrl} alt="" /></span><span>eudia</span></a>
         <div className="topbar-participant">
-          <span className="topbar-note">Study participant</span>
-          {launch?.source !== 'prolific' && <span className="preview-pill">Preview</span>}
-          <button type="button" className="admin-trigger" onClick={() => {
-            setAuthMode('login');
-            window.requestAnimationFrame(() => document.querySelector<HTMLInputElement>('.auth-gate-form input[name="username"]')?.focus());
+          <button type="button" className="admin-trigger" aria-pressed={authMode === 'participant'} onClick={() => {
+            setAuthMode('participant');
+            window.requestAnimationFrame(() => document.querySelector<HTMLInputElement>('.auth-gate-form input')?.focus());
           }}>Log in</button>
+          <button type="button" className="admin-trigger" aria-pressed={authMode === 'admin'} onClick={() => {
+            setAuthMode('admin');
+            window.requestAnimationFrame(() => document.querySelector<HTMLInputElement>('.auth-gate-form input')?.focus());
+          }}>Admin</button>
         </div>
       </header>
       <main id="main"><AuthGate mode={authMode} onModeChange={setAuthMode} onAuthenticated={async () => { await reload(); }} /></main>
@@ -1181,17 +1169,12 @@ export default function App() {
       <header className="topbar">
         <a className="brand" href="#main" aria-label="Eudia study home"><span className="brand-mark"><img src={avatarUrl} alt="" /></span><span>eudia</span></a>
         <div className="topbar-participant">
-          <span className="topbar-note">{authUser.isAdmin ? 'Admin preview' : 'Study participant'}</span>
-          {launchError ? <span className="preview-pill">Link issue</span> : !prolificParticipant && <span className="preview-pill">Preview</span>}
           <div className="admin-menu" ref={adminMenuRef}>
-            <button ref={adminButtonRef} type="button" className="admin-trigger" aria-expanded={adminOpen} aria-controls="account-controls" onClick={() => setAdminOpen((open) => !open)}>{authUser.displayName || 'Account'}</button>
-            <div id="account-controls" className={`admin-popover${changePasswordOpen ? ' password-open' : ''}`} role="region" aria-label="Account controls" hidden={!adminOpen}>
-              {changePasswordOpen ? <ChangePasswordForm onCancel={() => setChangePasswordOpen(false)} /> : <>
-                <strong>{authUser.displayName || 'Study account'}</strong>
-                {adminCanSkip && <><p>Skip this phase with synthetic data.</p><button type="button" className="admin-skip-button" disabled={busy || audioBusy || adminAuthBusy} onClick={() => void handleAdminSkip()}>{busy ? 'Skipping…' : 'Skip this phase'}</button></>}
-                <button type="button" className="admin-signout-button" onClick={() => setChangePasswordOpen(true)}>Change password</button>
-                <button type="button" className="admin-signout-button" disabled={busy || adminAuthBusy} onClick={() => void handleAdminSignOut()}>{adminAuthBusy ? 'Signing out…' : 'Sign out'}</button>
-              </>}
+            <button ref={adminButtonRef} type="button" className="admin-trigger" aria-expanded={adminOpen} aria-controls="account-controls" onClick={() => setAdminOpen((open) => !open)}>{authUser.isAdmin ? authUser.displayName || 'Admin' : 'Account'}</button>
+            <div id="account-controls" className="admin-popover" role="region" aria-label="Account controls" hidden={!adminOpen}>
+              <strong>{authUser.isAdmin ? authUser.displayName || 'Admin account' : 'Study account'}</strong>
+              {adminCanSkip && <><p>Skip this phase with synthetic data.</p><button type="button" className="admin-skip-button" disabled={busy || audioBusy || adminAuthBusy} onClick={() => void handleAdminSkip()}>{busy ? 'Skipping…' : 'Skip this phase'}</button></>}
+              <button type="button" className="admin-signout-button" disabled={busy || adminAuthBusy} onClick={() => void handleAdminSignOut()}>{adminAuthBusy ? 'Signing out…' : 'Sign out'}</button>
               {adminError && <span className="admin-auth-error" role="alert">{adminError}</span>}
             </div>
           </div>
@@ -1237,7 +1220,7 @@ export default function App() {
               })}
               <li className={step.kind === 'complete' ? 'done' : step.kind === 'comparative' ? 'current' : ''}><span className="side-dot">{step.kind === 'complete' ? '✓' : '5'}</span><span className="side-item-copy"><strong>Comparative feedback</strong></span></li>
             </ul></div>
-            <div className="card side-card eudia-side"><img src={avatarUrl} alt="" /><p>Take your time. Return with this browser to continue your saved progress.</p></div>
+            <div className="card side-card eudia-side"><img src={avatarUrl} alt="" /><p>Take your time. Log in again to continue your saved progress.</p></div>
           </aside>
         </div>
       </div>
@@ -1245,22 +1228,14 @@ export default function App() {
   );
 
   function renderDetails() {
-    const linkedPid = launch?.prolificPid ?? study?.participant?.prolificPid ?? '';
-    const lockedPid = !!linkedPid && (launch?.source === 'prolific' || study?.participant?.source === 'prolific');
-    const pid = lockedPid ? linkedPid : manualProlificPid.trim();
     const oldestBirthDate = dateYearsAgo(120);
     const latestBirthDate = dateYearsAgo(18);
     const validBirthDate = /^\d{4}-\d{2}-\d{2}$/.test(demographics.birthDate) && demographics.birthDate >= oldestBirthDate && demographics.birthDate <= latestBirthDate;
     const complete = validBirthDate && !!demographics.gender && !!demographics.country && !!demographics.education;
     const submit = (event: React.FormEvent<HTMLFormElement>) => {
       event.preventDefault();
-      setDetailsError('');
       if (!complete) return;
-      if (pid && !/^[A-Za-z0-9]{24}$/.test(pid)) {
-        setDetailsError('Prolific ID must be 24 letters or numbers.');
-        return;
-      }
-      void commit(() => saveDemographics(demographics, pid || undefined));
+      void commit(() => saveDemographics(demographics));
     };
     return <form className="participant-details" onSubmit={submit}>
       <p className="eyebrow">Before we begin</p>
@@ -1277,8 +1252,6 @@ export default function App() {
       <label className="field"><span className="field-label">Highest level of education</span><select className="select-input" value={demographics.education} onChange={(event) => setDemographics((previous) => ({ ...previous, education: event.target.value }))} required>
         <option value="">Select an option</option><option value="high_school_or_less">High school or less</option><option value="some_college">Some college</option><option value="bachelors">Bachelor’s degree</option><option value="masters">Master’s degree</option><option value="doctorate">Doctorate</option><option value="other">Other</option><option value="prefer_not_to_say">Prefer not to say</option>
       </select></label>
-      <label className="field"><span className="field-label">Prolific ID {lockedPid ? '' : <span className="muted small">Optional for preview</span>}</span><input className="text-input" value={pid} readOnly={lockedPid} maxLength={24} onChange={(event) => setManualProlificPid(event.target.value)} placeholder="24-character Prolific ID" /></label>
-      {detailsError && <p className="field-error" role="alert">{detailsError}</p>}
       <div className="actions"><button className="btn" type="submit" disabled={!complete || busy}>{busy ? 'Saving…' : 'Continue to onboarding'}</button>{(viewOverride || authUser?.uid !== 'demo') && <button className="btn ghost" type="button" disabled={busy} onClick={viewOverride ? goBack : () => void handleAdminSignOut()}>Back</button>}</div>
     </form>;
   }

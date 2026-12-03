@@ -40,12 +40,10 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 .brand { display: flex; align-items: center; gap: 11px; color: #0b4b4d; text-decoration: none; font-family: Manrope, sans-serif; font-weight: 800; font-size: 21px; letter-spacing: -.05em; }
 .brand-mark { width: 38px; height: 38px; border-radius: 13px; background: #d3f3f1; display: grid; place-items: center; overflow: hidden; }
 .brand-mark img { height: 35px; width: 35px; object-fit: contain; }
-.topbar-note { color: #5d777b; font-size: 14px; font-weight: 600; }
 .topbar-participant { display: flex; align-items: center; gap: 10px; }
-.preview-pill { display: inline-flex; align-items: center; border: 1px solid #b5d9d8; border-radius: 99px; padding: 4px 10px; background: #e8f6f5; color: #226f6c; font-size: 12px; font-weight: 800; }
 .admin-menu { position: relative; }
 .admin-trigger { border: 1px solid #a8aee5; border-radius: 8px; background: #f2f3fd; color: #454d93; padding: 7px 11px; font-size: 13px; font-weight: 800; }
-.admin-trigger:hover, .admin-trigger[aria-expanded="true"] { background: #e8eafe; }
+.admin-trigger:hover, .admin-trigger[aria-expanded="true"], .admin-trigger[aria-pressed="true"] { background: #e8eafe; }
 .admin-popover { position: absolute; top: calc(100% + 10px); right: 0; width: 250px; max-width: calc(100vw - 28px); padding: 15px; border: 1px solid #c5c8ee; border-radius: 12px; background: #fff; box-shadow: 0 14px 35px rgba(39, 49, 105, .16); color: #4e5388; font-size: 13px; }
 .admin-popover.password-open { width: 320px; }
 .admin-popover[hidden] { display: none; }
@@ -287,7 +285,6 @@ h3 { font: 800 18px/1.25 Manrope,sans-serif; letter-spacing: -.025em; color: #23
 }
 @media (max-width: 620px) {
   .topbar { height: 65px; padding: 0 17px; }
-  .topbar-note { display: none; }
   .page-wrap { padding: 19px 14px 55px; }
   .progress-panel { gap: 11px; margin-bottom: 17px; }
   .progress-copy { min-width: 105px; }

@@ -1,10 +1,10 @@
 # Eudia web usability study
 
-Standalone, mobile-style web study. GitHub Pages hosts the interface; a dedicated Firebase project stores responses and runs the server-side study and AI functions. Participants create a study username and password; no Google sign-in is used.
+Standalone, mobile-style web study. GitHub Pages hosts the interface; a dedicated Firebase project stores responses and runs the server-side study and AI functions. Participants sign in with their Prolific ID alone; admins use one of five assigned usernames. No Google sign-in is used.
 
 ## Study path
 
-1. **Participant details and onboarding:** Birth date, gender, country selection, and education, followed by Best Possible Self (typed or transcribed audio), Current Realistic Self, ACT four-domain values bullseye, then a calendar day selected by date.
+1. **Participant details and onboarding:** Birth date, gender, country selection, and education, followed by Best Possible Self (typed or transcribed audio), Current Realistic Self, ACT four-domain values bullseye, then a calendar day selected by date. The Prolific ID is entered at sign-in and is not asked again in demographics.
 2. **Eudaimonic Exercises 1–3:** Reflection, philosophical conversation, and five-minute challenge. Each has a baseline followed by an active version; a four-item synthetic survey follows each of the six activities. The exercise types are randomly ordered once per participant, then saved with the run. Admin preview keeps Reflection → Philosophy → Challenge.
 3. **Comparative feedback:** Choose the more helpful condition for each exercise and the exercise you would repeat.
 
@@ -14,11 +14,11 @@ Each reflection condition can reuse a saved calendar date or select a new date a
 
 Production config points to **`eudia-usability-study-2026`**, separate from the mobile app's Firebase project. Firestore is in `us-central1`. Browser access to Firestore is denied; authenticated Cloud Functions validate and save data through the Admin SDK.
 
-- `users/{authUid}`: one study document with `schemaVersion: 3`, random `analysisRunId`, `startedAt`, `completedAt`, protocol assignment/permutation, and `participant` metadata (source, Prolific PID, demographics). Demographics include the exact birth date and an ISO 3166-1 alpha-2 country code. The URL PID is an unverified launch parameter, not eligibility proof. Older schema 2 records remain readable and exportable.
+- `users/{authUid}`: one study document with `schemaVersion: 3`, random `analysisRunId`, `startedAt`, `completedAt`, protocol assignment/permutation, and `participant` metadata (source, Prolific PID, demographics). For participants, `authUid` is derived from the normalized PID with a server-secret HMAC, so the same PID opens the same document from any browser and has one study run. Admin UIDs remain separate. Demographics include the exact birth date and an ISO 3166-1 alpha-2 country code. A PID is an identifier, not proof of eligibility or identity. Older schema 2 records remain readable and exportable.
 - `users/{authUid}.onboarding.calendarByDate[YYYY-MM-DD]`: each selected date has `{events, savedAt}`. Onboarding also stores the Best Possible Self, Current Realistic Self, and ACT values gap.
 - `users/{authUid}.sessions[sessionKey]`: six activity responses and completion times. `users/{authUid}.surveys.postIntervention[sessionKey]` stores each check-in as `{answers, submittedAt}`; `surveys.comparative` stores final comparative feedback in the same form.
 - `users/{authUid}/events/{eventId}`: timestamped, append-only behavior events. Events include screen/session/outcome/timing metadata, never essay, calendar title, chat text, or survey comment.
-- `studyAiQuota`, `studyAiQuotaGlobal`, and `studyEventQuota`: operational counters and rate limits, excluded from the analysis export. Existing `studyAdminLoginLimits` records belong to the retired single-admin login function and are no longer written.
+- `studyAiQuota`, `studyAiQuotaGlobal`, `studyEventQuota`, and `studyParticipantLoginLimits`: operational counters and rate limits, excluded from the analysis export. Existing `studyAdminLoginLimits` records belong to the retired single-admin login function and are no longer written.
 
 The browser sends a Best Possible Self recording to a short-lived transcription call, inserts its transcript for review, and does not store raw audio. Writing, calendar titles, and conversation text remain in the response record, so access to Firebase and full-response exports should be restricted to the study team.
 
@@ -35,29 +35,34 @@ node --test scripts/export-study-data.test.mjs
 
 Local `vite` development uses browser-local demo storage and deterministic AI samples. It does not transcribe audio. The live GitHub Pages build uses `.env.production` and Firebase.
 
-## Study accounts and admin preview
+## Participant sign-in and admin preview
 
-Study usernames are 3–30 lowercase letters, digits, underscores, or hyphens, starting with a letter. The browser maps a username to an internal Firebase Auth address at `{username}@users.eudia.invalid`; this address is never used to send mail. Firebase Authentication stores and verifies passwords. The functions accept only password-provider tokens with that exact alias format, so old anonymous preview sessions cannot resume. Each account has one `users/{authUid}` study document. A Prolific PID is bound to that account's run, but the current data model does not prevent the same PID from being entered under a second account.
+Participants enter only their 24-character Prolific PID. A server function normalizes the PID, derives a stable participant UID using the `STUDY_PID_HMAC_KEY` secret, and issues a Firebase custom sign-in token for that UID. The browser can resume the same `users/{authUid}` document from another browser by entering the same PID. The demographic form does not repeat the PID. Participant accounts have no username or password; Firebase Anonymous Auth is not used.
 
-The five admin usernames are `eudia-millie`, `eudia-ryan`, `eudia-orson`, `eudia-grace`, and `eudia-annie`. All `eudia-` usernames are reserved from participant use. Admins have fixed Firebase UIDs and a `studyAdmin: true` custom claim. The server checks the UID, alias, claim, password provider, and an authentication time within eight hours. The top-right login accepts those accounts; after sign-in, **Skip this phase** inserts marked synthetic data. Admins can use preview runs only.
+**Privacy limit:** PID-only sign-in makes the PID a bearer credential. Anyone who knows another participant's PID can open and change that participant's saved responses. The app should not expose PIDs in URLs, logs, or analytics beyond Prolific's initial launch redirect. A future Prolific submission check could validate launch identifiers, but it would not authenticate a later PID-only sign-in from another browser.
 
-Enable Email/Password and disable Anonymous in the dedicated project using the `auth.providers` configuration in `firebase.json`:
+The five fixed admin usernames map to existing Firebase Auth records with UIDs under `study-admin-`. The server verifies each record and issues a custom token when its username is entered. Participant custom-token sessions cannot acquire the admin role through participant sign-in. Admin usernames are public and are the sole sign-in input, so anyone who enters one can access its preview run and skip controls. Admin preview data remains separate from participant study records.
+
+The five admin usernames are `eudia-millie`, `eudia-ryan`, `eudia-orson`, `eudia-grace`, and `eudia-annie`. Admins have fixed Firebase UIDs and a `studyAdmin: true` custom claim. The server checks the UID, username, claim, and an authentication time within eight hours. The top-right **Admin** button opens their login; after sign-in, **Skip this phase** inserts marked synthetic data. Admins can use preview runs only.
+
+Disable Email/Password and Anonymous in the dedicated project using the `auth.providers` configuration in `firebase.json`. Both participant and admin sign-in use server-issued custom tokens:
 
 ```bash
 firebase deploy --only auth --project eudia-usability-study-2026
 ```
 
-Before creating admin accounts, run the read-only collision check:
+The five admin Auth records were seeded before username-only sign-in. If recreating the project, run the read-only collision check before seeding them:
 
 ```bash
 node scripts/seed-admin-accounts.mjs --project eudia-usability-study-2026 --preflight
 ```
 
-Then put the initial admin password in an ignored owner-only file and pass it on stdin. The seed script never prints the password, refuses unexpected existing aliases or roles, and never resets existing passwords on a rerun. Admins can change their own password through the app. The synthetic address cannot receive password-reset email, so a forgotten password needs a manual reset by a project owner.
+The legacy seed script still requires a password to create those Auth records, but the study site no longer asks for or uses it. The seed script refuses unexpected existing aliases or roles. Set a strong, random `STUDY_PID_HMAC_KEY` in Firebase Secret Manager before deploying the participant sign-in function. Keep this value stable: changing it changes participant UIDs and would require a data migration to preserve access to existing runs.
 
 ```bash
 chmod 600 .admin-credentials/admin-initial-password.txt
 node scripts/seed-admin-accounts.mjs --project eudia-usability-study-2026 < .admin-credentials/admin-initial-password.txt
+firebase functions:secrets:set STUDY_PID_HMAC_KEY --project eudia-usability-study-2026
 firebase deploy --only firestore:rules,functions:study --project eudia-usability-study-2026
 ```
 
@@ -77,6 +82,6 @@ Vertex AI can analyze a de-identified export or BigQuery table. Firestore remain
 
 ## Prolific and deployment
 
-Use the [GitHub Pages site](https://mengyuanwu1.github.io/eudia-usability/) as an external study URL and select Prolific's URL parameters. The app reads `PROLIFIC_PID`, tolerates `STUDY_ID` and `SESSION_ID`, then removes them from the address bar. Only the PID is saved to Firestore. Set `VITE_PROLIFIC_COMPLETION_URL` to the study-specific completion URL before recruiting; the return link appears only after comparative feedback is saved. Prolific's [integration guidance](https://researcher-help.prolific.com/en/articles/445178-what-survey-experimental-software-is-compatible-with-prolific) covers external study links and completion URLs.
+Use the [GitHub Pages site](https://mengyuanwu1.github.io/eudia-usability/) as an external study URL and select Prolific's URL parameters. The app reads `PROLIFIC_PID`, tolerates `STUDY_ID` and `SESSION_ID`, then removes them from the address bar. Participants can also enter their PID on the sign-in screen. A first sign-in is classified as a paid run only when the entered PID matches the original Prolific launch URL; manual PID entry creates a preview run. A PID that first created a preview run cannot later convert that same run to paid. This classification does not verify Prolific eligibility. Only the PID is saved to Firestore. Set `VITE_PROLIFIC_COMPLETION_URL` to the study-specific completion URL before recruiting; the return link appears only after comparative feedback is saved. Prolific's [integration guidance](https://researcher-help.prolific.com/en/articles/445178-what-survey-experimental-software-is-compatible-with-prolific) covers external study links and completion URLs.
 
 Vite uses `/eudia-usability/` as its base path. `.github/workflows/pages.yml` builds and deploys on pushes to `main`. Finalize consent, survey items, research copy, completion URL, and compensation timing before participant recruitment.

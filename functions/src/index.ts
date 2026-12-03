@@ -21,3 +21,6 @@ export {
   studySaveComparativeFeedback,
   studyLogEvent,
 } from './studyState';
+
+export { studyParticipantLogin } from './studyParticipantLogin';
+export { studyAdminUsernameLogin } from './studyAdminUsernameLogin';

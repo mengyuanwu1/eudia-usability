@@ -1,13 +1,9 @@
 import { FirebaseError, getApp, getApps, initializeApp } from 'firebase/app';
 import {
-  createUserWithEmailAndPassword,
-  EmailAuthProvider,
   getAuth,
   onAuthStateChanged,
-  reauthenticateWithCredential,
-  signInWithEmailAndPassword,
+  signInWithCustomToken,
   signOut,
-  updatePassword,
   type User,
 } from 'firebase/auth';
 import { getFunctions, httpsCallable } from 'firebase/functions';
@@ -255,8 +251,9 @@ const backendMode =
   import.meta.env.VITE_STUDY_BACKEND_MODE ?? (import.meta.env.DEV ? 'demo' : 'firebase');
 const STORAGE_KEY = 'eudia-study-web-v1';
 const LAUNCH_KEY = 'eudia-study-prolific-launch-v1';
+const PARTICIPANT_PID_KEY = 'eudia-study-participant-pid-v1';
+const PARTICIPANT_UID_PATTERN = /^study-participant-[0-9a-f]{64}$/;
 const USERNAME_ALIAS_DOMAIN = 'users.eudia.invalid';
-const MIN_PASSWORD_LENGTH = 8;
 const ADMIN_SESSION_MS = 8 * 60 * 60 * 1000;
 const ADMIN_UIDS = new Set([
   'study-admin-eudia-millie',
@@ -267,8 +264,14 @@ const ADMIN_UIDS = new Set([
 ]);
 
 function validProlificPid(value: string | null): string | undefined {
-  const trimmed = value?.trim();
-  return trimmed && /^[A-Za-z0-9]{24}$/.test(trimmed) ? trimmed : undefined;
+  const normalized = value?.trim().toLowerCase();
+  return normalized && /^[0-9a-f]{24}$/.test(normalized) ? normalized : undefined;
+}
+
+export function normalizeProlificPid(value: string): string {
+  const normalized = validProlificPid(value);
+  if (!normalized) throw new Error('Enter the 24-character Prolific ID from your study page.');
+  return normalized;
 }
 
 function captureLaunchContext(): LaunchContext {
@@ -310,9 +313,30 @@ function captureLaunchContext(): LaunchContext {
   return { source: 'preview' };
 }
 
-const launchContext = captureLaunchContext();
+let launchContext = captureLaunchContext();
 export function getLaunchContext(): LaunchContext {
   return { ...launchContext };
+}
+
+export function getParticipantPid(): string {
+  if (launchContext.source === 'prolific' && launchContext.prolificPid) {
+    return launchContext.prolificPid;
+  }
+  if (typeof window === 'undefined') return '';
+  return validProlificPid(sessionStorage.getItem(PARTICIPANT_PID_KEY)) ?? '';
+}
+
+/** Remember a typed ID without treating it as proof of a paid Prolific launch. */
+export function setParticipantPid(value: string): LaunchContext {
+  const prolificPid = normalizeProlificPid(value);
+  if (launchContext.source === 'prolific' && launchContext.prolificPid !== prolificPid) {
+    throw new Error('This ID does not match your Prolific study link. Use the ID shown in Prolific.');
+  }
+  if (typeof window !== 'undefined') sessionStorage.setItem(PARTICIPANT_PID_KEY, prolificPid);
+  if (launchContext.source !== 'prolific') {
+    launchContext = { source: 'preview' };
+  }
+  return getLaunchContext();
 }
 const emptyState = (): StudyState => ({
   protocolVersion: 1,
@@ -379,7 +403,7 @@ function publicUser(user: User, isAdmin = false): StudyUser {
   const username = studyUsername(user) ?? user.displayName;
   return {
     uid: user.uid,
-    displayName: username ?? null,
+    displayName: username ?? (isAdmin ? 'Study admin' : 'Study participant'),
     email: null,
     photoURL: null,
     isAdmin,
@@ -392,48 +416,39 @@ function studyUsername(user: User): string | null {
   return /^[a-z][a-z0-9_-]{2,29}$/.test(username) ? username : null;
 }
 
-function claimedAdmin(user: User, claim: unknown): boolean {
+function claimedAdmin(user: User, claim: unknown, claimedUsername: unknown): boolean {
   const username = studyUsername(user);
   return claim === true && ADMIN_UIDS.has(user.uid) && username !== null &&
-    user.uid === `study-admin-${username}`;
+    user.uid === `study-admin-${username}` && claimedUsername === username;
 }
 
-function invalidAdminIdentity(user: User, claim: unknown): boolean {
-  return (claim === true || ADMIN_UIDS.has(user.uid) || studyUsername(user)?.startsWith('eudia-') === true) &&
-    !claimedAdmin(user, claim);
-}
-
-export function normalizeStudyUsername(value: string, forSignUp = false): string {
+export function normalizeStudyUsername(value: string): string {
   const username = value.trim().toLowerCase();
   if (!/^[a-z][a-z0-9_-]{2,29}$/.test(username)) {
     throw new Error('Use 3–30 letters, numbers, underscores, or hyphens, starting with a letter.');
   }
-  if (forSignUp && username.startsWith('eudia-')) {
-    throw new Error('Usernames beginning with eudia- are reserved. Choose another username.');
-  }
   return username;
 }
 
-function usernameAlias(username: string): string {
-  return `${username}@${USERNAME_ALIAS_DOMAIN}`;
-}
-
-function validatePassword(password: string): void {
-  if (password.length < MIN_PASSWORD_LENGTH || password.length > 128) {
-    throw new Error('Use a password with 8–128 characters.');
-  }
-}
-
-export function studyAuthError(cause: unknown, action: 'login' | 'signup' | 'change' = 'login'): string {
+export function studyAuthError(cause: unknown, action: 'participant' | 'admin' = 'participant'): string {
   if (cause instanceof FirebaseError) {
-    if (cause.code === 'auth/email-already-in-use') return 'This username is already taken.';
-    if (cause.code === 'auth/weak-password') return 'Choose a stronger password.';
-    if (cause.code === 'auth/invalid-credential' || cause.code === 'auth/wrong-password' || cause.code === 'auth/user-not-found') {
-      return action === 'change' ? 'Your current password is incorrect.' : 'Username or password is incorrect.';
-    }
-    if (cause.code === 'auth/too-many-requests') return 'Too many attempts. Wait a little and try again.';
+    if (cause.code === 'auth/too-many-requests' || cause.code === 'functions/resource-exhausted') return 'Too many attempts. Wait a little and try again.';
     if (cause.code === 'auth/network-request-failed') return 'Could not connect. Check your connection and try again.';
-    if (cause.code === 'auth/operation-not-allowed') return 'Username sign-in is not available yet. Contact the study team.';
+    if (cause.code === 'functions/invalid-argument') return action === 'admin'
+      ? 'Enter one of the assigned admin usernames.' : 'Enter a valid 24-character Prolific ID.';
+    if (cause.code === 'functions/failed-precondition') {
+      if (action === 'admin') return 'Admin account configuration is invalid. Contact the study team.';
+      return cause.message.includes('already used for a preview')
+        ? 'This ID was already used for a preview. Contact the study team before a paid study.'
+        : 'This study ID has conflicting saved details. Contact the study team.';
+    }
+    if (cause.code === 'functions/permission-denied') return action === 'admin'
+      ? 'This admin preview cannot be opened. Contact the study team.'
+      : 'Sign out of the admin account before opening a participant study.';
+    if (cause.code === 'auth/invalid-custom-token' || cause.code === 'functions/internal') return action === 'admin'
+      ? 'Could not open the admin preview. Try again or contact the study team.'
+      : 'Could not verify this Prolific ID. Try again or contact the study team.';
+    if (cause.code === 'functions/unavailable') return 'The study is temporarily unavailable. Please try again.';
     return 'Could not complete this request. Please try again.';
   }
   return cause instanceof Error ? cause.message : 'Could not complete this request. Please try again.';
@@ -460,18 +475,19 @@ export async function getCurrentUser(): Promise<StudyUser | null> {
       });
       if (!user) return null;
       const token = await user.getIdTokenResult();
-      if (token.signInProvider === 'password' && studyUsername(user) !== null) {
-        if (invalidAdminIdentity(user, token.claims.studyAdmin)) {
+      if (token.signInProvider === 'custom' && token.claims.studyParticipant === true &&
+        token.claims.studyAdmin !== true && PARTICIPANT_UID_PATTERN.test(user.uid) &&
+        studyUsername(user) === null) {
+        return publicUser(user);
+      }
+      if (token.signInProvider === 'custom' && token.claims.studyParticipant !== true &&
+        claimedAdmin(user, token.claims.studyAdmin, token.claims.studyAdminUsername)) {
+        if (!Number.isFinite(Date.parse(token.authTime)) ||
+          Date.now() - Date.parse(token.authTime) >= ADMIN_SESSION_MS) {
           await signOut(auth);
           return null;
         }
-        const isAdmin = claimedAdmin(user, token.claims.studyAdmin);
-        if (isAdmin && (!Number.isFinite(Date.parse(token.authTime)) ||
-          Date.now() - Date.parse(token.authTime) >= ADMIN_SESSION_MS)) {
-          await signOut(auth);
-          return null;
-        }
-        return publicUser(user, isAdmin);
+        return publicUser(user, true);
       }
       await signOut(auth);
       return null;
@@ -489,44 +505,67 @@ export async function signIn(): Promise<StudyUser> {
   return user;
 }
 
-export async function signUpStudyAccount(usernameInput: string, password: string): Promise<StudyUser> {
-  const username = normalizeStudyUsername(usernameInput, true);
-  validatePassword(password);
-  if (backendMode === 'demo') return (await getCurrentUser())!;
-  const credentials = await createUserWithEmailAndPassword(authInstance(), usernameAlias(username), password);
+export async function signInStudyParticipant(prolificPidInput: string): Promise<StudyUser> {
+  const prolificPid = normalizeProlificPid(prolificPidInput);
+  if (launchContext.source === 'prolific' && launchContext.prolificPid !== prolificPid) {
+    throw new Error('This ID does not match your Prolific study link. Use the ID shown in Prolific.');
+  }
+  if (backendMode === 'demo') {
+    setParticipantPid(prolificPid);
+    return (await getCurrentUser())!;
+  }
+  const auth = authInstance();
+  const paidLaunch = launchContext.source === 'prolific' && launchContext.prolificPid === prolificPid
+    ? { source: 'prolific' as const, prolificPid }
+    : undefined;
+  const fn = httpsCallable<
+    { prolificPid: string; launchContext?: { source: 'prolific'; prolificPid: string } },
+    { token: string; prolificPid: string; source: 'preview' | 'prolific' }
+  >(getFunctions(getApp(), 'us-central1'), 'studyParticipantLogin');
+  const result = await fn({ prolificPid, ...(paidLaunch ? { launchContext: paidLaunch } : {}) });
+  if (normalizeProlificPid(result.data.prolificPid) !== prolificPid || !result.data.token) {
+    throw new Error('Study sign-in returned an invalid session. Contact the study team.');
+  }
+  const credentials = await signInWithCustomToken(auth, result.data.token);
   const token = await credentials.user.getIdTokenResult(true);
-  return publicUser(credentials.user, claimedAdmin(credentials.user, token.claims.studyAdmin));
+  if (token.signInProvider !== 'custom' || token.claims.studyParticipant !== true ||
+    token.claims.studyAdmin === true || !PARTICIPANT_UID_PATTERN.test(credentials.user.uid) ||
+    studyUsername(credentials.user) !== null) {
+    await signOut(auth);
+    throw new Error('Study sign-in could not be verified. Contact the study team.');
+  }
+  setParticipantPid(prolificPid);
+  return publicUser(credentials.user);
 }
 
-export async function signInStudyAccount(usernameInput: string, password: string): Promise<StudyUser> {
+export async function signInStudyAdmin(usernameInput: string): Promise<StudyUser> {
   const username = normalizeStudyUsername(usernameInput);
-  if (!password) throw new Error('Enter your password.');
+  if (!ADMIN_UIDS.has(`study-admin-${username}`)) throw new Error('Enter your study admin username.');
   if (backendMode === 'demo') return (await getCurrentUser())!;
-  const credentials = await signInWithEmailAndPassword(authInstance(), usernameAlias(username), password);
+  const auth = authInstance();
+  const fn = httpsCallable<{ username: string }, { token: string; username: string }>(
+    getFunctions(getApp(), 'us-central1'), 'studyAdminUsernameLogin');
+  const result = await fn({ username });
+  if (normalizeStudyUsername(result.data.username) !== username || !result.data.token) {
+    throw new Error('Admin sign-in returned an invalid session. Contact the study team.');
+  }
+  const credentials = await signInWithCustomToken(auth, result.data.token);
   const token = await credentials.user.getIdTokenResult(true);
-  if (invalidAdminIdentity(credentials.user, token.claims.studyAdmin)) {
-    await signOut(authInstance());
+  if (token.signInProvider !== 'custom' || token.claims.studyParticipant === true ||
+    !claimedAdmin(credentials.user, token.claims.studyAdmin, token.claims.studyAdminUsername)) {
+    await signOut(auth);
     throw new Error('This admin account is unavailable. Contact the study team.');
   }
-  return publicUser(credentials.user, claimedAdmin(credentials.user, token.claims.studyAdmin));
-}
-
-export async function changeStudyPassword(currentPassword: string, nextPassword: string): Promise<void> {
-  if (!currentPassword) throw new Error('Enter your current password.');
-  validatePassword(nextPassword);
-  if (currentPassword === nextPassword) throw new Error('Choose a new password that is different from your current one.');
-  if (backendMode === 'demo') throw new Error('Password changes are available in the live study.');
-  const user = authInstance().currentUser;
-  if (!user || !user.email?.endsWith(`@${USERNAME_ALIAS_DOMAIN}`)) {
-    throw new Error('Sign in to change your password.');
-  }
-  await reauthenticateWithCredential(user, EmailAuthProvider.credential(user.email, currentPassword));
-  await updatePassword(user, nextPassword);
+  return publicUser(credentials.user, true);
 }
 
 export async function signOutStudy(): Promise<void> {
-  if (backendMode === 'demo') return;
-  await signOut(authInstance());
+  if (backendMode !== 'demo') await signOut(authInstance());
+  if (typeof window !== 'undefined') {
+    sessionStorage.removeItem(PARTICIPANT_PID_KEY);
+    sessionStorage.removeItem(LAUNCH_KEY);
+  }
+  launchContext = { source: 'preview' };
 }
 
 async function studyUser(): Promise<StudyUser> {
@@ -593,17 +632,17 @@ export async function saveOnboarding(data: ParticipantProfile): Promise<StudySta
   return cleanState(await callStudy<StudyState>('studySaveOnboarding', { data }));
 }
 
-export async function saveDemographics(data: Demographics, prolificPid?: string): Promise<StudyState> {
+export async function saveDemographics(data: Demographics): Promise<StudyState> {
   if (backendMode === 'demo') {
     const state = demoState();
     return saveDemoState({ ...state, participant: {
       source: state.participant?.source ?? 'preview',
-      ...(prolificPid ? { prolificPid } : state.participant?.prolificPid
+      ...(state.participant?.prolificPid
         ? { prolificPid: state.participant.prolificPid } : {}),
       demographics: data,
     } });
   }
-  return cleanState(await callStudy<StudyState>('studySaveDemographics', { data, ...(prolificPid ? { prolificPid } : {}) }));
+  return cleanState(await callStudy<StudyState>('studySaveDemographics', { data }));
 }
 
 export async function saveCalendarEvents(events: CalendarEvent[]): Promise<StudyState> {
