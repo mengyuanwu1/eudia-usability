@@ -822,6 +822,10 @@ export default function App() {
       const savedProgress = loaded.onboardingDraft;
       const savedBps = savedProgress?.bestPossibleSelf;
       const savedProfile = loaded.onboarding;
+      const legacyPreviewGap = current.isAdmin && [
+        savedProgress?.quadrantGap?.largestGap,
+        savedProfile?.quadrantGap?.largestGap,
+      ].includes('Synthetic preview values gap.');
       if (savedProgress) {
         setOnboarding((previous) => ({
           ...previous,
@@ -838,7 +842,7 @@ export default function App() {
                   ? savedProgress.currentSelf.domains[domain] : savedProfile?.currentSelf?.domains?.[domain]) || '',
             ])) as DomainSummaries,
           },
-          quadrantGap: {
+          quadrantGap: legacyPreviewGap ? emptyQuadrantGap() : {
             alignment: Object.fromEntries(DOMAINS.map((domain) => [
               domain, previous.quadrantGap?.alignment[domain] ||
                 savedProgress.quadrantGap?.alignment?.[domain] || savedProfile?.quadrantGap?.alignment?.[domain] || 0,
@@ -850,6 +854,8 @@ export default function App() {
         if (changedDraftOwner) {
           setOnboardingStage(savedProgress.stage ?? (savedBps?.domains ? 'domains' : savedBps?.writeup ? 'essay' : 'intro'));
         }
+      } else if (legacyPreviewGap) {
+        setOnboarding((previous) => ({ ...previous, quadrantGap: emptyQuadrantGap() }));
       }
       if (loaded.onboarding || availableCalendarDates(loaded).length || Object.keys(loaded.sessions).length) trackSafe('study_resumed');
     } catch (cause) {
