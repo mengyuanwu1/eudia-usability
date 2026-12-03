@@ -75,12 +75,14 @@ function placeEvents(events: CalendarEvent[], dateKey: string, windowStart: numb
   });
 }
 
-export function CalendarDayGrid({ dateKey, events, wakeTime, bedTime, disabled, onSelectRange, onEdit }: {
+export function CalendarDayGrid({ dateKey, events, wakeTime, bedTime, disabled, readOnly = false, heading = 'Remember your day', onSelectRange, onEdit }: {
   dateKey: string;
   events: CalendarEvent[];
   wakeTime?: string;
   bedTime?: string;
   disabled?: boolean;
+  readOnly?: boolean;
+  heading?: string;
   onSelectRange: (start: string, end: string, startDayOffset: number, endDayOffset: number) => void;
   onEdit: (event: CalendarEvent) => void;
 }) {
@@ -122,7 +124,7 @@ export function CalendarDayGrid({ dateKey, events, wakeTime, bedTime, disabled, 
       Math.floor(startMinute / MINUTES_PER_DAY), Math.floor(endMinute / MINUTES_PER_DAY));
   };
   const pointerDown = (event: PointerEvent<HTMLDivElement>) => {
-    if (disabled || event.button !== 0) return;
+    if (disabled || readOnly || event.button !== 0) return;
     const slot = slotAt(event);
     selectionRef.current = { pointerId: event.pointerId, start: slot, end: slot };
     setSelection({ start: slot, end: slot });
@@ -148,7 +150,7 @@ export function CalendarDayGrid({ dateKey, events, wakeTime, bedTime, disabled, 
   };
   return <section className="calendar-grid-section" aria-label={`Day schedule for ${dateKey}`}>
     <div className="calendar-grid-heading">
-      <h2>Remember your day</h2>
+      <h2>{heading}</h2>
       <div className="calendar-scroll-controls">
         <button type="button" className="btn ghost small" onClick={() => scrollRef.current?.scrollBy({ top: -352, behavior: 'smooth' })}>Earlier</button>
         <button type="button" className="btn ghost small" onClick={() => scrollRef.current?.scrollBy({ top: 352, behavior: 'smooth' })}>Later</button>
@@ -161,12 +163,12 @@ export function CalendarDayGrid({ dateKey, events, wakeTime, bedTime, disabled, 
           {minute < 0 && <small>previous day</small>}{minute >= MINUTES_PER_DAY && <small>next day</small>}
         </span>)}
       </div>
-      <div className="calendar-day-canvas" style={{ height: canvasHeight }} role="group" tabIndex={disabled ? -1 : 0}
-        aria-label={`Day schedule from ${labelForMinutes(windowStart)} to ${labelForMinutes(windowEnd)}. Drag to add an event. Use up and down arrow keys to choose a time, then press Enter. Selected time ${labelForMinutes(windowStart + keyboardSlot * SLOT_MINUTES)}.`}
+      <div className={`calendar-day-canvas${readOnly ? ' is-readonly' : ''}`} style={{ height: canvasHeight }} role="group" tabIndex={disabled || readOnly ? -1 : 0}
+        aria-label={readOnly ? `Day schedule from ${labelForMinutes(windowStart)} to ${labelForMinutes(windowEnd)}.` : `Day schedule from ${labelForMinutes(windowStart)} to ${labelForMinutes(windowEnd)}. Drag to add an event. Use up and down arrow keys to choose a time, then press Enter. Selected time ${labelForMinutes(windowStart + keyboardSlot * SLOT_MINUTES)}.`}
         onPointerDown={pointerDown} onPointerMove={pointerMove} onPointerUp={pointerUp}
         onPointerCancel={() => { selectionRef.current = null; setSelection(null); }}
         onKeyDown={(event) => {
-          if (disabled || event.target !== event.currentTarget) return;
+          if (disabled || readOnly || event.target !== event.currentTarget) return;
           if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
             event.preventDefault();
             const next = Math.max(0, Math.min(slotCount - 1, keyboardSlot + (event.key === 'ArrowDown' ? 1 : -1)));
@@ -193,7 +195,7 @@ export function CalendarDayGrid({ dateKey, events, wakeTime, bedTime, disabled, 
           const style = { top: `${top}px`, height: `${height}px`, left: `calc(${left}% + 3px)`,
             width: `calc(${width}% - 6px)` } as CSSProperties;
           const contents = <><strong>{event.title}</strong>{!short && <span>{clockLabel(eventMinutes(event.start, dateKey))}–{clockLabel(eventMinutes(event.end, dateKey))}</span>}</>;
-          return fixed ? <div key={event.id} className={`calendar-event-block is-fixed${short ? ' is-short' : ''}`} role="note"
+          return fixed || readOnly ? <div key={event.id} className={`calendar-event-block${fixed ? ' is-fixed' : ''}${readOnly ? ' is-readonly' : ''}${short ? ' is-short' : ''}`} role="note"
             onPointerDown={(input) => input.stopPropagation()} style={style}
             title={`${event.title}, ${startLabel} to ${endLabel}`} aria-label={`${event.title}, ${startLabel} to ${endLabel}`}>{contents}</div>
             : <button key={event.id} type="button" className={`calendar-event-block${short ? ' is-short' : ''}`}

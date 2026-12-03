@@ -57,7 +57,7 @@ const RUN_COLUMNS = [
   'onboarding_present', 'calendar_day_count', 'calendar_dates',
   'calendar_event_count', 'calendar_participant_event_count',
   'calendar_system_event_count', 'sessions_completed',
-  'surveys_submitted', 'event_count', 'comparative_feedback_submitted',
+  'surveys_expected', 'surveys_submitted', 'event_count', 'comparative_feedback_submitted',
   'current_self_present', 'quadrant_gap_present',
   'alignment_work_learning', 'alignment_leisure_enjoyment',
   'alignment_relationships', 'alignment_growth_well_being',
@@ -73,7 +73,8 @@ const RUN_COLUMNS = [
 ];
 const SESSION_COLUMNS = [
   'analysis_run_id', 'protocol_version', 'session_key', 'intervention',
-  'condition', 'order_index', 'reflection_day', 'completed_at', 'survey_submitted_at',
+  'condition', 'order_index', 'reflection_day', 'completed_at',
+  'survey_expected', 'survey_submitted_at',
   'helpful', 'relevant', 'clarity', 'motivation',
 ];
 const CALENDAR_DAY_COLUMNS = [
@@ -397,6 +398,7 @@ function sessionRows(analysisRunId, data, sessionOrder) {
       order_index: orderIndex,
       reflection_day: intervention === 'reflection' ? calendarDate(raw.day) : '',
       completed_at: iso(summary.completedAt || session.completedAt),
+      survey_expected: key !== 'reflection_baseline',
       survey_submitted_at: iso(canonical.submittedAt || canonical.surveySubmittedAt ||
         summary.surveySubmittedAt || session.surveySubmittedAt),
       helpful: rating(survey.helpful),
@@ -501,6 +503,7 @@ export function projectRun(runPath, rawData, eventDocs = [], options = {}) {
     calendar_participant_event_count: calendarDays.reduce((sum, row) => sum + row.participant_event_count, 0),
     calendar_system_event_count: calendarDays.reduce((sum, row) => sum + row.system_event_count, 0),
     sessions_completed: sessions.length,
+    surveys_expected: assigned.sessionOrder.filter((key) => key !== 'reflection_baseline').length,
     surveys_submitted: sessions.filter((row) => row.survey_submitted_at).length,
     event_count: events.length,
     comparative_feedback_submitted: Boolean(comparativeSubmittedAt),

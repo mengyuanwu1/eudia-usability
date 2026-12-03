@@ -79,6 +79,8 @@ test('default paid export is joinable and contains only metadata and ratings', (
   ]);
   assert.equal(projected.sessions[0].condition, 'baseline');
   assert.equal(projected.sessions[0].order_index, 0);
+  assert.equal(projected.sessions[0].survey_expected, false);
+  assert.equal(projected.run.surveys_expected, 5);
   assert.equal(projected.sessions[0].reflection_day, '2026-11-27');
   assert.equal(projected.sessions[0].helpful, 7);
   assert.equal(projected.sessions[0].survey_submitted_at, '2026-11-28T12:03:00.000Z');
@@ -89,6 +91,24 @@ test('default paid export is joinable and contains only metadata and ratings', (
     'disposableAnonymousUid']) {
     assert.equal(serialized.includes(secret), false, `${secret} leaked`);
   }
+});
+
+test('new baseline day reflection has no survey ratings and is counted as an activity', () => {
+  const run = structuredClone(paid);
+  delete run.surveys.postIntervention.reflection_baseline;
+  delete run.sessions.reflection_baseline.survey;
+  delete run.sessions.reflection_baseline.surveySubmittedAt;
+  run.sessions.reflection_baseline.data = {
+    day: '2026-11-27', reflection: 'PRIVATE OVERALL DAY REFLECTION',
+  };
+  const projected = projectRun(runPath, run, []);
+  assert.equal(projected.run.sessions_completed, 1);
+  assert.equal(projected.run.surveys_expected, 5);
+  assert.equal(projected.run.surveys_submitted, 0);
+  assert.equal(projected.sessions[0].survey_expected, false);
+  assert.equal(projected.sessions[0].survey_submitted_at, '');
+  assert.equal(projected.sessions[0].helpful, '');
+  assert.equal(JSON.stringify(projected.sessions).includes('PRIVATE'), false);
 });
 
 test('dated calendar export separates automatic sleep markers from participant events', () => {

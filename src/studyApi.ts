@@ -178,6 +178,11 @@ export interface StudySession {
   skippedAt?: string;
 }
 
+export function sessionCompleteForProgress(key: SessionKey, session: StudySession | undefined): boolean {
+  return !!session?.completedAt &&
+    (key === 'reflection_baseline' || !!session.surveySubmittedAt);
+}
+
 export interface StudyState {
   protocolVersion: number;
   protocol: StudyProtocol;
@@ -1126,8 +1131,9 @@ export async function saveSurvey(key: SessionKey, answers: SurveyAnswers): Promi
 export async function saveComparativeFeedback(data: ComparativeFeedbackInput): Promise<StudyState> {
   if (backendMode === 'demo') {
     const state = demoState();
-    if (SESSION_ORDER.some((key) => !state.sessions[key]?.surveySubmittedAt)) {
-      throw new Error('Finish all six check-ins before comparative feedback.');
+    if ((state.protocol?.sessionOrder ?? SESSION_ORDER).some((key) =>
+      !sessionCompleteForProgress(key, state.sessions[key]))) {
+      throw new Error('Finish all activities and their check-ins before comparative feedback.');
     }
     if (state.comparativeFeedback) return state;
     const submittedAt = new Date().toISOString();

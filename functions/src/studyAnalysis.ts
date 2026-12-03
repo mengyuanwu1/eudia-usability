@@ -15,6 +15,16 @@ export type Intervention = (typeof EXERCISES)[number];
 export type Condition = 'baseline' | 'active';
 export type AssignmentStrategy = 'randomized' | 'fixed_admin' | 'legacy_fixed';
 
+// Calendar reflection is completed by its day-level response. The other five
+// activities need their short check-in before the next activity can start.
+export function sessionCompleteForProgress(
+  key: SessionKey,
+  session: { completedAt?: string; surveySubmittedAt?: string } | undefined,
+): boolean {
+  return !!session?.completedAt &&
+    (key === 'reflection_baseline' || !!session.surveySubmittedAt);
+}
+
 export interface StudyProtocol {
   id: 'web-pilot-v1';
   version: 1;

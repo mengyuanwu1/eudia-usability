@@ -3,7 +3,7 @@ import { randomBytes } from 'node:crypto';
 import { CallableRequest, HttpsError, onCall } from 'firebase-functions/v2/https';
 import {
   ANALYSIS_SCHEMA_VERSION, EXERCISES, PROTOCOL, SESSION_ORDER,
-  buildProtocol, summarizeSession,
+  buildProtocol, sessionCompleteForProgress, summarizeSession,
   type Intervention, type SessionAnalysis, type SessionKey, type StudyProtocol,
 } from './studyAnalysis';
 import {
@@ -1282,6 +1282,21 @@ function parseSessionData(value: unknown): unknown {
   return JSON.parse(encoded) as unknown;
 }
 
+export function validateBaselineReflection(
+  value: unknown, savedEventIds: ReadonlySet<string>,
+): void {
+  const response = asRecord(value);
+  if (!cleanText(response['reflection'], 12000, 'Day reflection')) {
+    throw new HttpsError('invalid-argument', 'Reflect on your day before continuing.');
+  }
+  // Older clients selected an event. New responses cover the entire day.
+  if (response['eventId'] !== undefined &&
+    (typeof response['eventId'] !== 'string' || !savedEventIds.has(response['eventId']))) {
+    throw new HttpsError('invalid-argument',
+      'Choose an event from the saved calendar date.');
+  }
+}
+
 function parseSurvey(value: unknown): SurveyAnswers {
   const raw = asRecord(value);
   const rating = (name: keyof SurveyAnswers): number => {
@@ -1490,8 +1505,8 @@ export const studyAdminSkipStep = onCall({ region: REGION }, async (request) => 
       }
       const index = state.protocol.sessionOrder.indexOf(key);
       for (const prior of state.protocol.sessionOrder.slice(0, index)) {
-        if (!state.sessions[prior]?.surveySubmittedAt) {
-          throw new HttpsError('failed-precondition', 'Finish the previous survey first.');
+        if (!sessionCompleteForProgress(prior, state.sessions[prior])) {
+          throw new HttpsError('failed-precondition', 'Finish the previous activity first.');
         }
       }
       const saved: Session = { data: {}, completedAt: now, skippedAt: now };
@@ -1542,8 +1557,8 @@ export const studyAdminSkipStep = onCall({ region: REGION }, async (request) => 
       return { ...state, sessions, surveys };
     }
     if (!state.protocol.sessionOrder.every((sessionKey) =>
-      !!state.sessions[sessionKey]?.surveySubmittedAt)) {
-      throw new HttpsError('failed-precondition', 'Finish all six activity surveys first.');
+      sessionCompleteForProgress(sessionKey, state.sessions[sessionKey]))) {
+      throw new HttpsError('failed-precondition', 'Finish all activities and their check-ins first.');
     }
     if (state.comparativeFeedback) return state;
     const feedback: ComparativeFeedback = { submittedAt: now, skippedAt: now };
@@ -2001,11 +2016,7 @@ export const studySaveSession = onCall({ region: REGION }, async (request) => {
       }
       const ids = new Set(dayEvents.map((event) => event.id));
       if (key === 'reflection_baseline') {
-        if (typeof sessionData['eventId'] !== 'string' ||
-          !ids.has(sessionData['eventId'])) {
-          throw new HttpsError('invalid-argument',
-            'Choose an event from the saved calendar date.');
-        }
+        validateBaselineReflection(sessionData, ids);
       } else {
         const selected = sessionData['events'];
         if (!Array.isArray(selected) || !selected.length ||
@@ -2018,12 +2029,13 @@ export const studySaveSession = onCall({ region: REGION }, async (request) => {
     }
     const index = state.protocol.sessionOrder.indexOf(key);
     for (const prior of state.protocol.sessionOrder.slice(0, index)) {
-      if (!state.sessions[prior]?.surveySubmittedAt) {
-        throw new HttpsError('failed-precondition', 'Finish the previous survey first.');
+      if (!sessionCompleteForProgress(prior, state.sessions[prior])) {
+        throw new HttpsError('failed-precondition', 'Finish the previous activity first.');
       }
     }
     const previous = state.sessions[key];
-    if (previous?.surveySubmittedAt) {
+    if (sessionCompleteForProgress(key, previous)) {
+      if (JSON.stringify(previous?.data) === JSON.stringify(data)) return state;
       throw new HttpsError('failed-precondition', 'Session already finished.');
     }
     const completedAt = previous?.completedAt ?? new Date().toISOString();
@@ -2105,8 +2117,8 @@ export const studySaveComparativeFeedback = onCall({ region: REGION }, async (re
     const state = await stateFromSnapshot(tx, uid, snap);
     rejectAdminPaidRun(request, state);
     if (!state.protocol.sessionOrder.every((key) =>
-      !!state.sessions[key]?.surveySubmittedAt)) {
-      throw new HttpsError('failed-precondition', 'Finish all six activity surveys first.');
+      sessionCompleteForProgress(key, state.sessions[key]))) {
+      throw new HttpsError('failed-precondition', 'Finish all activities and their check-ins first.');
     }
     if (state.comparativeFeedback) {
       const { submittedAt: _submittedAt, ...saved } = state.comparativeFeedback;

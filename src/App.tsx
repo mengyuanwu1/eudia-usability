@@ -17,6 +17,7 @@ import {
   getStudy,
   recommendPhilosopher,
   runPhilosophy,
+  sessionCompleteForProgress,
   saveCalendarDate,
   saveCalendarSetup,
   saveComparativeFeedback,
@@ -69,7 +70,7 @@ const SURVEY_QUESTIONS: Array<{ key: keyof Omit<SurveyAnswers, 'comment'>; label
   { key: 'motivation', label: 'How ready do you feel to take a small next step?' },
 ];
 const SESSION_LABELS: Record<SessionKey, string> = {
-  reflection_baseline: 'Calendar reflection',
+  reflection_baseline: 'Day reflection',
   reflection_active: 'Affect & meaning reflection',
   philosophy_baseline: 'Philosophy questions',
   philosophy_active: 'Philosophical conversation',
@@ -81,11 +82,37 @@ const EXERCISE_LABELS: Record<ExerciseKind, string> = {
   philosophy: 'Philosophical conversation',
   challenge: 'Five-minute action',
 };
-const COMPARISON_PAIRS: Record<ExerciseKind, { baseline: string; active: string }> = {
-  reflection: { baseline: 'Calendar reflection', active: 'Affect & meaning reflection' },
-  philosophy: { baseline: 'Philosophy questions', active: 'Philosophical conversation' },
-  challenge: { baseline: 'Choice point', active: 'Five-minute challenge' },
-};
+
+function exerciseForSession(key: SessionKey): ExerciseKind {
+  return key.split('_')[0] as ExerciseKind;
+}
+
+function sessionsForExercise(exercise: ExerciseKind, order: readonly SessionKey[]): SessionKey[] {
+  return order.filter((key) => exerciseForSession(key) === exercise);
+}
+
+function sessionVersion(key: SessionKey, order: readonly SessionKey[]): { exerciseNumber: number; versionNumber: number } {
+  const exercise = exerciseForSession(key);
+  const exerciseOrder = [...new Set(order.map(exerciseForSession))];
+  return {
+    exerciseNumber: exerciseOrder.indexOf(exercise) + 1,
+    versionNumber: sessionsForExercise(exercise, order).indexOf(key) + 1,
+  };
+}
+
+function sessionVersionLabel(key: SessionKey, order: readonly SessionKey[]): string {
+  const { exerciseNumber, versionNumber } = sessionVersion(key, order);
+  return `Eudaimonic Exercise ${exerciseNumber} · Version ${versionNumber} of 2`;
+}
+
+function comparisonOptionLabel(exercise: ExerciseKind, condition: 'baseline' | 'active', order: readonly SessionKey[]): string {
+  const key = `${exercise}_${condition}` as SessionKey;
+  return `Version ${sessionVersion(key, order).versionNumber}: ${SESSION_LABELS[key]}`;
+}
+
+function needsPostActivitySurvey(key: SessionKey): boolean {
+  return key !== 'reflection_baseline';
+}
 
 type OnboardingStage = 'intro' | 'imagery' | 'essay' | 'domains' | 'current_self' | 'current_self_domains' | 'quadrant_gap' | 'quadrant_actions';
 type MainStep =
@@ -269,7 +296,7 @@ function deriveStep(state: StudyState, isAdmin: boolean): MainStep {
     const key = order[index];
     const saved = state.sessions[key];
     if (!saved?.completedAt) return { kind: 'session', key, index };
-    if (!saved.surveySubmittedAt) return { kind: 'survey', key, index };
+    if (needsPostActivitySurvey(key) && !saved.surveySubmittedAt) return { kind: 'survey', key, index };
   }
   if (!state.comparativeFeedback?.submittedAt) return { kind: 'comparative' };
   return { kind: 'complete' };
@@ -287,11 +314,21 @@ function isSavedReview(state: StudyState, target: MainStep): boolean {
 
 function previousStep(step: MainStep, order: SessionKey[]): MainStep | null {
   if (step.kind === 'calendar') return { kind: 'onboarding' };
-  if (step.kind === 'session') return step.index === 0
-    ? { kind: 'calendar' }
-    : { kind: 'survey', key: order[step.index - 1], index: step.index - 1 };
+  if (step.kind === 'session') {
+    if (step.index === 0) return { kind: 'calendar' };
+    const previousKey = order[step.index - 1];
+    return needsPostActivitySurvey(previousKey)
+      ? { kind: 'survey', key: previousKey, index: step.index - 1 }
+      : { kind: 'session', key: previousKey, index: step.index - 1 };
+  }
   if (step.kind === 'survey') return { kind: 'session', key: step.key, index: step.index };
-  if (step.kind === 'comparative') return { kind: 'survey', key: order[order.length - 1], index: order.length - 1 };
+  if (step.kind === 'comparative') {
+    const lastIndex = order.length - 1;
+    const lastKey = order[lastIndex];
+    return needsPostActivitySurvey(lastKey)
+      ? { kind: 'survey', key: lastKey, index: lastIndex }
+      : { kind: 'session', key: lastKey, index: lastIndex };
+  }
   if (step.kind === 'complete') return { kind: 'comparative' };
   return null;
 }
@@ -655,30 +692,9 @@ function RatingScale({
   );
 }
 
-function EventPicker({ events, selectedId, onSelect, label }: {
-  events: CalendarEvent[]; selectedId?: string; onSelect: (id: string) => void; label: string;
-}) {
-  return (
-    <fieldset className="rating">
-      <legend>{label}</legend>
-      <div className="event-list">
-        {events.map((event) => (
-          <label className="event-pick" key={event.id}>
-            <input type="radio" name="selected-event" checked={selectedId === event.id} onChange={() => onSelect(event.id)} />
-            <span className="event-card">
-              <span className="event-icon" aria-hidden="true">▦</span>
-              <span className="event-info"><strong>{event.title}</strong><span>{calendarEventTimeRange(event)}</span></span>
-              <span className="event-radio" aria-hidden="true" />
-            </span>
-          </label>
-        ))}
-      </div>
-    </fieldset>
-  );
-}
-
-function SurveyScreen({ sessionKey, initial, busy, onChange, onSubmit }: {
+function SurveyScreen({ sessionKey, sessionOrder, initial, busy, onChange, onSubmit }: {
   sessionKey: SessionKey;
+  sessionOrder: readonly SessionKey[];
   initial: Partial<SurveyAnswers>;
   busy: boolean;
   onChange: (answers: Partial<SurveyAnswers>) => void;
@@ -693,7 +709,7 @@ function SurveyScreen({ sessionKey, initial, busy, onChange, onSubmit }: {
   };
   return (
     <>
-      <p className="eyebrow">Quick check-in · {SESSION_LABELS[sessionKey]}</p>
+      <p className="eyebrow">Quick check-in · {sessionVersionLabel(sessionKey, sessionOrder)}</p>
       <h2>How did that feel?</h2>
       <p className="lead survey-intro">Four short questions. Your answers help us understand each activity.</p>
       {SURVEY_QUESTIONS.map(({ key, label }) => (
@@ -714,13 +730,14 @@ function SurveyScreen({ sessionKey, initial, busy, onChange, onSubmit }: {
         <span className="field-label">Anything else? <span className="muted small">Optional</span></span>
         <textarea className="textarea" value={answers.comment ?? ''} onChange={(event) => change({ ...answers, comment: event.target.value })} placeholder="What stood out to you?" />
       </label>
-      <div className="actions"><button className="btn" disabled={!ready || busy} onClick={submit}>{busy ? 'Saving…' : 'Continue'}</button></div>
+      <div className="actions"><button className="btn" disabled={!ready || busy} onClick={submit}>{busy ? 'Saving…' : sessionVersion(sessionKey, sessionOrder).versionNumber === 1 ? 'Continue to Version 2' : 'Continue'}</button></div>
     </>
   );
 }
 
-function ComparativeFeedbackScreen({ order, draft, busy, onChange, onSubmit }: {
+function ComparativeFeedbackScreen({ order, sessionOrder, draft, busy, onChange, onSubmit }: {
   order: ExerciseKind[];
+  sessionOrder: readonly SessionKey[];
   draft: ComparativeDraft;
   busy: boolean;
   onChange: (next: ComparativeDraft) => void;
@@ -746,10 +763,14 @@ function ComparativeFeedbackScreen({ order, draft, busy, onChange, onSubmit }: {
       <legend><span className="comparison-number">{index + 1}</span>{EXERCISE_LABELS[exercise]}</legend>
       <p>Which version was more helpful?</p>
       <div className="comparison-options">
-        {(['baseline', 'active', 'same'] as const).map((preference) => <label key={preference}>
-          <input type="radio" name={`compare-${exercise}`} value={preference} checked={draft.preferredConditionByExercise[exercise] === preference} onChange={() => onChange({ ...draft, preferredConditionByExercise: { ...draft.preferredConditionByExercise, [exercise]: preference } })} />
-          <span>{preference === 'same' ? 'About the same' : COMPARISON_PAIRS[exercise][preference]}</span>
-        </label>)}
+        {sessionsForExercise(exercise, sessionOrder).map((key) => {
+          const preference = key.endsWith('_baseline') ? 'baseline' : 'active';
+          return <label key={key}>
+            <input type="radio" name={`compare-${exercise}`} value={preference} checked={draft.preferredConditionByExercise[exercise] === preference} onChange={() => onChange({ ...draft, preferredConditionByExercise: { ...draft.preferredConditionByExercise, [exercise]: preference } })} />
+            <span>{comparisonOptionLabel(exercise, preference, sessionOrder)}</span>
+          </label>;
+        })}
+        <label><input type="radio" name={`compare-${exercise}`} value="same" checked={draft.preferredConditionByExercise[exercise] === 'same'} onChange={() => onChange({ ...draft, preferredConditionByExercise: { ...draft.preferredConditionByExercise, [exercise]: 'same' } })} /><span>About the same</span></label>
       </div>
     </fieldset>)}
     <fieldset className="comparison-group">
@@ -805,6 +826,7 @@ function ReviewItem({ label, value }: { label: string; value: unknown }) {
 }
 
 function SavedStepReview({ step, state }: { step: MainStep; state: StudyState }) {
+  const order = state.protocol?.sessionOrder ?? SESSION_ORDER;
   if (step.kind === 'details') {
     const details = state.participant?.demographics;
     return <><p className="eyebrow">Saved details</p><h2>About you</h2><p className="lead">These details have been saved for this study.</p><div className="panel review-panel">
@@ -836,7 +858,7 @@ function SavedStepReview({ step, state }: { step: MainStep; state: StudyState })
   if (step.kind === 'session') {
     const data = asRecord(state.sessions[step.key]?.data);
     const rows: Array<{ label: string; value: unknown }> = [];
-    if (step.key === 'reflection_baseline') rows.push({ label: 'Date', value: data.day }, { label: 'Event', value: data.eventTitle }, { label: 'Your reflection', value: data.reflection });
+    if (step.key === 'reflection_baseline') rows.push({ label: 'Date', value: data.day }, { label: 'Event', value: data.eventTitle }, { label: 'Your day reflection', value: data.reflection });
     if (step.key === 'philosophy_active') rows.push({ label: 'Philosopher', value: data.philosopherName }, { label: 'Short introduction', value: data.education });
     if (step.key === 'challenge_baseline' || step.key === 'challenge_active') rows.push(
       { label: 'Goal', value: data.goal }, { label: 'Situation', value: data.situation },
@@ -848,7 +870,7 @@ function SavedStepReview({ step, state }: { step: MainStep; state: StudyState })
     const answers = Array.isArray(data.answers) ? data.answers : [];
     const questions = Array.isArray(data.questions) ? data.questions : [];
     const messages = Array.isArray(data.messages) ? data.messages.map(asRecord) : [];
-    return <><p className="eyebrow">Saved activity · {step.index + 1} of 6</p><h2>{SESSION_LABELS[step.key]}</h2><p className="lead">{state.sessions[step.key]?.skippedAt ? 'This activity was skipped.' : 'This activity has been saved.'}</p>
+    return <><p className="eyebrow">Saved activity · {sessionVersionLabel(step.key, order)}</p><h2>{SESSION_LABELS[step.key]}</h2><p className="lead">{state.sessions[step.key]?.skippedAt ? 'This activity was skipped.' : 'This activity has been saved.'}</p>
       <>
         {!!rows.length && <div className="panel review-panel">{rows.map(({ label, value }) => <ReviewItem key={label} label={label} value={value} />)}</div>}
         {events.map((event, index) => <div className="panel review-panel" key={index}><h3>{savedText(event.eventTitle) || `Event ${index + 1}`}</h3>
@@ -861,14 +883,14 @@ function SavedStepReview({ step, state }: { step: MainStep; state: StudyState })
   }
   if (step.kind === 'survey') {
     const answers = state.sessions[step.key]?.survey ?? state.surveys?.postIntervention?.[step.key]?.answers;
-    return <><p className="eyebrow">Saved check-in</p><h2>{SESSION_LABELS[step.key]}</h2><p className="lead">{state.surveys?.postIntervention?.[step.key]?.skippedAt ? 'This check-in was skipped.' : 'Your answers to the activity check-in have been saved.'}</p><div className="panel review-panel">
+    return <><p className="eyebrow">Saved check-in · {sessionVersionLabel(step.key, order)}</p><h2>{SESSION_LABELS[step.key]}</h2><p className="lead">{state.surveys?.postIntervention?.[step.key]?.skippedAt ? 'This check-in was skipped.' : 'Your answers to the activity check-in have been saved.'}</p><div className="panel review-panel">
       {SURVEY_QUESTIONS.map(({ key, label }) => <ReviewItem key={key} label={label} value={answers?.[key] ? `${answers[key]} / 7` : ''} />)}<ReviewItem label="Anything else" value={answers?.comment} />
     </div></>;
   }
   if (step.kind === 'comparative') {
     const feedback = state.comparativeFeedback ?? state.surveys?.comparative?.answers;
     return <><p className="eyebrow">Saved final feedback</p><h2>Your comparison</h2><p className="lead">{state.comparativeFeedback?.skippedAt ? 'This comparison was skipped.' : 'Your final feedback has been saved.'}</p><div className="panel review-panel">
-      {(['reflection', 'philosophy', 'challenge'] as ExerciseKind[]).map((exercise) => <ReviewItem key={exercise} label={EXERCISE_LABELS[exercise]} value={feedback?.preferredConditionByExercise?.[exercise] === 'same' ? 'About the same' : feedback?.preferredConditionByExercise?.[exercise] ? COMPARISON_PAIRS[exercise][feedback.preferredConditionByExercise[exercise]] : ''} />)}
+      {(['reflection', 'philosophy', 'challenge'] as ExerciseKind[]).map((exercise) => <ReviewItem key={exercise} label={EXERCISE_LABELS[exercise]} value={feedback?.preferredConditionByExercise?.[exercise] === 'same' ? 'About the same' : feedback?.preferredConditionByExercise?.[exercise] ? comparisonOptionLabel(exercise, feedback.preferredConditionByExercise[exercise], order) : ''} />)}
       <ReviewItem label="Exercise you would do again" value={feedback?.preferredExercise ? EXERCISE_LABELS[feedback.preferredExercise] : ''} /><ReviewItem label="Your comment" value={feedback?.comment} />
     </div></>;
   }
@@ -1637,9 +1659,9 @@ export default function App() {
 
   const currentGroup = step.kind === 'session' || step.kind === 'survey' ? Math.floor(step.index / 2) : -1;
   const exerciseOrder = study?.protocol?.exerciseOrder ?? (['reflection', 'philosophy', 'challenge'] as ExerciseKind[]);
-  const completedSessions = study ? sessionOrder.filter((key) => !!study.sessions[key]?.surveySubmittedAt).length : 0;
+  const completedSessions = study ? sessionOrder.filter((key) => sessionCompleteForProgress(key, study.sessions[key])).length : 0;
   const progress = progressStep.kind === 'complete' ? 100 : progressStep.kind === 'comparative' ? 96 : progressStep.kind === 'details' ? 1 : progressStep.kind === 'onboarding' ? 4 : progressStep.kind === 'calendar' ? 15 : 20 + (completedSessions / 6) * 75;
-  const progressTitle = isReview ? 'Reviewing saved responses' : step.kind === 'details' ? 'Participant details' : step.kind === 'onboarding' ? 'Getting to know you' : step.kind === 'calendar' ? 'Calendar date' : step.kind === 'comparative' ? 'Final comparison' : step.kind === 'complete' ? 'All complete' : `Experience ${step.index + 1} of 6`;
+  const progressTitle = isReview ? 'Reviewing saved responses' : step.kind === 'details' ? 'Participant details' : step.kind === 'onboarding' ? 'Getting to know you' : step.kind === 'calendar' ? 'Calendar date' : step.kind === 'comparative' ? 'Final comparison' : step.kind === 'complete' ? 'All complete' : `Exercise ${sessionVersion(step.key, sessionOrder).exerciseNumber} · Version ${sessionVersion(step.key, sessionOrder).versionNumber} of 2`;
   const launchError = authUser?.isAdmin ? '' : launch && 'error' in launch && typeof launch.error === 'string' ? launch.error : '';
   const storedLaunch = study?.launchContext;
   const paidRun = storedLaunch?.source === 'prolific' && /^[a-f0-9]{24}$/i.test(storedLaunch.prolificPid ?? '');
@@ -1847,16 +1869,17 @@ export default function App() {
               {!isReview && step.kind === 'details' && renderDetails()}
               {!isReview && step.kind === 'onboarding' && renderOnboarding()}
               {!isReview && step.kind === 'calendar' && renderCalendar()}
-              {!isReview && step.kind === 'session' && (
+              {!isReview && step.kind === 'session' && (<>
+                <p className="eyebrow">{sessionVersionLabel(step.key, sessionOrder)}</p>
                 <SessionContent key={step.key} sessionKey={step.key} state={study} draft={sessionDrafts[step.key] ?? {}} update={(patch) => updateSessionDraft(step.key, patch)} busy={busy} skipMode={adminCanSkip} calendarControls={(step.key === 'reflection_baseline' || step.key === 'reflection_active') ? renderReflectionCalendarPicker() : undefined} onComplete={(data) => void commit(() => saveSession(step.key, data), () => {
                   const outcome = data && typeof data === 'object' && 'outcome' in data ? (data as { outcome: unknown }).outcome : undefined;
                   const validOutcome = outcome === 'done' || outcome === 'partly' || outcome === 'not_today' ? outcome : undefined;
                   trackSafe('activity_completed', { sessionKey: step.key, ...(validOutcome ? { outcome: validOutcome } : {}) });
                 })} />
-              )}
-              {!isReview && step.kind === 'survey' && <SurveyScreen key={step.key} sessionKey={step.key} initial={surveyDrafts[step.key] ?? {}} busy={busy} onChange={(answers) => setSurveyDrafts((previous) => ({ ...previous, [step.key]: answers }))} onSubmit={(answers) => handleSurvey(step.key, answers)} />}
-              {!isReview && step.kind === 'comparative' && <ComparativeFeedbackScreen order={exerciseOrder} draft={comparativeDraft} busy={busy} onChange={setComparativeDraft} onSubmit={(data) => void commit(() => saveComparativeFeedback(data), () => trackSafe('comparative_feedback_submitted'))} />}
-              {!isReview && step.kind === 'complete' && <><div className="complete-mark"><IconCheck /></div><p className="eyebrow">Journey complete</p><h1>Thank you for exploring with Eudia.</h1><p className="lead">You completed all six experiences and their check-ins. Your responses have been saved.</p>{launchError ? <div className="panel tint"><p className="body-copy">Completion return is blocked because this link is invalid. Reopen the study from Prolific or contact the study team.</p></div> : prolificParticipant ? completionUrl ? <a className="btn completion-link" href={completionUrl} onClick={(event) => void handleCompletionClick(event)} aria-disabled={redirecting}>{redirecting ? 'Returning to Prolific…' : 'Return to Prolific'}</a> : <div className="panel tint"><p className="body-copy">Prolific completion link is not configured yet. Keep this page open and contact the study team for completion instructions.</p></div> : <div className="panel tint"><p className="body-copy">Preview complete. This run is not linked to a Prolific submission.</p></div>}</>}
+              </>)}
+              {!isReview && step.kind === 'survey' && <SurveyScreen key={step.key} sessionKey={step.key} sessionOrder={sessionOrder} initial={surveyDrafts[step.key] ?? {}} busy={busy} onChange={(answers) => setSurveyDrafts((previous) => ({ ...previous, [step.key]: answers }))} onSubmit={(answers) => handleSurvey(step.key, answers)} />}
+              {!isReview && step.kind === 'comparative' && <ComparativeFeedbackScreen order={exerciseOrder} sessionOrder={sessionOrder} draft={comparativeDraft} busy={busy} onChange={setComparativeDraft} onSubmit={(data) => void commit(() => saveComparativeFeedback(data), () => trackSafe('comparative_feedback_submitted'))} />}
+              {!isReview && step.kind === 'complete' && <><div className="complete-mark"><IconCheck /></div><p className="eyebrow">Journey complete</p><h1>Thank you for exploring with Eudia.</h1><p className="lead">You completed all six experiences and the study feedback. Your responses have been saved.</p>{launchError ? <div className="panel tint"><p className="body-copy">Completion return is blocked because this link is invalid. Reopen the study from Prolific or contact the study team.</p></div> : prolificParticipant ? completionUrl ? <a className="btn completion-link" href={completionUrl} onClick={(event) => void handleCompletionClick(event)} aria-disabled={redirecting}>{redirecting ? 'Returning to Prolific…' : 'Return to Prolific'}</a> : <div className="panel tint"><p className="body-copy">Prolific completion link is not configured yet. Keep this page open and contact the study team for completion instructions.</p></div> : <div className="panel tint"><p className="body-copy">Preview complete. This run is not linked to a Prolific submission.</p></div>}</>}
               {(isReview || step.kind === 'session' || step.kind === 'survey' || step.kind === 'comparative' || step.kind === 'complete') && <div className="actions back-actions">
                 {step.kind !== 'details' && !(isReview && step.kind === 'onboarding' && authUser?.isAdmin) && <button type="button" className="btn ghost" disabled={busy || audioBusy} onClick={goBack}>Back</button>}
                 {isReview && <button type="button" className="btn secondary" onClick={() => setViewOverride(null)}>Return to current step</button>}
@@ -1961,7 +1984,7 @@ export default function App() {
     return <div className="reflection-calendar-panel">
       {dates.length ? <label className="field"><span className="field-label">Calendar date for this reflection</span>
         <select className="select-input" value={selectedDay} disabled={busy} onChange={(event) => {
-          updateSessionDraft(step.key, { day: event.target.value, eventId: '', selectedIds: [], eventReflections: {} });
+          updateSessionDraft(step.key, { day: event.target.value, selectedIds: [], eventReflections: {} });
           setCalendarEditorOpen(false);
         }}>
           {dates.map((day) => <option key={day} value={day}>{dayLabel(day)} · {calendarDates(study)[day].events.length} event{calendarDates(study)[day].events.length === 1 ? '' : 's'}</option>)}
@@ -2032,19 +2055,16 @@ function ReflectionBaseline({ state, draft, update, busy, calendarControls, onCo
   busy: boolean; calendarControls?: React.ReactNode; onComplete: (data: unknown) => void;
 }) {
   const dayKey = selectedReflectionDate(state, 'reflection_baseline', draft);
-  const events = calendarDates(state)[dayKey]?.events ?? [];
-  const eventId = typeof draft.eventId === 'string' ? draft.eventId : '';
+  const calendar = calendarDates(state)[dayKey];
   const reflection = typeof draft.reflection === 'string' ? draft.reflection : '';
-  const selected = events.find((event) => event.id === eventId);
   const day = reflectionDay(dayKey);
   return <>
-    <p className="eyebrow">Reflection · first activity</p>
     <h2>Look back at {day.text}.</h2>
-    <p className="lead">Choose a calendar event. Write any additional reflection about it in your own way.</p>
+    <p className="lead">Look over your calendar, then reflect on the day as a whole.</p>
     {calendarControls}
-    <EventPicker events={events} selectedId={eventId} onSelect={(id) => update({ eventId: id })} label="Which event would you like to write about?" />
-    {selected && <label className="field"><span className="field-label">Your reflection on {selected.title}</span><span className="field-hint">Whatever comes to mind is fine.</span><textarea className="textarea lined" value={reflection} onChange={(event) => update({ reflection: event.target.value })} placeholder="Looking back, I remember…" /></label>}
-    <div className="actions"><button className="btn" disabled={!selected || !reflection.trim() || busy} onClick={() => onComplete({ day: day.key, eventId, eventTitle: selected?.title, reflection: reflection.trim() })}>{busy ? 'Saving…' : 'Finish reflection'}</button></div>
+    {calendar && <CalendarDayGrid dateKey={day.key} events={calendar.events} wakeTime={calendar.wakeTime} bedTime={calendar.bedTime} readOnly heading="Your calendar" onSelectRange={() => {}} onEdit={() => {}} />}
+    <label className="field"><span className="field-label">Reflect on your day overall</span><textarea className="textarea lined" maxLength={12000} value={reflection} onChange={(event) => update({ reflection: event.target.value })} placeholder="Looking back on the day, I remember…" /></label>
+    <div className="actions"><button className="btn" disabled={!calendar || !reflection.trim() || busy} onClick={() => onComplete({ day: day.key, reflection: reflection.trim() })}>{busy ? 'Saving…' : 'Finish reflection'}</button></div>
   </>;
 }
 
@@ -2081,7 +2101,6 @@ function ReflectionActive({ state, draft, update, busy, calendarControls, onComp
     return item && item.domain && item.alignment && item.affectDuring && item.affectNow && item.arousalDuring && item.arousalNow && item.meaning && item.meaningNote?.trim();
   });
   return <>
-    <p className="eyebrow">Reflection · second activity</p>
     <h2>How did {day.text} feel—and what mattered?</h2>
     <p className="lead">Choose one or more moments from {day.text}. For each, notice both its emotional feel and its meaning to you.</p>
     {calendarControls}
@@ -2113,7 +2132,7 @@ function PhilosophyBaseline({ draft, update, busy, onComplete }: {
     const next = [...answers]; next[index] = value; update({ answers: next });
   };
   return <>
-    <p className="eyebrow">Philosophy · first activity</p><h2>Three questions to think with.</h2>
+    <h2>Three questions to think with.</h2>
     <p className="lead">Take a few minutes with each question. There are no right answers.</p>
     {FIXED_PHILOSOPHY_QUESTIONS.map((question, index) => <div className="panel" key={question}><p className="prompt-meta">QUESTION {index + 1} OF 3</p><p className="prompt-title">{question}</p><label className="field" style={{ marginBottom: 0 }}><span className="field-label">Your thoughts</span><textarea className="textarea" value={answers[index] ?? ''} onChange={(event) => setAnswer(index, event.target.value)} placeholder="I think…" /></label></div>)}
     <div className="actions"><button className="btn" disabled={busy || answers.slice(0, 3).some((answer) => !answer.trim())} onClick={() => onComplete({ questions: FIXED_PHILOSOPHY_QUESTIONS, answers: answers.slice(0, 3).map((answer) => answer.trim()) })}>{busy ? 'Saving…' : 'Finish questions'}</button></div>
@@ -2183,7 +2202,7 @@ function PhilosophyActive({ profile, draft, update, busy, skipMode, onComplete }
   };
   const education = selectedId === recommendation?.id ? recommendation.education : selected?.education;
   return <>
-    <p className="eyebrow">Philosophy · second activity</p><h2>A perspective chosen for you—and by you.</h2>
+    <h2>A perspective chosen for you—and by you.</h2>
     <p className="lead">Choose a philosopher. Eudia will introduce one idea, then explore your own life through that perspective.</p>
     {localError && <div className="inline-error" role="alert">{localError}</div>}
     {phase === 'choose' && <>
@@ -2248,7 +2267,6 @@ function ChallengeBaseline({ draft, update, busy, onComplete }: {
   const startedAt = typeof draft.startedAt === 'number' ? draft.startedAt : 0;
   const returnedAt = typeof draft.returnedAt === 'number' ? draft.returnedAt : 0;
   return <>
-    <p className="eyebrow">Five-minute action · first activity</p>
     <h2>Notice your choice point.</h2>
     <p className="lead">Think about what is happening now, the direction you care about, and one small action you choose for yourself.</p>
     {phase === 'prepare' && <>
@@ -2292,7 +2310,7 @@ function ChallengeActive({ state, draft, update, busy, onComplete }: {
     finally { setGenerating(false); }
   };
   return <>
-    <p className="eyebrow">Five-minute action · second activity</p><h2>Make one meaningful move now.</h2>
+    <h2>Make one meaningful move now.</h2>
     <p className="lead">Tell Eudia your goal and what is possible in your current situation. Eudia will shape a challenge you can try in the next five minutes.</p>
     {localError && <div className="inline-error" role="alert">{localError}</div>}
     {phase === 'prepare' && <>

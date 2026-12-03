@@ -8,7 +8,23 @@ const {
   mergeSkippedOnboarding, materializeOnboardingProgress, completedOnboarding,
   validateOnboardingProgressStage, parseGapInsights, parseImportanceOrder,
   parseEditedGaps, parseValuesAlignment, parseQuadrantActions,
+  validateBaselineReflection,
 } = require('../lib/studyState.js');
+
+test('baseline reflection accepts a day-level response without an event choice', () => {
+  const ids = new Set(['calendar-event-1']);
+  assert.doesNotThrow(() => validateBaselineReflection({
+    day: '2026-11-27', reflection: 'I spent the day with friends and felt rested.',
+  }, ids));
+  assert.doesNotThrow(() => validateBaselineReflection({
+    day: '2026-11-27', eventId: 'calendar-event-1', reflection: 'An older response.',
+  }, ids));
+  assert.throws(() => validateBaselineReflection({ reflection: '  ' }, ids),
+    /Reflect on your day/);
+  assert.throws(() => validateBaselineReflection({
+    eventId: 'other-day', reflection: 'An older response.',
+  }, ids), /Choose an event/);
+});
 
 const domains = {
   'Work & Learning': 'Meaningful work',
