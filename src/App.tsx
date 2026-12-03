@@ -115,6 +115,35 @@ function comparisonOptionLabel(exercise: ExerciseKind, condition: 'baseline' | '
 }
 
 type OnboardingStage = 'intro' | 'imagery' | 'essay' | 'domains' | 'current_self' | 'current_self_domains' | 'quadrant_gap' | 'quadrant_actions';
+type AdminSessionPhase = 'during' | 'alignment' | 'now' | 'chat' | 'choose' | 'education' | 'prepare' | 'proposal' | 'doing' | 'checkin';
+const ADMIN_ONBOARDING_STAGES: Array<{ stage: OnboardingStage; label: string }> = [
+  { stage: 'intro', label: 'Welcome' },
+  { stage: 'imagery', label: 'Imagine' },
+  { stage: 'essay', label: 'Best self · write' },
+  { stage: 'domains', label: 'Best self · areas' },
+  { stage: 'current_self', label: 'Current self · write' },
+  { stage: 'current_self_domains', label: 'Current self · areas' },
+  { stage: 'quadrant_gap', label: 'Values map' },
+  { stage: 'quadrant_actions', label: 'Actions' },
+];
+const ADMIN_SESSION_PHASES: Partial<Record<SessionKey, Array<{ phase: AdminSessionPhase; label: string }>>> = {
+  reflection_active: [
+    { phase: 'during', label: 'Rate events' }, { phase: 'alignment', label: 'Meaning' },
+    { phase: 'now', label: 'Rate again' }, { phase: 'chat', label: 'Conversation' },
+  ],
+  philosophy_active: [
+    { phase: 'choose', label: 'Choose' }, { phase: 'education', label: 'Learn' },
+    { phase: 'chat', label: 'Conversation' },
+  ],
+  challenge_baseline: [
+    { phase: 'prepare', label: 'Choose' }, { phase: 'doing', label: 'Five minutes' },
+    { phase: 'checkin', label: 'Outcome' },
+  ],
+  challenge_active: [
+    { phase: 'prepare', label: 'Describe' }, { phase: 'proposal', label: 'Suggestion' },
+    { phase: 'doing', label: 'Five minutes' }, { phase: 'checkin', label: 'Outcome' },
+  ],
+};
 type MainStep =
   | { kind: 'details' }
   | { kind: 'onboarding' }
@@ -123,7 +152,10 @@ type MainStep =
   | { kind: 'survey'; key: SessionKey; index: number }
   | { kind: 'comparative' }
   | { kind: 'complete' };
-type ViewOverride = { step: MainStep; review: boolean; editing?: boolean };
+type ViewOverride = { step: MainStep; review: boolean; editing?: boolean; preview?: {
+  onboardingStage?: OnboardingStage; imageryReady?: boolean; calendarStage?: CalendarStage;
+  sessionPhase?: AdminSessionPhase; openedAt?: number;
+} };
 type OnboardingDraft = {
   essay: string;
   domains: DomainSummaries;
@@ -403,6 +435,62 @@ function firstUnsavedCalendarDate(state: StudyState): string {
     date.setDate(date.getDate() - 1);
   }
   return yesterdayDateKey();
+}
+
+function adminSampleStudy(state: StudyState): { state: StudyState; day: string } {
+  const day = firstUnsavedCalendarDate(state);
+  const sampleEvent = (id: string, title: string, start: string, end: string): CalendarEvent => ({
+    id: `admin-preview-${id}`, title, dateKey: day,
+    start: calendarLocalDateTime(day, start).toISOString(),
+    end: calendarLocalDateTime(day, end).toISOString(),
+  });
+  const profile = state.onboarding ?? { bestPossibleSelf: { writeup: '', domains: emptyDomains() } };
+  return {
+    day,
+    state: { ...state, onboarding: { ...profile, calendarByDate: {
+      ...profile.calendarByDate,
+      [day]: { savedAt: '', wakeTime: '08:00', bedTime: '22:00', events: [
+        sampleEvent('morning', 'Morning planning', '09:00', '09:30'),
+        sampleEvent('lunch', 'Lunch with a friend', '12:00', '13:00'),
+        sampleEvent('walk', 'Evening walk', '18:00', '18:30'),
+      ] },
+    } } },
+  };
+}
+
+function adminSampleSessionDraft(key: SessionKey, phase: AdminSessionPhase | undefined,
+  sample: ReturnType<typeof adminSampleStudy>, openedAt: number): Record<string, unknown> {
+  if (key === 'reflection_baseline') return { day: sample.day };
+  if (key === 'reflection_active') {
+    const events = calendarDates(sample.state)[sample.day]?.events ?? [];
+    const progressed = phase === 'alignment' || phase === 'now' || phase === 'chat';
+    const eventReflections = Object.fromEntries(events.map((event) => [event.id, {
+      ...(progressed ? { affectDuring: 4, arousalDuring: 3 } : {}),
+      ...(phase === 'now' || phase === 'chat' ? { alignment: 4 } : {}),
+      ...(phase === 'chat' ? { affectNow: 4, arousalNow: 3 } : {}),
+    }]));
+    return { day: sample.day, phase: phase ?? 'during', eventReflections,
+      ...(phase === 'chat' ? { messages: [{ role: 'assistant', content: 'Looking back at these moments, what feels meaningful to you?' }] } : {}),
+    };
+  }
+  if (key === 'philosophy_active') return {
+    phase: phase ?? 'choose',
+    ...(phase === 'education' || phase === 'chat' ? { philosopherId: getPhilosophers()[0]?.id ?? 'aristotle' } : {}),
+    ...(phase === 'chat' ? { messages: [{ role: 'assistant', content: 'What does a good choice look like in your situation?' }] } : {}),
+  };
+  if (key === 'challenge_baseline' || key === 'challenge_active') {
+    const action = 'Write the first sentence of a kind reply.';
+    const draft: Record<string, unknown> = {
+      goal: 'Respond with care', situation: 'I need to answer a difficult message.', action,
+      phase: phase ?? 'prepare', startedAt: openedAt - 120000, returnedAt: openedAt,
+    };
+    if (key === 'challenge_active' && phase !== 'prepare') draft.proposal = {
+      title: 'Begin with care', action, why: 'A small opening can help you move toward the way you want to respond.',
+      durationMinutes: 5,
+    } satisfies GeneratedChallenge;
+    return draft;
+  }
+  return {};
 }
 
 function selectedReflectionDate(state: StudyState, key: SessionKey, draft: Record<string, unknown>): string {
@@ -758,7 +846,7 @@ function ComparativeFeedbackScreen({ order, sessionOrder, draft, busy, onChange,
 }
 
 function SessionContent({
-  sessionKey, state, draft, update, busy, editingBaseline, editingCalendar, calendarControls,
+  sessionKey, state, draft, update, busy, preview = false, editingBaseline, editingCalendar, calendarControls,
   reflectionRecovery, onConfirmReflection, onComplete,
 }: {
   sessionKey: SessionKey;
@@ -766,6 +854,7 @@ function SessionContent({
   draft: Record<string, unknown>;
   update: (patch: Record<string, unknown>) => void;
   busy: boolean;
+  preview?: boolean;
   editingBaseline?: boolean;
   editingCalendar?: boolean;
   calendarControls?: React.ReactNode;
@@ -777,7 +866,7 @@ function SessionContent({
     case 'reflection_baseline': return <ReflectionBaseline state={state} draft={draft} update={update} busy={busy} editing={editingBaseline} editingCalendar={editingCalendar} calendarControls={calendarControls} onComplete={onComplete} />;
     case 'reflection_active': return <ReflectionActive state={state} draft={draft} update={update} busy={busy} recoveryControl={reflectionRecovery} onConfirm={onConfirmReflection!} onComplete={onComplete} />;
     case 'philosophy_baseline': return <PhilosophyBaseline draft={draft} update={update} busy={busy} onComplete={onComplete} />;
-    case 'philosophy_active': return <PhilosophyActive profile={state.onboarding!} draft={draft} update={update} busy={busy} onComplete={onComplete} />;
+    case 'philosophy_active': return <PhilosophyActive profile={state.onboarding ?? { bestPossibleSelf: { writeup: '', domains: emptyDomains() } }} draft={draft} update={update} busy={busy} preview={preview} onComplete={onComplete} />;
     case 'challenge_baseline': return <ChallengeBaseline draft={draft} update={update} busy={busy} onComplete={onComplete} />;
     case 'challenge_active': return <ChallengeActive state={state} draft={draft} update={update} busy={busy} onComplete={onComplete} />;
   }
@@ -1075,16 +1164,20 @@ export default function App() {
     const id = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(id);
   }, []);
+  const adminPreview = authUser?.isAdmin === true && !!viewOverride?.preview;
   useEffect(() => {
-    if (!study) return;
+    if (!study || adminPreview) return;
     const onVisibility = () => trackSafe('visibility_changed', { visibility: document.visibilityState === 'hidden' ? 'hidden' : 'visible' });
     document.addEventListener('visibilitychange', onVisibility);
     return () => document.removeEventListener('visibilitychange', onVisibility);
-  }, [!!study]);
+  }, [!!study, adminPreview]);
 
   const progressStep = useMemo(() => study ? deriveStep(study, authUser?.isAdmin === true) : { kind: 'details' } as MainStep, [study, authUser?.isAdmin]);
   const step = viewOverride?.step ?? progressStep;
   const isReview = viewOverride?.review === true;
+  const visibleOnboardingStage = viewOverride?.preview?.onboardingStage ?? onboardingStage;
+  const visibleCalendarStage = viewOverride?.preview?.calendarStage ?? calendarStage;
+  const samplePreview = useMemo(() => study ? adminSampleStudy(study) : null, [study]);
   const editingBaseline = viewOverride?.editing === true && step.kind === 'session' && step.key === 'reflection_baseline';
   const bestForGap = study?.onboardingDraft?.bestPossibleSelf ?? study?.onboarding?.bestPossibleSelf;
   const currentForGap = study?.onboardingDraft?.currentSelf ?? study?.onboarding?.currentSelf;
@@ -1094,7 +1187,7 @@ export default function App() {
   const gapContextRef = useRef(gapContext);
   gapContextRef.current = gapContext;
   useEffect(() => {
-    if (loading || step.kind !== 'onboarding' || onboardingStage !== 'quadrant_gap' || isReview || !gapSourceKey) return;
+    if (loading || adminPreview || step.kind !== 'onboarding' || onboardingStage !== 'quadrant_gap' || isReview || !gapSourceKey) return;
     const ratings = onboarding.quadrantGap?.alignment;
     const allRated = DOMAINS.every((domain) => Number.isInteger(ratings?.[domain]) &&
       ratings![domain] >= 1 && ratings![domain] <= 5);
@@ -1137,9 +1230,9 @@ export default function App() {
         gapSuggestionAttempted.current = '';
       }
     };
-  }, [loading, step.kind, onboardingStage, isReview, gapSourceKey]);
+  }, [loading, adminPreview, step.kind, onboardingStage, isReview, gapSourceKey]);
   const refreshGapSuggestions = () => {
-    if (!gapSourceKey || gapSuggesting || busy) return;
+    if (adminPreview || !gapSourceKey || gapSuggesting || busy) return;
     const context = gapContext;
     const startedAt = performance.now();
     gapSuggestionAttempted.current = gapSourceKey;
@@ -1176,7 +1269,7 @@ export default function App() {
   const actionsContextRef = useRef(actionsContext);
   actionsContextRef.current = actionsContext;
   useEffect(() => {
-    if (loading || step.kind !== 'onboarding' || onboardingStage !== 'quadrant_actions' ||
+    if (loading || adminPreview || step.kind !== 'onboarding' || onboardingStage !== 'quadrant_actions' ||
       isReview || !actionsSourceKey ||
       onboarding.quadrantGap?.actions?.modelPredict?.length === 5 ||
       (onboarding.quadrantGap?.actions?.userInput?.length === 5 &&
@@ -1209,9 +1302,9 @@ export default function App() {
         actionsSuggestionAttempted.current = '';
       }
     };
-  }, [loading, step.kind, onboardingStage, isReview, actionsSourceKey]);
+  }, [loading, adminPreview, step.kind, onboardingStage, isReview, actionsSourceKey]);
   const retryActionSuggestions = () => {
-    if (!actionsSourceKey || actionsSuggesting || busy) return;
+    if (adminPreview || !actionsSourceKey || actionsSuggesting || busy) return;
     const context = actionsContext;
     const startedAt = performance.now();
     actionsSuggestionAttempted.current = actionsSourceKey;
@@ -1230,8 +1323,11 @@ export default function App() {
       trackAi('suggest_aligned_actions', 'error', startedAt);
     }).finally(() => setActionsSuggesting(false));
   };
-  const calendarDay = targetDay;
-  const savedCalendarDay = study ? calendarDates(study)[calendarDay] : undefined;
+  const calendarDay = adminPreview && step.kind === 'calendar' && visibleCalendarStage === 'plan'
+    ? samplePreview?.day ?? targetDay : targetDay;
+  const calendarSourceStudy = adminPreview && step.kind === 'calendar' && visibleCalendarStage === 'plan'
+    ? samplePreview?.state ?? study : study;
+  const savedCalendarDay = calendarSourceStudy ? calendarDates(calendarSourceStudy)[calendarDay] : undefined;
   const calendarTimes = calendarTimeDrafts[calendarDay] ?? {
     wakeTime: savedCalendarDay?.wakeTime ?? '',
     bedTime: savedCalendarDay?.bedTime ?? '',
@@ -1244,30 +1340,34 @@ export default function App() {
       }), [field]: value,
     } }));
   };
-  const calendarDraft = calendarDrafts[calendarDay] ?? (study ? calendarDates(study)[calendarDay]?.events : undefined) ?? [];
+  const calendarDraft = calendarDrafts[calendarDay] ?? savedCalendarDay?.events ?? [];
   const setCalendarDraft = (value: CalendarEvent[] | ((prior: CalendarEvent[]) => CalendarEvent[])) => {
     setCalendarDrafts((previous) => {
-      const prior = previous[calendarDay] ?? (study ? calendarDates(study)[calendarDay]?.events : undefined) ?? [];
+      const prior = previous[calendarDay] ?? savedCalendarDay?.events ?? [];
       return { ...previous, [calendarDay]: typeof value === 'function' ? value(prior) : value };
     });
   };
   useEffect(() => {
     window.scrollTo({ top: 0, behavior: 'smooth' });
-  }, [step.kind, step.kind === 'session' || step.kind === 'survey' ? step.key : '', onboardingStage]);
+  }, [step.kind, step.kind === 'session' || step.kind === 'survey' ? step.key : '', visibleOnboardingStage, visibleCalendarStage]);
+  useEffect(() => {
+    if (adminPreview) document.getElementById('main')?.focus();
+  }, [adminPreview, step.kind, step.kind === 'session' || step.kind === 'survey' ? step.key : '', visibleOnboardingStage, visibleCalendarStage]);
   useEffect(() => {
     setCalendarEditorOpen(false);
   }, [step.kind, step.kind === 'session' || step.kind === 'survey' ? step.key : '']);
   useEffect(() => {
-    if (!study) return;
+    if (!study || adminPreview) return;
     const screen = step.kind === 'onboarding' ? (`onboarding_${onboardingStage}` as const) : step.kind;
     const signature = `${authUser?.uid ?? ''}:${screen}:${step.kind === 'session' || step.kind === 'survey' ? step.key : ''}:${isReview ? 'review' : 'current'}`;
     if (lastTrackedStep.current === signature) return;
     lastTrackedStep.current = signature;
     trackSafe('study_screen_view', { screen, ...(step.kind === 'session' || step.kind === 'survey' ? { sessionKey: step.key } : {}) });
     if (step.kind === 'session' && !isReview) trackSafe('activity_started', { sessionKey: step.key });
-  }, [study, authUser?.uid, step.kind, step.kind === 'session' || step.kind === 'survey' ? step.key : '', onboardingStage, isReview]);
+  }, [study, authUser?.uid, adminPreview, step.kind, step.kind === 'session' || step.kind === 'survey' ? step.key : '', onboardingStage, isReview]);
 
   const commit = async (operation: () => Promise<StudyState>, onSaved?: () => void) => {
+    if (adminPreview) return;
     setError('');
     setBusy(true);
     try {
@@ -1289,7 +1389,7 @@ export default function App() {
     stage: OnboardingStage,
     data: Omit<Parameters<typeof saveOnboardingProgress>[0], 'stage'> = {},
   ) => {
-    if (busy) return;
+    if (busy || adminPreview) return;
     setBusy(true);
     setError('');
     try {
@@ -1303,6 +1403,7 @@ export default function App() {
   };
 
   const handleCategorize = async () => {
+    if (adminPreview) return;
     const essay = onboarding.essay.trim();
     if (!essay) return;
     setBusy(true);
@@ -1361,6 +1462,7 @@ export default function App() {
   };
 
   const handleCategorizeCurrentSelf = async () => {
+    if (adminPreview) return;
     const essay = onboarding.currentSelf?.essay.trim() ?? '';
     if (!essay) return;
     setBusy(true);
@@ -1742,11 +1844,13 @@ export default function App() {
   };
 
   const handleSurvey = (key: SessionKey, answers: SurveyAnswers) => {
+    if (adminPreview) return;
     setSurveyDrafts((previous) => ({ ...previous, [key]: answers }));
     void commit(() => saveSurvey(key, answers), () => trackSafe('survey_submitted', { sessionKey: key }));
   };
 
   const completeSession = (key: SessionKey, data: unknown) => {
+    if (adminPreview) return;
     if (editingBaseline && key === 'reflection_baseline') {
       const next = data as { day: string; reflection: string };
       const previousDay = asRecord(study?.sessions.reflection_baseline?.data).day;
@@ -1813,6 +1917,15 @@ export default function App() {
     }
     setViewOverride({ step: target, review });
   };
+  const openAdminPreview = (target: MainStep, preview: NonNullable<ViewOverride['preview']> = {}) => {
+    if (!authUser?.isAdmin || !study || busy || audioBusy) return;
+    setError('');
+    setBaselineEditSaved(false);
+    setCalendarEditSaved(false);
+    setEditingSavedCalendar(false);
+    setCalendarEditorOpen(false);
+    setViewOverride({ step: target, review: false, preview: { ...preview, openedAt: Date.now() } });
+  };
   const goBack = () => {
     if (busy || audioBusy || !study) return;
     if (editingBaseline) {
@@ -1839,7 +1952,7 @@ export default function App() {
   const exerciseOrder = study?.protocol?.exerciseOrder ?? (['reflection', 'philosophy', 'challenge'] as ExerciseKind[]);
   const completedSessions = study ? sessionOrder.filter((key) => sessionCompleteForProgress(key, study.sessions[key])).length : 0;
   const progress = progressStep.kind === 'complete' ? 100 : progressStep.kind === 'comparative' ? 96 : progressStep.kind === 'details' ? 1 : progressStep.kind === 'onboarding' ? 4 : progressStep.kind === 'calendar' ? 15 : 20 + (completedSessions / 6) * 75;
-  const progressTitle = isReview ? 'Reviewing saved responses' : step.kind === 'details' ? 'Participant details' : step.kind === 'onboarding' ? 'Getting to know you' : step.kind === 'calendar' ? 'Calendar date' : step.kind === 'comparative' ? 'Final comparison' : step.kind === 'complete' ? 'All complete' : `Exercise ${sessionVersion(step.key, sessionOrder).exerciseNumber} · Version ${sessionVersion(step.key, sessionOrder).versionNumber} of 2`;
+  const progressTitle = adminPreview ? 'Admin screen preview' : isReview ? 'Reviewing saved responses' : step.kind === 'details' ? 'Participant details' : step.kind === 'onboarding' ? 'Getting to know you' : step.kind === 'calendar' ? 'Calendar date' : step.kind === 'comparative' ? 'Final comparison' : step.kind === 'complete' ? 'All complete' : `Exercise ${sessionVersion(step.key, sessionOrder).exerciseNumber} · Version ${sessionVersion(step.key, sessionOrder).versionNumber} of 2`;
   const launchError = authUser?.isAdmin ? '' : launch && 'error' in launch && typeof launch.error === 'string' ? launch.error : '';
   const storedLaunch = study?.launchContext;
   const paidRun = storedLaunch?.source === 'prolific' && /^[a-f0-9]{24}$/i.test(storedLaunch.prolificPid ?? '');
@@ -2016,6 +2129,63 @@ export default function App() {
     return <div className="app-shell loading-wrap"><div className="card loading-card"><h2>We couldn’t open your study.</h2><button className="btn" onClick={() => void reload()}>Try again</button></div></div>;
   }
 
+  const pathButton = (label: string, description: string, target: MainStep,
+    preview: NonNullable<ViewOverride['preview']> = {}) => {
+    const active = step.kind === target.kind &&
+      (!('key' in target) || ('key' in step && step.key === target.key)) &&
+      (target.kind !== 'onboarding' || visibleOnboardingStage === preview.onboardingStage) &&
+      (target.kind !== 'onboarding' || preview.onboardingStage !== 'imagery' ||
+        !!viewOverride?.preview?.imageryReady === !!preview.imageryReady) &&
+      (target.kind !== 'calendar' || visibleCalendarStage === preview.calendarStage) &&
+      (target.kind !== 'session' || preview.sessionPhase === (viewOverride?.preview?.sessionPhase ??
+        (typeof sessionDrafts[target.key]?.phase === 'string' ? sessionDrafts[target.key].phase : ADMIN_SESSION_PHASES[target.key]?.[0]?.phase)));
+    return <button type="button" key={description} className={`path-chip${active ? ' active' : ''}`}
+      aria-label={description} aria-current={active ? 'step' : undefined}
+      disabled={busy || audioBusy} onClick={() => openAdminPreview(target, preview)}>{label}</button>;
+  };
+  const renderAdminPath = () => <ul className="side-list admin-path-list">
+    <li className={step.kind === 'details' || step.kind === 'onboarding' || step.kind === 'calendar' ? 'current' : 'done'}>
+      <span className="side-dot">{availableCalendarDates(study).length || study.calendarSkippedAt ? '✓' : '1'}</span>
+      <span className="side-item-copy"><strong>Onboarding</strong><span className="path-chips">
+        {pathButton('Details', 'Participant details', { kind: 'details' })}
+        {ADMIN_ONBOARDING_STAGES.flatMap(({ stage, label }) => [
+          pathButton(label, `Onboarding: ${label}`, { kind: 'onboarding' }, { onboardingStage: stage }),
+          ...(stage === 'imagery' ? [pathButton('Imagine · ready', 'Onboarding: Imagine timer complete', { kind: 'onboarding' }, { onboardingStage: 'imagery', imageryReady: true })] : []),
+        ])}
+        {pathButton('Calendar setup', 'Calendar date and times', { kind: 'calendar' }, { calendarStage: 'setup' })}
+        {pathButton('Calendar day', 'Calendar day plan', { kind: 'calendar' }, { calendarStage: 'plan' })}
+      </span></span>
+    </li>
+    {exerciseOrder.map((exercise, index) => {
+      const keys = sessionsForExercise(exercise, sessionOrder);
+      const done = !!study.sessions[keys[keys.length - 1]]?.surveySubmittedAt;
+      return <li key={exercise} className={done ? 'done' : currentGroup === index ? 'current' : ''}>
+        <span className="side-dot">{done ? '✓' : index + 2}</span>
+        <span className="side-item-copy"><strong>Eudaimonic Exercise {index + 1}</strong><span className="path-chips">
+          {keys.flatMap((key, versionIndex) => {
+            const session = { kind: 'session', key, index: sessionOrder.indexOf(key) } as const;
+            const survey = { kind: 'survey', key, index: sessionOrder.indexOf(key) } as const;
+            const phases = ADMIN_SESSION_PHASES[key] ?? [];
+            const version = `V${versionIndex + 1}`;
+            return [
+              pathButton(version, `Exercise ${index + 1} version ${versionIndex + 1}: ${SESSION_LABELS[key]}${phases.length ? ` · ${phases[0].label}` : ''}`, session,
+                phases.length ? { sessionPhase: phases[0].phase } : {}),
+              ...phases.slice(1).map(({ phase, label }) => pathButton(`${version} · ${label}`,
+                `Exercise ${index + 1} version ${versionIndex + 1}: ${label}`, session, { sessionPhase: phase })),
+              pathButton(`${version} check-in`, `Exercise ${index + 1} version ${versionIndex + 1} check-in`, survey),
+            ];
+          })}
+        </span></span>
+      </li>;
+    })}
+    <li className={step.kind === 'complete' ? 'done' : step.kind === 'comparative' ? 'current' : ''}>
+      <span className="side-dot">{step.kind === 'complete' ? '✓' : '5'}</span>
+      <span className="side-item-copy"><strong>Comparative feedback</strong><span className="path-chips">
+        {pathButton('Compare versions', 'Comparative feedback', { kind: 'comparative' })}
+      </span></span>
+    </li>
+  </ul>;
+
   return (
     <div className="app-shell">
       <header className="topbar">
@@ -2039,37 +2209,41 @@ export default function App() {
           <div className="progress-track"><div className="progress-fill" style={{ width: `${progress}%` }} /></div>
           <span className="progress-count">{completedSessions} / 6 done</span>
         </div>
+        {authUser.isAdmin && <details className="card side-card admin-mobile-path"><summary>Jump to a screen</summary>{renderAdminPath()}</details>}
         <div className="content-layout">
-          <main id="main" className="content-main">
+          <main id="main" className="content-main" tabIndex={-1}>
             <div className="card main-card">
               {error && <div className="inline-error" role="alert">{error}</div>}
+              {adminPreview && <div className="admin-preview-note" role="status"><strong>Read-only admin preview</strong><p>Inspect this screen without changing saved progress. Later exercise stages use example responses and events.</p><button type="button" className="btn secondary small" onClick={() => setViewOverride(null)}>Return to current step</button></div>}
               {isReview && <SavedStepReview step={step} state={study} onEditBaseline={study.comparativeFeedback?.submittedAt || study.sessions.reflection_baseline?.skippedAt ? undefined : startEditingBaseline} baselineEditSaved={baselineEditSaved} />}
+              <fieldset className="admin-preview-fields" disabled={adminPreview}>
               {!isReview && step.kind === 'details' && renderDetails()}
               {!isReview && step.kind === 'onboarding' && renderOnboarding()}
               {!isReview && step.kind === 'calendar' && renderCalendar()}
               {!isReview && step.kind === 'session' && (<>
                 <p className="eyebrow">{sessionVersionLabel(step.key, sessionOrder)}</p>
-                {step.key === 'reflection_active' && study.sessions.reflection_baseline?.completedAt && <button type="button" className="btn ghost small version-review-button" onClick={() => navigateToStep({ kind: 'session', key: 'reflection_baseline', index: sessionOrder.indexOf('reflection_baseline') })}>Review or edit Version {sessionVersion('reflection_baseline', sessionOrder).versionNumber}</button>}
-                <SessionContent key={step.key} sessionKey={step.key} state={study} draft={sessionDrafts[step.key] ?? {}} update={(patch) => updateSessionDraft(step.key, patch)} busy={busy} editingBaseline={editingBaseline} editingCalendar={editingSavedCalendar && calendarEditorOpen} calendarControls={step.key === 'reflection_baseline' ? renderReflectionCalendarPicker() : undefined} reflectionRecovery={step.key === 'reflection_active' ? renderActiveCalendarRecovery() : undefined} onConfirmReflection={async (checkpoint) => { setStudy(await saveReflectionActiveDraft(checkpoint)); }} onComplete={(data) => completeSession(step.key, data)} />
+                {!adminPreview && step.key === 'reflection_active' && study.sessions.reflection_baseline?.completedAt && <button type="button" className="btn ghost small version-review-button" onClick={() => navigateToStep({ kind: 'session', key: 'reflection_baseline', index: sessionOrder.indexOf('reflection_baseline') })}>Review or edit Version {sessionVersion('reflection_baseline', sessionOrder).versionNumber}</button>}
+                <SessionContent key={`${step.key}:${adminPreview ? `preview:${viewOverride?.preview?.sessionPhase ?? 'start'}` : 'live'}`} sessionKey={step.key} state={adminPreview ? samplePreview!.state : study} draft={adminPreview ? adminSampleSessionDraft(step.key, viewOverride?.preview?.sessionPhase, samplePreview!, viewOverride?.preview?.openedAt ?? Date.now()) : sessionDrafts[step.key] ?? {}} update={(patch) => updateSessionDraft(step.key, patch)} busy={busy || adminPreview} preview={adminPreview} editingBaseline={editingBaseline} editingCalendar={editingSavedCalendar && calendarEditorOpen} calendarControls={!adminPreview && step.key === 'reflection_baseline' ? renderReflectionCalendarPicker() : undefined} reflectionRecovery={!adminPreview && step.key === 'reflection_active' ? renderActiveCalendarRecovery() : undefined} onConfirmReflection={async (checkpoint) => { if (!adminPreview) setStudy(await saveReflectionActiveDraft(checkpoint)); }} onComplete={(data) => completeSession(step.key, data)} />
               </>)}
-              {!isReview && step.kind === 'survey' && <SurveyScreen key={step.key} sessionKey={step.key} sessionOrder={sessionOrder} initial={surveyDrafts[step.key] ?? {}} busy={busy} onChange={(answers) => setSurveyDrafts((previous) => ({ ...previous, [step.key]: answers }))} onSubmit={(answers) => handleSurvey(step.key, answers)} />}
-              {!isReview && step.kind === 'comparative' && <ComparativeFeedbackScreen order={exerciseOrder} sessionOrder={sessionOrder} draft={comparativeDraft} busy={busy} onChange={setComparativeDraft} onSubmit={(data) => void commit(() => saveComparativeFeedback(data), () => trackSafe('comparative_feedback_submitted'))} />}
+              {!isReview && step.kind === 'survey' && <SurveyScreen key={`${step.key}:${adminPreview ? 'preview' : 'live'}`} sessionKey={step.key} sessionOrder={sessionOrder} initial={adminPreview ? {} : surveyDrafts[step.key] ?? {}} busy={busy || adminPreview} onChange={(answers) => setSurveyDrafts((previous) => ({ ...previous, [step.key]: answers }))} onSubmit={(answers) => handleSurvey(step.key, answers)} />}
+              {!isReview && step.kind === 'comparative' && <ComparativeFeedbackScreen order={exerciseOrder} sessionOrder={sessionOrder} draft={adminPreview ? emptyComparativeDraft() : comparativeDraft} busy={busy || adminPreview} onChange={setComparativeDraft} onSubmit={(data) => void commit(() => saveComparativeFeedback(data), () => trackSafe('comparative_feedback_submitted'))} />}
               {!isReview && step.kind === 'complete' && <><div className="complete-mark"><IconCheck /></div><p className="eyebrow">Journey complete</p><h1>Thank you for exploring with Eudia.</h1><p className="lead">You completed all six experiences and the study feedback. Your responses have been saved.</p>{launchError ? <div className="panel tint"><p className="body-copy">Completion return is blocked because this link is invalid. Reopen the study from Prolific or contact the study team.</p></div> : prolificParticipant ? completionUrl ? <a className="btn completion-link" href={completionUrl} onClick={(event) => void handleCompletionClick(event)} aria-disabled={redirecting}>{redirecting ? 'Returning to Prolific…' : 'Return to Prolific'}</a> : <div className="panel tint"><p className="body-copy">Prolific completion link is not configured yet. Keep this page open and contact the study team for completion instructions.</p></div> : <div className="panel tint"><p className="body-copy">Preview complete. This run is not linked to a Prolific submission.</p></div>}</>}
-              {(isReview || step.kind === 'session' || step.kind === 'survey' || step.kind === 'comparative' || step.kind === 'complete') && <div className="actions back-actions">
+              </fieldset>
+              {!adminPreview && (isReview || step.kind === 'session' || step.kind === 'survey' || step.kind === 'comparative' || step.kind === 'complete') && <div className="actions back-actions">
                 {step.kind !== 'details' && !(isReview && step.kind === 'onboarding' && authUser?.isAdmin) && <button type="button" className="btn ghost" disabled={busy || audioBusy} onClick={goBack}>{editingBaseline ? 'Cancel editing' : 'Back'}</button>}
                 {(isReview || editingBaseline) && <button type="button" className="btn secondary" onClick={() => { if (editingSavedCalendar) closeSavedCalendarEditor(); setCalendarEditSaved(false); setBaselineEditSaved(false); setViewOverride(null); }}>Return to current step</button>}
               </div>}
             </div>
           </main>
           <aside className="content-side" aria-label="Study overview">
-            <div className="card side-card"><p className="side-title">Your path</p><ul className="side-list">
+            <div className="card side-card"><p className="side-title">Your path</p>{authUser.isAdmin ? renderAdminPath() : <ul className="side-list">
               <li className={step.kind === 'details' || step.kind === 'onboarding' || step.kind === 'calendar' ? 'current' : 'done'}><span className="side-dot">{availableCalendarDates(study).length || study.calendarSkippedAt ? '✓' : '1'}</span><span className="side-item-copy"><strong>Onboarding</strong></span></li>
               {exerciseOrder.map((exercise, index) => {
                 const done = !!study.sessions[sessionOrder[index * 2 + 1]]?.surveySubmittedAt;
                 return <li key={exercise} className={done ? 'done' : currentGroup === index ? 'current' : ''}><span className="side-dot">{done ? '✓' : index + 2}</span><span className="side-item-copy"><strong>Eudaimonic Exercise {index + 1}</strong></span></li>;
               })}
               <li className={step.kind === 'complete' ? 'done' : step.kind === 'comparative' ? 'current' : ''}><span className="side-dot">{step.kind === 'complete' ? '✓' : '5'}</span><span className="side-item-copy"><strong>Comparative feedback</strong></span></li>
-            </ul></div>
+            </ul>}</div>
             <div className="card side-card eudia-side"><img src={avatarUrl} alt="" /><p>Take your time. Log in again to continue your saved progress.</p></div>
           </aside>
         </div>
@@ -2107,8 +2281,26 @@ export default function App() {
   }
 
   function renderOnboarding() {
-    const remaining = onboarding.imageryEndsAt ? Math.max(0, Math.min(60, Math.ceil((onboarding.imageryEndsAt - now) / 1000))) : 60;
-    switch (onboardingStage) {
+    const savedProfile = adminPreview ? study?.onboarding : undefined;
+    const baseOnboarding = savedProfile ? {
+      ...onboarding,
+      essay: onboarding.essay || savedProfile.bestPossibleSelf.writeup,
+      domains: Object.fromEntries(DOMAINS.map((domain) => [domain,
+        onboarding.domains[domain] || savedProfile.bestPossibleSelf.domains[domain] || '',
+      ])) as DomainSummaries,
+      currentSelf: {
+        essay: onboarding.currentSelf?.essay || savedProfile.currentSelf?.writeup || '',
+        domains: Object.fromEntries(DOMAINS.map((domain) => [domain,
+          onboarding.currentSelf?.domains[domain] || savedProfile.currentSelf?.domains[domain] || '',
+        ])) as DomainSummaries,
+      },
+    } : onboarding;
+    const screenOnboarding = adminPreview && visibleOnboardingStage === 'imagery' ? {
+      ...baseOnboarding,
+      imageryEndsAt: viewOverride?.preview?.imageryReady ? (viewOverride.preview.openedAt ?? Date.now()) - 60000 : null,
+    } : baseOnboarding;
+    const remaining = screenOnboarding.imageryEndsAt ? Math.max(0, Math.min(60, Math.ceil((screenOnboarding.imageryEndsAt - now) / 1000))) : 60;
+    switch (visibleOnboardingStage) {
       case 'intro': return <>
         <p className="eyebrow">Welcome to Eudia</p>
         <h1>Imagine the life you want to grow into.</h1>
@@ -2123,10 +2315,10 @@ export default function App() {
         <p className="lead">Picture a life that has gone as well as it reasonably could. Think about work and learning, enjoyment, relationships, growth, and well-being.</p>
         <div className="timer-card">
           <div className="timer-ring" style={{ '--timer-progress': `${((60 - remaining) / 60) * 100}%` } as React.CSSProperties}><div className="timer-ring-inner">{minutesAndSeconds(remaining)}</div></div>
-          <div className="timer-copy"><strong>{onboarding.imageryEndsAt ? remaining ? 'Imagine the details' : 'Ready when you are' : 'One quiet minute'}</strong><p>What are you doing? Who is around you? What feels meaningful?</p></div>
+          <div className="timer-copy"><strong>{screenOnboarding.imageryEndsAt ? remaining ? 'Imagine the details' : 'Ready when you are' : 'One quiet minute'}</strong><p>What are you doing? Who is around you? What feels meaningful?</p></div>
         </div>
         <div className="actions">
-          {!onboarding.imageryEndsAt ? <button className="btn" disabled={busy} onClick={() => { const started = Date.now(); setNow(started); setOnboarding((previous) => ({ ...previous, imageryEndsAt: started + 60000 })); }}>Start one-minute reflection</button> : <button className="btn" disabled={remaining > 0 || busy} onClick={() => void advanceOnboarding('essay')}>{busy ? 'Saving…' : 'Write about your future self'}</button>}
+          {!screenOnboarding.imageryEndsAt ? <button className="btn" disabled={busy} onClick={() => { const started = Date.now(); setNow(started); setOnboarding((previous) => ({ ...previous, imageryEndsAt: started + 60000 })); }}>Start one-minute reflection</button> : <button className="btn" disabled={remaining > 0 || busy} onClick={() => void advanceOnboarding('essay')}>{busy ? 'Saving…' : 'Write about your future self'}</button>}
           <button className="btn ghost" disabled={busy} onClick={() => setOnboardingStage('intro')}>Back</button>
         </div>
       </>;
@@ -2134,21 +2326,21 @@ export default function App() {
         <p className="eyebrow">Best possible self · write</p>
         <h2>Put that future into your own words.</h2>
         <p className="lead">Imagine life a few years from now. Describe what matters in your work, leisure, relationships, and growth.</p>
-        <label className="field"><span className="field-label">Your best possible self</span><span className="field-hint">Write as much as you need. Details help Eudia understand your direction.</span><textarea className="textarea lined" value={onboarding.essay} onChange={(event) => setOnboarding((previous) => invalidateActionDraft({ ...previous, essay: event.target.value }))} placeholder="In the life I’m building, I…" /></label>
+        <label className="field"><span className="field-label">Your best possible self</span><span className="field-hint">Write as much as you need. Details help Eudia understand your direction.</span><textarea className="textarea lined" value={screenOnboarding.essay} onChange={(event) => setOnboarding((previous) => invalidateActionDraft({ ...previous, essay: event.target.value }))} placeholder="In the life I’m building, I…" /></label>
         <BpsAudioRecorder onBusyChange={setAudioBusy} onTranscript={(text) => setOnboarding((previous) => invalidateActionDraft({ ...previous, essay: previous.essay.trim() ? `${previous.essay.trimEnd()}\n\n${text}` : text }))} />
-        <div className="actions"><button className="btn" disabled={!onboarding.essay.trim() || busy || audioBusy} onClick={() => void handleCategorize()}>{busy ? 'Saving and organizing…' : 'Save and continue'}</button><button className="btn ghost" disabled={audioBusy} onClick={() => setOnboardingStage('imagery')}>Back</button></div>
+        <div className="actions"><button className="btn" disabled={!screenOnboarding.essay.trim() || busy || audioBusy} onClick={() => void handleCategorize()}>{busy ? 'Saving and organizing…' : 'Save and continue'}</button><button className="btn ghost" disabled={audioBusy} onClick={() => setOnboardingStage('imagery')}>Back</button></div>
       </>;
       case 'domains': return <>
         <p className="eyebrow">Best possible self · review</p>
         <h2>Shape your future across four areas.</h2>
         <p className="lead">Eudia grouped your writing. Edit each area until it sounds like you. Add anything that belongs.</p>
-        <div className="domain-grid">{DOMAINS.map((domain, index) => <div className="domain-card" key={domain}><span className="domain-number">{index + 1}</span><label className="field"><span className="field-label">{domain}</span><textarea className="textarea" value={onboarding.domains[domain]} onChange={(event) => setOnboarding((previous) => invalidateActionDraft({ ...previous, domains: { ...previous.domains, [domain]: event.target.value } }))} placeholder={`What does your best possible self look like in ${domain.toLowerCase()}?`} /></label></div>)}</div>
-        <div className="actions"><button className="btn" disabled={busy || DOMAINS.some((domain) => !onboarding.domains[domain].trim())} onClick={() => void handleContinueFromBpsDomains()}>{busy ? 'Saving…' : 'Save and continue to your current self'}</button><button className="btn ghost" disabled={busy} onClick={() => setOnboardingStage('essay')}>Back</button></div>
+        <div className="domain-grid">{DOMAINS.map((domain, index) => <div className="domain-card" key={domain}><span className="domain-number">{index + 1}</span><label className="field"><span className="field-label">{domain}</span><textarea className="textarea" value={screenOnboarding.domains[domain]} onChange={(event) => setOnboarding((previous) => invalidateActionDraft({ ...previous, domains: { ...previous.domains, [domain]: event.target.value } }))} placeholder={`What does your best possible self look like in ${domain.toLowerCase()}?`} /></label></div>)}</div>
+        <div className="actions"><button className="btn" disabled={busy || DOMAINS.some((domain) => !screenOnboarding.domains[domain].trim())} onClick={() => void handleContinueFromBpsDomains()}>{busy ? 'Saving…' : 'Save and continue to your current self'}</button><button className="btn ghost" disabled={busy} onClick={() => setOnboardingStage('essay')}>Back</button></div>
       </>;
-      case 'current_self': return <CurrentSelfWriteScreen value={onboarding.currentSelf ?? emptyCurrentSelf()} onChange={(value) => setOnboarding((previous) => invalidateActionDraft({ ...previous, currentSelf: value }))} busy={busy} onBack={() => setOnboardingStage('domains')} onNext={() => void handleCategorizeCurrentSelf()} />;
-      case 'current_self_domains': return <CurrentSelfDomainsScreen value={onboarding.currentSelf ?? emptyCurrentSelf()} onChange={(value) => setOnboarding((previous) => invalidateActionDraft({ ...previous, currentSelf: value }))} busy={busy} onBack={() => setOnboardingStage('current_self')} onNext={() => void handleContinueFromCurrentSelfDomains()} />;
-      case 'quadrant_gap': return <QuadrantGapScreen value={onboarding.quadrantGap ?? emptyQuadrantGap()} onChange={(value) => setOnboarding((previous) => ({ ...previous, quadrantGap: value }))} busy={busy} suggesting={gapSuggesting} suggestionError={gapSuggestionError} onRefreshSuggestions={refreshGapSuggestions} onBack={() => setOnboardingStage('current_self_domains')} onNext={handleContinueToActions} />;
-      case 'quadrant_actions': return <OnboardingActionsScreen value={onboarding.quadrantGap?.actions ?? { modelPredict: [], userInput: [] }} onChange={(actions) => setOnboarding((previous) => ({ ...previous, quadrantGap: { ...(previous.quadrantGap ?? emptyQuadrantGap()), actions } }))} busy={busy} suggesting={actionsSuggesting} suggestionError={actionsSuggestionError} onRetry={retryActionSuggestions} onBack={() => setOnboardingStage('quadrant_gap')} onNext={handleSaveOnboarding} />;
+      case 'current_self': return <CurrentSelfWriteScreen value={screenOnboarding.currentSelf ?? emptyCurrentSelf()} onChange={(value) => setOnboarding((previous) => invalidateActionDraft({ ...previous, currentSelf: value }))} busy={busy} onBack={() => setOnboardingStage('domains')} onNext={() => void handleCategorizeCurrentSelf()} />;
+      case 'current_self_domains': return <CurrentSelfDomainsScreen value={screenOnboarding.currentSelf ?? emptyCurrentSelf()} onChange={(value) => setOnboarding((previous) => invalidateActionDraft({ ...previous, currentSelf: value }))} busy={busy} onBack={() => setOnboardingStage('current_self')} onNext={() => void handleContinueFromCurrentSelfDomains()} />;
+      case 'quadrant_gap': return <QuadrantGapScreen value={screenOnboarding.quadrantGap ?? emptyQuadrantGap()} onChange={(value) => { if (!adminPreview) setOnboarding((previous) => ({ ...previous, quadrantGap: value })); }} busy={busy} suggesting={gapSuggesting} suggestionError={gapSuggestionError} onRefreshSuggestions={refreshGapSuggestions} onBack={() => setOnboardingStage('current_self_domains')} onNext={handleContinueToActions} />;
+      case 'quadrant_actions': return <OnboardingActionsScreen value={screenOnboarding.quadrantGap?.actions ?? { modelPredict: [], userInput: [] }} onChange={(actions) => { if (!adminPreview) setOnboarding((previous) => ({ ...previous, quadrantGap: { ...(previous.quadrantGap ?? emptyQuadrantGap()), actions } })); }} busy={busy} suggesting={actionsSuggesting} suggestionError={actionsSuggestionError} onRetry={retryActionSuggestions} onBack={() => setOnboardingStage('quadrant_gap')} onNext={handleSaveOnboarding} />;
     }
   }
 
@@ -2223,7 +2415,7 @@ export default function App() {
   function renderCalendar(inline = false, savedEdit = false) {
     const savedDate = study ? calendarDates(study)[calendarDay] : undefined;
     const chooseNewDate = inline && !savedEdit && !!savedDate?.events.length;
-    const planning = calendarStage === 'plan' && !chooseNewDate &&
+    const planning = visibleCalendarStage === 'plan' && !chooseNewDate &&
       CALENDAR_CLOCK.test(calendarTimes.wakeTime) && CALENDAR_CLOCK.test(calendarTimes.bedTime);
     if (!planning) return <>
       {savedEdit ? <h3>Edit your calendar</h3> : inline ? <h3>Add a calendar date</h3> : <><p className="eyebrow">Onboarding · calendar</p><h2>Choose your day to reflect on.</h2></>}
@@ -2259,7 +2451,7 @@ export default function App() {
           <label className="field"><span className="field-label">Bedtime</span><input className="text-input" type="time" value={calendarTimes.bedTime} onChange={(event) => updateSavedCalendarTime('bedTime', event.target.value)} /></label>
         </div>{eventError && !eventEditorOpen && <p className="field-error" role="alert">{eventError}</p>}</>}
       <CalendarDayGrid dateKey={calendarDay} events={calendarDraft} wakeTime={calendarTimes.wakeTime}
-        bedTime={calendarTimes.bedTime} disabled={busy || (!savedEdit && calendarDraft.length >= MAX_EVENTS_PER_DATE)}
+        bedTime={calendarTimes.bedTime} disabled={busy || adminPreview || (!savedEdit && calendarDraft.length >= MAX_EVENTS_PER_DATE)}
         onSelectRange={selectEventRange} onEdit={editEvent} />
       {calendarDraft.length > MAX_EVENTS_PER_DATE && <p className="calendar-limit-note" role="alert">Remove {calendarDraft.length - MAX_EVENTS_PER_DATE} event{calendarDraft.length - MAX_EVENTS_PER_DATE === 1 ? '' : 's'} before saving this date.</p>}
       {eventEditorOpen && <div className="panel" id="event-editor"><h3>{editingEventId ? 'Edit event' : 'Event details'}</h3>
@@ -2333,14 +2525,14 @@ function PhilosophyBaseline({ draft, update, busy, onComplete }: {
   </>;
 }
 
-function PhilosophyActive({ profile, draft, update, busy, onComplete }: {
+function PhilosophyActive({ profile, draft, update, busy, preview = false, onComplete }: {
   profile: ParticipantProfile; draft: Record<string, unknown>; update: (patch: Record<string, unknown>) => void;
-  busy: boolean; onComplete: (data: unknown) => void;
+  busy: boolean; preview?: boolean; onComplete: (data: unknown) => void;
 }) {
   const maxConversationTurns = 12;
   const savedRecommendation = draft.recommendation && typeof draft.recommendation === 'object' ? draft.recommendation as PhilosopherRecommendation : null;
   const [recommendation, setRecommendation] = useState<PhilosopherRecommendation | null>(savedRecommendation);
-  const [recommending, setRecommending] = useState(!savedRecommendation && !draft.philosopherId && (!draft.phase || draft.phase === 'choose'));
+  const [recommending, setRecommending] = useState(!preview && !savedRecommendation && !draft.philosopherId && (!draft.phase || draft.phase === 'choose'));
   const [sending, setSending] = useState(false);
   const [localError, setLocalError] = useState('');
   const chatEnd = useRef<HTMLDivElement>(null);
@@ -2355,7 +2547,7 @@ function PhilosophyActive({ profile, draft, update, busy, onComplete }: {
   const completedTurns = userTurns - (awaitingAssistant ? 1 : 0);
 
   useEffect(() => {
-    if (savedRecommendation || selectedId || phase !== 'choose') return;
+    if (preview || savedRecommendation || selectedId || phase !== 'choose') return;
     let cancelled = false;
     const startedAt = performance.now();
     void recommendPhilosopher(profile).then((result) => {
@@ -2370,7 +2562,7 @@ function PhilosophyActive({ profile, draft, update, busy, onComplete }: {
       }
     }).finally(() => { if (!cancelled) setRecommending(false); });
     return () => { cancelled = true; };
-  }, [profile.bestPossibleSelf.writeup]);
+  }, [preview, profile.bestPossibleSelf.writeup]);
   useEffect(() => { chatEnd.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); }, [messages.length]);
 
   const beginChat = async () => {
