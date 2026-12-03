@@ -18,7 +18,7 @@ import {
   saveCalendarDate,
   saveComparativeFeedback,
   saveDemographics,
-  saveBestPossibleSelfDraft,
+  saveOnboardingProgress,
   saveOnboarding,
   saveSession,
   saveSurvey,
@@ -788,17 +788,38 @@ export default function App() {
       setStudy(loaded);
       setViewOverride(null);
       setDemographics(loaded.participant?.demographics ?? { birthDate: '', gender: '', country: '', education: '' });
-      const savedBps = loaded.onboardingDraft?.bestPossibleSelf;
-      if (!loaded.onboarding && savedBps) {
+      const savedProgress = loaded.onboardingDraft;
+      const savedBps = savedProgress?.bestPossibleSelf;
+      const savedProfile = loaded.onboarding;
+      if (savedProgress) {
         setOnboarding((previous) => ({
           ...previous,
-          essay: previous.essay.trim() || savedBps.essay,
+          essay: previous.essay.trim() || savedBps?.essay || savedProfile?.essay || '',
           domains: Object.fromEntries(DOMAINS.map((domain) => [
-            domain, previous.domains[domain]?.trim() || savedBps.domains?.[domain] || '',
+            domain, previous.domains[domain]?.trim() ||
+              (savedBps?.domains ? savedBps.domains[domain] : savedProfile?.domains?.[domain]) || '',
           ])) as DomainSummaries,
-          goal: previous.goal.trim() || savedBps.goal || '',
+          goal: previous.goal.trim() || savedBps?.goal || savedProfile?.goal || '',
+          currentSelf: {
+            essay: previous.currentSelf?.essay.trim() || savedProgress.currentSelf?.essay || savedProfile?.currentSelf?.essay || '',
+            domains: Object.fromEntries(DOMAINS.map((domain) => [
+              domain, previous.currentSelf?.domains[domain]?.trim() ||
+                (savedProgress.currentSelf?.domains
+                  ? savedProgress.currentSelf.domains[domain] : savedProfile?.currentSelf?.domains?.[domain]) || '',
+            ])) as DomainSummaries,
+          },
+          quadrantGap: {
+            alignment: Object.fromEntries(DOMAINS.map((domain) => [
+              domain, previous.quadrantGap?.alignment[domain] ||
+                savedProgress.quadrantGap?.alignment?.[domain] || savedProfile?.quadrantGap?.alignment?.[domain] || 0,
+            ])) as Record<Domain, number>,
+            largestGap: previous.quadrantGap?.largestGap.trim() ||
+              savedProgress.quadrantGap?.largestGap || savedProfile?.quadrantGap?.largestGap || '',
+          },
         }));
-        if (changedDraftOwner) setOnboardingStage(savedBps.domains ? 'domains' : 'essay');
+        if (changedDraftOwner) {
+          setOnboardingStage(savedProgress.stage ?? (savedBps?.domains ? 'domains' : savedBps?.essay ? 'essay' : 'intro'));
+        }
       }
       if (loaded.onboarding || availableCalendarDates(loaded).length || Object.keys(loaded.sessions).length) trackSafe('study_resumed');
     } catch (cause) {
@@ -869,6 +890,23 @@ export default function App() {
     setSessionDrafts((previous) => ({ ...previous, [key]: { ...previous[key], ...patch } }));
   };
 
+  const advanceOnboarding = async (
+    stage: OnboardingStage,
+    data: Omit<Parameters<typeof saveOnboardingProgress>[0], 'stage'> = {},
+  ) => {
+    if (busy) return;
+    setBusy(true);
+    setError('');
+    try {
+      setStudy(await saveOnboardingProgress({ stage, ...data }));
+      setOnboardingStage(stage);
+    } catch (cause) {
+      setError(`Your progress could not be saved. Please try again. ${errorText(cause)}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const handleCategorize = async () => {
     const essay = onboarding.essay.trim();
     if (!essay) return;
@@ -876,9 +914,11 @@ export default function App() {
     setError('');
     const hasAreaNotes = DOMAINS.some((domain) => onboarding.domains[domain].trim());
     try {
-      setStudy(await saveBestPossibleSelfDraft({
+      setStudy(await saveOnboardingProgress({
+        stage: 'domains',
         essay,
-        ...(hasAreaNotes ? { domains: onboarding.domains, goal: onboarding.goal.trim() } : {}),
+        domains: onboarding.domains,
+        goal: onboarding.goal.trim(),
       }));
     } catch (cause) {
       setError(`Your Best Possible Self response could not be saved. Please try again. ${errorText(cause)}`);
@@ -895,6 +935,11 @@ export default function App() {
       const domains = await categorizeBps(essay);
       setOnboarding((previous) => ({ ...previous, domains }));
       trackAi('categorize_bps', 'success', startedAt);
+      try {
+        setStudy(await saveOnboardingProgress({ stage: 'domains', essay, domains }));
+      } catch (cause) {
+        setError(`Your writing was saved, but the suggested area notes could not be saved yet. ${errorText(cause)}`);
+      }
     } catch (cause) {
       trackAi('categorize_bps', 'error', startedAt);
       setError(`Eudia could not organize your writing automatically. You can fill the four areas yourself. ${errorText(cause)}`);
@@ -913,7 +958,7 @@ export default function App() {
       const domains = Object.fromEntries(DOMAINS.map((domain) => [
         domain, onboarding.domains[domain].trim(),
       ])) as DomainSummaries;
-      setStudy(await saveBestPossibleSelfDraft({ essay, domains, goal: onboarding.goal.trim() }));
+      setStudy(await saveOnboardingProgress({ stage: 'current_self', essay, domains, goal: onboarding.goal.trim() }));
       setOnboardingStage('current_self');
     } catch (cause) {
       setError(`Your Best Possible Self response could not be saved. Please try again. ${errorText(cause)}`);
@@ -927,6 +972,23 @@ export default function App() {
     if (!essay) return;
     setBusy(true);
     setError('');
+    const existingDomains = onboarding.currentSelf?.domains ?? emptyDomains();
+    const hasAreaNotes = DOMAINS.some((domain) => existingDomains[domain]?.trim());
+    try {
+      setStudy(await saveOnboardingProgress({
+        stage: 'current_self_domains',
+        currentSelf: { essay, domains: existingDomains },
+      }));
+    } catch (cause) {
+      setError(`Your Current Realistic Self response could not be saved. Please try again. ${errorText(cause)}`);
+      setBusy(false);
+      return;
+    }
+    if (hasAreaNotes) {
+      setOnboardingStage('current_self_domains');
+      setBusy(false);
+      return;
+    }
     const startedAt = performance.now();
     try {
       const domains = await categorizeCurrentSelf(essay);
@@ -934,6 +996,11 @@ export default function App() {
         ...(previous.currentSelf ?? emptyCurrentSelf()), domains,
       } }));
       trackAi('categorize_current_self', 'success', startedAt);
+      try {
+        setStudy(await saveOnboardingProgress({ stage: 'current_self_domains', currentSelf: { essay, domains } }));
+      } catch (cause) {
+        setError(`Your writing was saved, but the suggested area notes could not be saved yet. ${errorText(cause)}`);
+      }
     } catch (cause) {
       trackAi('categorize_current_self', 'error', startedAt);
       setError(`Eudia could not organize your current-life writing automatically. You can fill the four areas yourself. ${errorText(cause)}`);
@@ -941,6 +1008,19 @@ export default function App() {
       setOnboardingStage('current_self_domains');
       setBusy(false);
     }
+  };
+
+  const handleContinueFromCurrentSelfDomains = async () => {
+    const currentSelf = onboarding.currentSelf ?? emptyCurrentSelf();
+    if (!currentSelf.essay.trim() || DOMAINS.some((domain) => !currentSelf.domains[domain]?.trim())) return;
+    await advanceOnboarding('quadrant_gap', {
+      currentSelf: {
+        essay: currentSelf.essay.trim(),
+        domains: Object.fromEntries(DOMAINS.map((domain) => [
+          domain, currentSelf.domains[domain].trim(),
+        ])) as DomainSummaries,
+      },
+    });
   };
 
   const handleSaveOnboarding = () => {
@@ -956,7 +1036,10 @@ export default function App() {
       },
       quadrantGap: { alignment: quadrantGap.alignment, largestGap: quadrantGap.largestGap.trim() },
     };
-    void commit(() => saveOnboarding(profile), () => trackSafe('onboarding_saved'));
+    void commit(async () => {
+      await saveOnboardingProgress({ stage: 'quadrant_gap', quadrantGap: profile.quadrantGap });
+      return saveOnboarding(profile);
+    }, () => trackSafe('onboarding_saved'));
   };
 
   const changeCalendarDay = (day: string) => {
@@ -1058,7 +1141,7 @@ export default function App() {
           quadrantGap: study.onboarding.quadrantGap ?? emptyQuadrantGap(),
         });
       }
-      setOnboardingStage('quadrant_gap');
+      setOnboardingStage(study.onboardingDraft?.stage ?? 'quadrant_gap');
     }
     setViewOverride({ step: target, review });
   };
@@ -1134,6 +1217,8 @@ export default function App() {
       let next: StudyState;
       if (step.kind === 'onboarding') {
         const savedBps = study.onboardingDraft?.bestPossibleSelf;
+        const savedCurrentSelf = study.onboardingDraft?.currentSelf;
+        const savedGap = study.onboardingDraft?.quadrantGap;
         const currentSelfDraft = onboarding.currentSelf ?? emptyCurrentSelf();
         const gapDraft = onboarding.quadrantGap ?? emptyQuadrantGap();
         const profile: ParticipantProfile = {
@@ -1143,16 +1228,16 @@ export default function App() {
           ])) as DomainSummaries,
           goal: onboarding.goal.trim() || savedBps?.goal || 'Try one small meaningful action',
           currentSelf: {
-            essay: currentSelfDraft.essay.trim() || 'Synthetic current self response for preview testing.',
+            essay: currentSelfDraft.essay.trim() || savedCurrentSelf?.essay || 'Synthetic current self response for preview testing.',
             domains: Object.fromEntries(DOMAINS.map((domain) => [domain,
-              currentSelfDraft.domains[domain]?.trim() || `Synthetic current situation for ${domain}.`,
+              currentSelfDraft.domains[domain]?.trim() || savedCurrentSelf?.domains?.[domain] || `Synthetic current situation for ${domain}.`,
             ])) as DomainSummaries,
           },
           quadrantGap: {
             alignment: Object.fromEntries(DOMAINS.map((domain) => [domain,
-              gapDraft.alignment[domain] || 3,
+              gapDraft.alignment[domain] || savedGap?.alignment?.[domain] || 3,
             ])) as Record<Domain, number>,
-            largestGap: gapDraft.largestGap.trim() || 'Synthetic preview values gap.',
+            largestGap: gapDraft.largestGap.trim() || savedGap?.largestGap || 'Synthetic preview values gap.',
           },
           adminSkipped: true,
         };
@@ -1348,7 +1433,7 @@ export default function App() {
         <p className="lead">We’ll imagine your best possible self, explore where you are today, then recall a day you choose before trying a few short experiences.</p>
         <div className="hero-illustration"><img src={avatarUrl} alt="Eudia, your reflection companion" /></div>
         <EudiaMessage><p>Hii, I’m Eudia. Let’s start with the person you hope to become. There are no perfect answers here.</p></EudiaMessage>
-        <div className="actions"><button className="btn" onClick={() => setOnboardingStage('imagery')}>Begin</button>{!authUser?.isAdmin && study?.participant?.demographics && <button className="btn ghost" type="button" disabled={busy} onClick={() => navigateToStep({ kind: 'details' })}>Back</button>}</div>
+        <div className="actions"><button className="btn" disabled={busy} onClick={() => void advanceOnboarding('imagery')}>{busy ? 'Saving…' : 'Begin'}</button>{!authUser?.isAdmin && study?.participant?.demographics && <button className="btn ghost" type="button" disabled={busy} onClick={() => navigateToStep({ kind: 'details' })}>Back</button>}</div>
       </>;
       case 'imagery': return <>
         <p className="eyebrow">Best possible self · imagine</p>
@@ -1359,8 +1444,8 @@ export default function App() {
           <div className="timer-copy"><strong>{onboarding.imageryEndsAt ? remaining ? 'Imagine the details' : 'Ready when you are' : 'One quiet minute'}</strong><p>What are you doing? Who is around you? What feels meaningful?</p></div>
         </div>
         <div className="actions">
-          {!onboarding.imageryEndsAt ? <button className="btn" onClick={() => { const started = Date.now(); setNow(started); setOnboarding((previous) => ({ ...previous, imageryEndsAt: started + 60000 })); }}>Start one-minute reflection</button> : <button className="btn" disabled={remaining > 0} onClick={() => setOnboardingStage('essay')}>Write about your future self</button>}
-          <button className="btn ghost" onClick={() => setOnboardingStage('intro')}>Back</button>
+          {!onboarding.imageryEndsAt ? <button className="btn" disabled={busy} onClick={() => { const started = Date.now(); setNow(started); setOnboarding((previous) => ({ ...previous, imageryEndsAt: started + 60000 })); }}>Start one-minute reflection</button> : <button className="btn" disabled={remaining > 0 || busy} onClick={() => void advanceOnboarding('essay')}>{busy ? 'Saving…' : 'Write about your future self'}</button>}
+          <button className="btn ghost" disabled={busy} onClick={() => setOnboardingStage('intro')}>Back</button>
         </div>
       </>;
       case 'essay': return <>
@@ -1379,7 +1464,7 @@ export default function App() {
         <div className="actions"><button className="btn" disabled={busy || DOMAINS.some((domain) => !onboarding.domains[domain].trim())} onClick={() => void handleContinueFromBpsDomains()}>{busy ? 'Saving…' : 'Save and continue to your current self'}</button><button className="btn ghost" disabled={busy} onClick={() => setOnboardingStage('essay')}>Back</button></div>
       </>;
       case 'current_self': return <CurrentSelfWriteScreen value={onboarding.currentSelf ?? emptyCurrentSelf()} onChange={(value) => setOnboarding((previous) => ({ ...previous, currentSelf: value }))} busy={busy} onBack={() => setOnboardingStage('domains')} onNext={() => void handleCategorizeCurrentSelf()} />;
-      case 'current_self_domains': return <CurrentSelfDomainsScreen value={onboarding.currentSelf ?? emptyCurrentSelf()} onChange={(value) => setOnboarding((previous) => ({ ...previous, currentSelf: value }))} busy={busy} onBack={() => setOnboardingStage('current_self')} onNext={() => setOnboardingStage('quadrant_gap')} />;
+      case 'current_self_domains': return <CurrentSelfDomainsScreen value={onboarding.currentSelf ?? emptyCurrentSelf()} onChange={(value) => setOnboarding((previous) => ({ ...previous, currentSelf: value }))} busy={busy} onBack={() => setOnboardingStage('current_self')} onNext={() => void handleContinueFromCurrentSelfDomains()} />;
       case 'quadrant_gap': return <QuadrantGapScreen value={onboarding.quadrantGap ?? emptyQuadrantGap()} onChange={(value) => setOnboarding((previous) => ({ ...previous, quadrantGap: value }))} busy={busy} onBack={() => setOnboardingStage('current_self_domains')} onNext={handleSaveOnboarding} />;
     }
   }

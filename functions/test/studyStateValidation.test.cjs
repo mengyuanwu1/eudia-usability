@@ -1,8 +1,65 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
 const {
-  ensureDocumentCapacity, parseBestPossibleSelfDraft, parseCalendarEvents, parseDemographics,
+  ensureDocumentCapacity, mergeOnboardingProgress, parseBestPossibleSelfDraft,
+  parseCalendarEvents, parseDemographics, parseOnboardingProgress,
+  validateOnboardingProgressStage,
 } = require('../lib/studyState.js');
+
+const domains = {
+  'Work & Learning': 'Meaningful work',
+  'Leisure & Enjoyment': 'Time for art',
+  Relationships: 'Close friends',
+  'Growth & Well-being': 'Healthy routines',
+};
+
+test('each onboarding Continue stores its next stage and explicit empty notes', () => {
+  const timestamp = '2026-12-02T00:00:00.000Z';
+  const emptyDomains = Object.fromEntries(Object.keys(domains).map((name) => [name, '']));
+  const first = mergeOnboardingProgress({}, parseOnboardingProgress({
+    stage: 'essay',
+  }), timestamp);
+  assert.equal(first.stage, 'essay');
+  assert.equal(first.bestPossibleSelf, undefined);
+  const written = mergeOnboardingProgress({ onboardingDraft: first },
+    parseOnboardingProgress({ stage: 'domains', essay: '  Future life  ', domains: emptyDomains }),
+    timestamp);
+  assert.equal(written.bestPossibleSelf.essay, 'Future life');
+  assert.deepEqual(written.bestPossibleSelf.domains, emptyDomains);
+  assert.doesNotThrow(() => validateOnboardingProgressStage({}, written));
+  assert.throws(() => validateOnboardingProgressStage({}, {
+    ...written, stage: 'current_self',
+  }), /Complete the four Best Possible Self areas/);
+  const areas = mergeOnboardingProgress({ onboardingDraft: written },
+    parseOnboardingProgress({ stage: 'current_self', domains }), timestamp);
+  assert.deepEqual(areas.bestPossibleSelf.domains, domains);
+  assert.doesNotThrow(() => validateOnboardingProgressStage({}, areas));
+  const current = mergeOnboardingProgress({ onboardingDraft: areas },
+    parseOnboardingProgress({
+      stage: 'current_self_domains', currentSelf: { essay: '  Current life  ', domains: emptyDomains },
+    }), timestamp);
+  assert.equal(current.currentSelf.essay, 'Current life');
+  assert.deepEqual(current.currentSelf.domains, emptyDomains);
+  assert.doesNotThrow(() => validateOnboardingProgressStage({}, current));
+  assert.throws(() => validateOnboardingProgressStage({}, {
+    ...current, stage: 'quadrant_gap',
+  }), /Complete the four Current Realistic Self areas/);
+});
+
+test('onboarding progress rejects invalid stages and unbounded or invalid fields', () => {
+  assert.throws(() => parseOnboardingProgress({ stage: 'calendar' }),
+    /valid onboarding stage/);
+  assert.throws(() => parseOnboardingProgress({ stage: 'domains', essay: 'x'.repeat(12001) }),
+    /Best Possible Self is too long/);
+  assert.throws(() => parseOnboardingProgress({
+    stage: 'current_self_domains', currentSelf: { essay: 'x'.repeat(12001) },
+  }), /Current Realistic Self is too long/);
+  assert.throws(() => parseOnboardingProgress({
+    stage: 'quadrant_gap', quadrantGap: { alignment: { ...domains } },
+  }), /alignment must be 1–5/);
+  assert.throws(() => parseOnboardingProgress({ stage: 'domains', domains: [] }),
+    /domains must be an object/);
+});
 
 test('Best Possible Self checkpoint accepts a trimmed essay and optional bounded review fields', () => {
   assert.deepEqual(parseBestPossibleSelfDraft({ essay: '  My future self  ' }), {

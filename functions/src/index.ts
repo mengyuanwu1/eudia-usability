@@ -14,6 +14,7 @@ export {
 export {
   studyGetState,
   studySaveDemographics,
+  studySaveOnboardingProgress,
   studySaveBestPossibleSelfDraft,
   studySaveOnboarding,
   studySaveCalendarEvents,

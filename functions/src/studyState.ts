@@ -48,6 +48,7 @@ interface Profile {
   essay: string;
   domains: Record<(typeof DOMAINS)[number], string>;
   goal?: string;
+  calendarByDate?: Record<string, CalendarDay>;
   currentSelf?: {
     essay: string;
     domains: Record<(typeof DOMAINS)[number], string>;
@@ -66,8 +67,30 @@ interface BestPossibleSelfDraft {
   updatedAt: string;
 }
 
+const ONBOARDING_STAGES = [
+  'intro', 'imagery', 'essay', 'domains', 'current_self',
+  'current_self_domains', 'quadrant_gap',
+] as const;
+type OnboardingStage = (typeof ONBOARDING_STAGES)[number];
+
+interface CurrentSelfProgress {
+  essay?: string;
+  domains?: Profile['domains'];
+  updatedAt: string;
+}
+
+interface QuadrantGapProgress {
+  alignment?: Record<(typeof DOMAINS)[number], number>;
+  largestGap?: string;
+  updatedAt: string;
+}
+
 interface OnboardingDraft {
+  stage?: OnboardingStage;
   bestPossibleSelf?: BestPossibleSelfDraft;
+  currentSelf?: CurrentSelfProgress;
+  quadrantGap?: QuadrantGapProgress;
+  updatedAt?: string;
 }
 
 interface CalendarEvent {
@@ -471,6 +494,167 @@ export function parseBestPossibleSelfDraft(value: unknown): Omit<BestPossibleSel
   return { essay, ...(domains ? { domains } : {}), ...(goal ? { goal } : {}) };
 }
 
+interface OnboardingProgressInput {
+  stage: OnboardingStage;
+  essay?: string;
+  domains?: Profile['domains'];
+  goal?: string;
+  currentSelf?: Omit<CurrentSelfProgress, 'updatedAt'>;
+  quadrantGap?: Omit<QuadrantGapProgress, 'updatedAt'>;
+}
+
+function parseProgressDomains(value: unknown, name: string): Profile['domains'] | undefined {
+  if (!plainRecord(value)) {
+    throw new HttpsError('invalid-argument', `${name} domains must be an object.`);
+  }
+  const domains = Object.fromEntries(DOMAINS.map((domain) => [
+    domain, cleanText(value[domain] ?? '', 3000, `${name} ${domain}`),
+  ])) as Profile['domains'];
+  return domains;
+}
+
+export function parseOnboardingProgress(value: unknown): OnboardingProgressInput {
+  const raw = asRecord(value);
+  const stage = raw['stage'];
+  if (!ONBOARDING_STAGES.includes(stage as OnboardingStage)) {
+    throw new HttpsError('invalid-argument', 'Choose a valid onboarding stage.');
+  }
+  const essay = raw['essay'] === undefined
+    ? '' : cleanText(raw['essay'], 12000, 'Best Possible Self');
+  const domains = raw['domains'] === undefined
+    ? undefined : parseProgressDomains(raw['domains'], 'Best Possible Self');
+  const goal = raw['goal'] === undefined ? '' : cleanText(raw['goal'], 1000, 'Goal');
+  let currentSelf: OnboardingProgressInput['currentSelf'];
+  if (raw['currentSelf'] !== undefined) {
+    if (!plainRecord(raw['currentSelf'])) {
+      throw new HttpsError('invalid-argument', 'Current Realistic Self must be an object.');
+    }
+    const current = raw['currentSelf'];
+    const currentEssay = current['essay'] === undefined
+      ? '' : cleanText(current['essay'], 12000, 'Current Realistic Self');
+    const currentDomains = current['domains'] === undefined
+      ? undefined : parseProgressDomains(current['domains'], 'Current Realistic Self');
+    if (currentEssay || currentDomains) {
+      currentSelf = {
+        ...(currentEssay ? { essay: currentEssay } : {}),
+        ...(currentDomains ? { domains: currentDomains } : {}),
+      };
+    }
+  }
+  let quadrantGap: OnboardingProgressInput['quadrantGap'];
+  if (raw['quadrantGap'] !== undefined) {
+    if (!plainRecord(raw['quadrantGap'])) {
+      throw new HttpsError('invalid-argument', 'Values map must be an object.');
+    }
+    const gap = raw['quadrantGap'];
+    let alignment: Record<(typeof DOMAINS)[number], number> | undefined;
+    if (gap['alignment'] !== undefined) {
+      if (!plainRecord(gap['alignment'])) {
+        throw new HttpsError('invalid-argument', 'Values map alignment must be an object.');
+      }
+      alignment = {} as Record<(typeof DOMAINS)[number], number>;
+      for (const domain of DOMAINS) {
+        const score = gap['alignment'][domain];
+        if (typeof score !== 'number' || !Number.isInteger(score) || score < 1 || score > 5) {
+          throw new HttpsError('invalid-argument', `${domain} alignment must be 1–5.`);
+        }
+        alignment[domain] = score;
+      }
+    }
+    const largestGap = gap['largestGap'] === undefined
+      ? '' : cleanText(gap['largestGap'], 1000, 'Largest gap');
+    if (alignment || largestGap) {
+      quadrantGap = {
+        ...(alignment ? { alignment } : {}),
+        ...(largestGap ? { largestGap } : {}),
+      };
+    }
+  }
+  return {
+    stage: stage as OnboardingStage,
+    ...(essay ? { essay } : {}),
+    ...(domains ? { domains } : {}),
+    ...(goal ? { goal } : {}),
+    ...(currentSelf ? { currentSelf } : {}),
+    ...(quadrantGap ? { quadrantGap } : {}),
+  };
+}
+
+export function mergeOnboardingProgress(
+  state: Pick<StudyState, 'onboarding' | 'onboardingDraft'>,
+  input: OnboardingProgressInput,
+  updatedAt: string,
+): OnboardingDraft {
+  const previous = state.onboardingDraft ?? {};
+  const hasBestPossibleSelf = input.essay !== undefined || input.domains !== undefined ||
+    input.goal !== undefined;
+  const essay = input.essay ?? previous.bestPossibleSelf?.essay ?? state.onboarding?.essay;
+  if (hasBestPossibleSelf && !essay) {
+    throw new HttpsError('invalid-argument', 'Write your Best Possible Self first.');
+  }
+  const bestPossibleSelf = hasBestPossibleSelf ? {
+    essay: essay!,
+    ...(input.domains ?? previous.bestPossibleSelf?.domains ?? state.onboarding?.domains
+      ? { domains: input.domains ?? previous.bestPossibleSelf?.domains ?? state.onboarding?.domains }
+      : {}),
+    ...(input.goal ?? previous.bestPossibleSelf?.goal ?? state.onboarding?.goal
+      ? { goal: input.goal ?? previous.bestPossibleSelf?.goal ?? state.onboarding?.goal }
+      : {}),
+    updatedAt,
+  } as BestPossibleSelfDraft : previous.bestPossibleSelf;
+  const currentSelf: CurrentSelfProgress | undefined = input.currentSelf ? {
+    ...previous.currentSelf,
+    ...input.currentSelf,
+    updatedAt,
+  } : previous.currentSelf;
+  const quadrantGap: QuadrantGapProgress | undefined = input.quadrantGap ? {
+    ...previous.quadrantGap,
+    ...input.quadrantGap,
+    updatedAt,
+  } : previous.quadrantGap;
+  return {
+    ...previous,
+    stage: input.stage,
+    ...(bestPossibleSelf ? { bestPossibleSelf } : {}),
+    ...(currentSelf ? { currentSelf } : {}),
+    ...(quadrantGap ? { quadrantGap } : {}),
+    updatedAt,
+  };
+}
+
+export function validateOnboardingProgressStage(
+  state: Pick<StudyState, 'onboarding'>,
+  draft: OnboardingDraft,
+): void {
+  const stage = draft.stage;
+  const essay = draft.bestPossibleSelf?.essay ?? state.onboarding?.essay ?? '';
+  const domains = draft.bestPossibleSelf?.domains ?? state.onboarding?.domains;
+  const currentEssay = draft.currentSelf?.essay ?? state.onboarding?.currentSelf?.essay ?? '';
+  const currentDomains = draft.currentSelf?.domains ?? state.onboarding?.currentSelf?.domains;
+  if (stage === 'domains' || stage === 'current_self' ||
+    stage === 'current_self_domains' || stage === 'quadrant_gap') {
+    if (!essay) throw new HttpsError('invalid-argument', 'Write your Best Possible Self first.');
+  }
+  if (stage === 'current_self' || stage === 'current_self_domains' || stage === 'quadrant_gap') {
+    if (!domains || DOMAINS.some((domain) => !domains[domain]?.trim())) {
+      throw new HttpsError('invalid-argument', 'Complete the four Best Possible Self areas first.');
+    }
+  }
+  if (stage === 'current_self_domains' || stage === 'quadrant_gap') {
+    if (!currentEssay) {
+      throw new HttpsError('invalid-argument', 'Write your Current Realistic Self first.');
+    }
+  }
+  if (stage === 'quadrant_gap' &&
+    (!currentDomains || DOMAINS.some((domain) => !currentDomains[domain]?.trim()))) {
+    throw new HttpsError('invalid-argument', 'Complete the four Current Realistic Self areas first.');
+  }
+}
+
+function completeDomainMap(domains: Profile['domains'] | undefined): domains is Profile['domains'] {
+  return !!domains && DOMAINS.every((domain) => !!domains[domain]?.trim());
+}
+
 export function parseDemographics(value: unknown): Demographics {
   const raw = asRecord(value);
   const selected = (field: 'gender' | 'education',
@@ -837,6 +1021,69 @@ export const studyLogEvent = onCall({ region: REGION }, async (request) => {
     }, { merge: true });
   });
   return { ok: true };
+});
+
+export const studySaveOnboardingProgress = onCall({ region: REGION }, async (request) => {
+  const uid = uidOrThrow(request);
+  const input = parseOnboardingProgress(asRecord(request.data)['data']);
+  const ref = runRef(uid);
+  return admin.firestore().runTransaction(async (tx) => {
+    const snap = await tx.get(ref);
+    if (!snap.exists) throw new HttpsError('failed-precondition', 'Open the study first.');
+    const state = await stateFromSnapshot(tx, uid, snap);
+    rejectAdminPaidRun(request, state);
+    if (!isStudyAdmin(request) && state.protocol.assignmentStrategy !== 'legacy_fixed' &&
+      !state.participant?.demographics) {
+      throw new HttpsError('failed-precondition', 'Complete participant details first.');
+    }
+    if (input.essay?.startsWith('Preview admin skip:')) requirePreviewAdmin(request, state);
+    if (Object.keys(state.sessions).length) {
+      throw new HttpsError('failed-precondition', 'Onboarding is locked after the first session.');
+    }
+    const onboardingDraft = mergeOnboardingProgress(state, input, new Date().toISOString());
+    validateOnboardingProgressStage(state, onboardingDraft);
+    let onboarding = state.onboarding;
+    let profileChanged = false;
+    if (onboarding) {
+      const mirror: Record<string, unknown> = {};
+      if (input.essay) mirror['essay'] = input.essay;
+      if (completeDomainMap(input.domains)) mirror['domains'] = input.domains;
+      if (input.goal) mirror['goal'] = input.goal;
+      if (input.currentSelf) {
+        const essay = input.currentSelf.essay ?? onboarding.currentSelf?.essay ??
+          onboardingDraft.currentSelf?.essay;
+        const domains = completeDomainMap(input.currentSelf.domains)
+          ? input.currentSelf.domains : onboarding.currentSelf?.domains;
+        if (essay && completeDomainMap(domains)) {
+          mirror['currentSelf'] = { essay, domains };
+        }
+      }
+      if (input.quadrantGap) {
+        const alignment = input.quadrantGap.alignment ?? onboarding.quadrantGap?.alignment;
+        const largestGap = input.quadrantGap.largestGap ?? onboarding.quadrantGap?.largestGap;
+        if (alignment && largestGap) {
+          mirror['quadrantGap'] = { alignment, largestGap };
+        }
+      }
+      profileChanged = Object.keys(mirror).length > 0;
+      if (profileChanged) {
+        onboarding = {
+          ...parseProfile({ ...onboarding, ...mirror }),
+          calendarByDate: state.calendarByDate,
+        };
+      }
+    }
+    const patch = {
+      onboardingDraft,
+      ...(onboarding && profileChanged ? { onboarding } : {}),
+      ...analysisMetadata(snap.data()).patch,
+      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+    };
+    ensureDocumentCapacity(snap.data(), patch);
+    // Replace each top-level map to avoid retaining fields removed from a draft.
+    tx.set(ref, patch, { mergeFields: Object.keys(patch) });
+    return { ...state, onboardingDraft, ...(onboarding ? { onboarding } : {}) };
+  });
 });
 
 export const studySaveBestPossibleSelfDraft = onCall({ region: REGION }, async (request) => {

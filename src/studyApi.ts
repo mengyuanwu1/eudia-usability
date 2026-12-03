@@ -51,6 +51,27 @@ export interface BestPossibleSelfDraft {
   updatedAt?: string;
 }
 
+export type OnboardingProgressStage =
+  | 'intro' | 'imagery' | 'essay' | 'domains'
+  | 'current_self' | 'current_self_domains' | 'quadrant_gap';
+
+export interface OnboardingProgressInput {
+  stage: OnboardingProgressStage;
+  essay?: string;
+  domains?: DomainSummaries;
+  goal?: string;
+  currentSelf?: { essay?: string; domains?: DomainSummaries };
+  quadrantGap?: { alignment?: Record<Domain, number>; largestGap?: string };
+}
+
+export interface OnboardingProgressDraft {
+  stage?: OnboardingProgressStage;
+  bestPossibleSelf?: BestPossibleSelfDraft;
+  currentSelf?: { essay?: string; domains?: DomainSummaries; updatedAt?: string };
+  quadrantGap?: { alignment?: Record<Domain, number>; largestGap?: string; updatedAt?: string };
+  updatedAt?: string;
+}
+
 export interface CalendarEvent {
   id: string;
   title: string;
@@ -137,7 +158,7 @@ export interface StudyState {
   protocolVersion: number;
   protocol: StudyProtocol;
   onboarding?: ParticipantProfile;
-  onboardingDraft?: { bestPossibleSelf?: BestPossibleSelfDraft };
+  onboardingDraft?: OnboardingProgressDraft;
   participant?: {
     source: 'prolific' | 'preview';
     prolificPid?: string;
@@ -648,6 +669,18 @@ export async function saveBestPossibleSelfDraft(
 ): Promise<StudyState> {
   if (backendMode === 'demo') {
     const state = demoState();
+    if (state.onboarding) {
+      return saveDemoState({
+        ...state,
+        onboardingDraft: undefined,
+        onboarding: {
+          ...state.onboarding,
+          essay: data.essay,
+          ...(data.domains !== undefined ? { domains: data.domains } : {}),
+          ...(data.goal !== undefined ? { goal: data.goal } : {}),
+        },
+      });
+    }
     return saveDemoState({
       ...state,
       onboardingDraft: {
@@ -657,6 +690,66 @@ export async function saveBestPossibleSelfDraft(
     });
   }
   return cleanState(await callStudy<StudyState>('studySaveBestPossibleSelfDraft', { data }));
+}
+
+export async function saveOnboardingProgress(data: OnboardingProgressInput): Promise<StudyState> {
+  if (backendMode === 'demo') {
+    const state = demoState();
+    const updatedAt = new Date().toISOString();
+    const previousDraft = state.onboardingDraft;
+    const previousBps = previousDraft?.bestPossibleSelf;
+    const essay = data.essay ?? previousBps?.essay;
+    const hasBpsChange = data.essay !== undefined || data.domains !== undefined || data.goal !== undefined;
+    const onboardingDraft: OnboardingProgressDraft = {
+      ...previousDraft,
+      stage: data.stage,
+      updatedAt,
+      ...(hasBpsChange && essay ? {
+        bestPossibleSelf: {
+          ...previousBps,
+          essay,
+          ...(data.domains !== undefined ? { domains: data.domains } : {}),
+          ...(data.goal !== undefined ? { goal: data.goal } : {}),
+          updatedAt,
+        },
+      } : {}),
+      ...(data.currentSelf ? {
+        currentSelf: { ...previousDraft?.currentSelf, ...data.currentSelf, updatedAt },
+      } : {}),
+      ...(data.quadrantGap ? {
+        quadrantGap: { ...previousDraft?.quadrantGap, ...data.quadrantGap, updatedAt },
+      } : {}),
+    };
+    const completeDomains = (domains?: DomainSummaries) =>
+      !!domains && DOMAINS.every((domain) => !!domains[domain]?.trim());
+    const currentSelf = state.onboarding?.currentSelf && data.currentSelf
+      ? {
+        essay: data.currentSelf.essay || state.onboarding.currentSelf.essay,
+        domains: completeDomains(data.currentSelf.domains)
+          ? data.currentSelf.domains! : state.onboarding.currentSelf.domains,
+      }
+      : state.onboarding?.currentSelf;
+    const quadrantGap = state.onboarding?.quadrantGap && data.quadrantGap
+      ? {
+        alignment: data.quadrantGap.alignment ?? state.onboarding.quadrantGap.alignment,
+        largestGap: data.quadrantGap.largestGap || state.onboarding.quadrantGap.largestGap,
+      }
+      : state.onboarding?.quadrantGap;
+    const onboarding = state.onboarding ? {
+      ...state.onboarding,
+      ...(data.essay ? { essay: data.essay } : {}),
+      ...(completeDomains(data.domains) ? { domains: data.domains! } : {}),
+      ...(data.goal ? { goal: data.goal } : {}),
+      ...(currentSelf ? { currentSelf } : {}),
+      ...(quadrantGap ? { quadrantGap } : {}),
+    } : undefined;
+    return saveDemoState({
+      ...state,
+      onboardingDraft,
+      ...(onboarding ? { onboarding } : {}),
+    });
+  }
+  return cleanState(await callStudy<StudyState>('studySaveOnboardingProgress', { data }));
 }
 
 export async function saveDemographics(data: Demographics): Promise<StudyState> {

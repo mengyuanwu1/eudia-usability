@@ -39,7 +39,7 @@ export function CurrentSelfWriteScreen({ value, onChange, busy, onBack, onNext }
       <textarea className="textarea lined" value={value.essay} onChange={(event) => onChange({ ...value, essay: event.target.value })} placeholder="Right now, my life looks like…" />
     </label>
     <div className="actions">
-      <button className="btn" disabled={!value.essay.trim() || busy} onClick={onNext}>{busy ? 'Organizing…' : 'Continue to four areas'}</button>
+      <button className="btn" disabled={!value.essay.trim() || busy} onClick={onNext}>{busy ? 'Saving and organizing…' : 'Save and continue to four areas'}</button>
       <button className="btn ghost" disabled={busy} onClick={onBack}>Back</button>
     </div>
   </>;
@@ -61,7 +61,7 @@ export function CurrentSelfDomainsScreen({ value, onChange, busy, onBack, onNext
       </div>)}
     </div>
     <div className="actions">
-      <button className="btn" disabled={!complete || busy} onClick={onNext}>Continue to your values map</button>
+      <button className="btn" disabled={!complete || busy} onClick={onNext}>{busy ? 'Saving…' : 'Save and continue to your values map'}</button>
       <button className="btn ghost" disabled={busy} onClick={onBack}>Back</button>
     </div>
   </>;
