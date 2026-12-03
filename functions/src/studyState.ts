@@ -17,6 +17,7 @@ import {
   reflectionChatPrefix, type ReflectionChatMessage,
 } from './studyReflectionChat';
 import { validateCompletedPhilosophySession } from './studyPhilosophy';
+import { validPhilosopherOptionIds } from './studyPhilosopherCatalog';
 import { canonicalProlificPid } from './studyParticipantLogin';
 
 const REGION = 'us-central1';
@@ -2383,6 +2384,10 @@ export const studySaveSession = onCall({ region: REGION }, async (request) => {
     }
     if (key === 'philosophy_active') {
       validateCompletedPhilosophySession(sessionData['messages']);
+      if (sessionData['recommendationOptions'] !== undefined &&
+        !validPhilosopherOptionIds(sessionData['recommendationOptions'], sessionData['philosopher'])) {
+        throw new HttpsError('invalid-argument', 'Choose from four distinct philosopher options.');
+      }
     }
     if (!editableTest) {
       const index = state.protocol.sessionOrder.indexOf(key);

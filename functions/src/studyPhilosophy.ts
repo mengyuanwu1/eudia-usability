@@ -41,6 +41,6 @@ export function validateCompletedPhilosophySession(raw: unknown): void {
   if (messages.length < MIN_PHILOSOPHY_TURNS * 2 + 1 ||
     messages.at(-1)?.role !== 'assistant') {
     throw new HttpsError('invalid-argument',
-      `Exchange at least ${MIN_PHILOSOPHY_TURNS} messages with Eudia before finishing.`);
+      `Exchange at least ${MIN_PHILOSOPHY_TURNS} messages in the conversation before finishing.`);
   }
 }

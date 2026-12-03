@@ -15,6 +15,7 @@ import {
   getCurrentUser,
   getLaunchContext,
   getPhilosophers,
+  contextualPhilosopherChoices,
   getStudy,
   recommendPhilosopher,
   runPhilosophy,
@@ -46,6 +47,7 @@ import {
   type ExerciseKind,
   type GeneratedChallenge,
   type ParticipantProfile,
+  type PhilosopherOption,
   type PhilosopherRecommendation,
   type QuadrantGapInsights,
   type QuadrantGapRecord,
@@ -806,7 +808,7 @@ function SessionContent({
     case 'reflection_baseline': return <ReflectionBaseline state={state} draft={draft} update={update} busy={busy} editing={editingBaseline} editingCalendar={editingCalendar} calendarControls={calendarControls} onComplete={onComplete} />;
     case 'reflection_active': return <ReflectionActive state={state} draft={draft} update={update} busy={busy} recoveryControl={reflectionRecovery} onConfirm={onConfirmReflection!} onComplete={onComplete} />;
     case 'philosophy_baseline': return <PhilosophyBaseline draft={draft} update={update} busy={busy} onComplete={onComplete} />;
-    case 'philosophy_active': return <PhilosophyActive profile={state.onboarding ?? { bestPossibleSelf: { writeup: '', domains: emptyDomains() } }} draft={draft} update={update} busy={busy} preview={preview} onComplete={onComplete} />;
+    case 'philosophy_active': return <PhilosophyActive profile={state.onboarding ?? { bestPossibleSelf: { writeup: '', domains: emptyDomains() } }} baselineAnswers={Array.isArray(asRecord(state.sessions.philosophy_baseline?.data).answers) ? (asRecord(state.sessions.philosophy_baseline?.data).answers as unknown[]).filter((answer): answer is string => typeof answer === 'string') : []} draft={draft} update={update} busy={busy} preview={preview} onComplete={onComplete} />;
     case 'challenge_baseline': return <ChallengeBaseline draft={draft} update={update} busy={busy} onComplete={onComplete} />;
     case 'challenge_active': return <ChallengeActive state={state} draft={draft} update={update} busy={busy} onComplete={onComplete} />;
   }
@@ -837,6 +839,9 @@ function draftFromSavedTestSession(key: SessionKey, data: unknown): Record<strin
   if (key === 'philosophy_baseline') return { answers: saved.answers };
   if (key === 'philosophy_active') return {
     philosopherId: saved.philosopher, phase: 'choose', messages: [],
+    recommendationOptions: saved.recommendationOptions,
+    recommendationId: saved.recommendation,
+    recommendationReason: saved.recommendationReason,
   };
   if (key === 'challenge_baseline' || key === 'challenge_active') return {
     goal: saved.goal, situation: saved.situation, action: saved.action,
@@ -2490,44 +2495,133 @@ function PhilosophyBaseline({ draft, update, busy, onComplete }: {
   </>;
 }
 
-function PhilosophyActive({ profile, draft, update, busy, preview = false, onComplete }: {
-  profile: ParticipantProfile; draft: Record<string, unknown>; update: (patch: Record<string, unknown>) => void;
+function acceptedPhilosopherOptions(raw: unknown): PhilosopherOption[] {
+  if (!Array.isArray(raw) || raw.length !== 4) return [];
+  const catalog = getPhilosophers();
+  const options = raw.map((value) => {
+    const item = asRecord(value);
+    const known = catalog.find((person) => person.id === item.id);
+    if (!known) return null;
+    return {
+      ...known,
+      ...(typeof item.summary === 'string' ? { summary: item.summary } : {}),
+      ...(typeof item.education === 'string' ? { education: item.education } : {}),
+      ...(typeof item.reason === 'string' ? { reason: item.reason } : {}),
+    };
+  });
+  if (options.some((item) => !item) || new Set(options.map((item) => item?.id)).size !== 4) return [];
+  return options as PhilosopherOption[];
+}
+
+function normalizePhilosopherRecommendation(
+  raw: unknown, profile: ParticipantProfile, baselineAnswers: readonly string[], selectedId: string,
+): PhilosopherRecommendation {
+  const source = asRecord(raw);
+  const options = acceptedPhilosopherOptions(source.options);
+  const choices = options.length ? [...options] : contextualPhilosopherChoices(profile, baselineAnswers, selectedId);
+  const selected = getPhilosophers().find((person) => person.id === selectedId);
+  if (selected && !choices.some((person) => person.id === selectedId)) choices[3] = selected;
+  const suggested = choices.find((person) => person.id === source.id) ?? choices[0];
+  return {
+    ...suggested,
+    selectionVersion: 2,
+    reason: typeof source.reason === 'string' && source.reason.trim()
+      ? source.reason.trim() : 'This perspective may connect with the direction you described.',
+    options: choices,
+  };
+}
+
+function restoredPhilosopherRecommendation(
+  draft: Record<string, unknown>, profile: ParticipantProfile, baselineAnswers: readonly string[], selectedId: string,
+): PhilosopherRecommendation | null {
+  const prior = asRecord(draft.recommendation);
+  if (prior.selectionVersion === 2 && acceptedPhilosopherOptions(prior.options).length === 4) {
+    return normalizePhilosopherRecommendation(prior, profile, baselineAnswers, selectedId);
+  }
+  const ids = draft.recommendationOptions;
+  if (!Array.isArray(ids)) return null;
+  const options = acceptedPhilosopherOptions(ids.map((id) => ({ id })));
+  if (options.length !== 4) return null;
+  return normalizePhilosopherRecommendation({
+    id: draft.recommendationId, reason: draft.recommendationReason, options,
+  }, profile, baselineAnswers, selectedId);
+}
+
+const PHILOSOPHER_EVERYDAY_EXAMPLES: Record<string, string> = {
+  aristotle: 'If courage matters to you, try one honest conversation today and notice how repeated choices can shape a habit.',
+  epictetus: 'When a plan changes, separate the outcome you cannot guarantee from the response you can still choose.',
+  confucius: 'In a busy week, listening closely or keeping one small promise can express care for a relationship.',
+  simone_de_beauvoir: 'When expectations pull in different directions, consider both your own freedom and the people affected by your choice.',
+  bell_hooks: 'Care can mean a concrete act: listening honestly, honoring a boundary, or offering support that someone can use.',
+  john_dewey: 'If you feel stuck, try one small step, observe what happens, and revise your approach from that experience.',
+  hannah_arendt: 'A new project can begin with one invitation, conversation, or action that brings other people into the process.',
+  martha_nussbaum: 'A goal may need time, health, help, or access. Notice which real support would make it possible.',
+  soren_kierkegaard: 'A commitment might begin with one choice that reflects your values, even when you cannot predict the outcome.',
+  laozi: 'In a tense moment, a simpler step or a pause may work better than pushing harder against everything.',
+  john_stuart_mill: 'Trying a path of your own can make room for growth while still considering its effects on other people.',
+  iris_murdoch: 'Before responding to someone, pause to notice what you may have missed about their situation or intentions.',
+};
+
+function philosophyEducationDigest(philosopherId: string, education: string): { core: string; practice: string; question: string } {
+  const [idea = '', application = ''] = education.split(/\n\n+/);
+  const sentences = (text: string) => text.trim().split(/(?<=[.!?])\s+/).filter(Boolean);
+  const core = sentences(idea).slice(0, 3).join(' ');
+  const questions = sentences(application).filter((sentence) => sentence.endsWith('?'));
+  const question = questions[questions.length - 1]
+    ?? 'What might this perspective help you notice in your own situation?';
+  const practice = PHILOSOPHER_EVERYDAY_EXAMPLES[philosopherId]
+    ?? 'Consider what this idea looks like in a choice you face today.';
+  return { core, practice, question };
+}
+
+function PhilosophyActive({ profile, baselineAnswers, draft, update, busy, preview = false, onComplete }: {
+  profile: ParticipantProfile; baselineAnswers: string[]; draft: Record<string, unknown>;
+  update: (patch: Record<string, unknown>) => void;
   busy: boolean; preview?: boolean; onComplete: (data: unknown) => void;
 }) {
   const maxConversationTurns = 12;
-  const savedRecommendation = draft.recommendation && typeof draft.recommendation === 'object' ? draft.recommendation as PhilosopherRecommendation : null;
-  const [recommendation, setRecommendation] = useState<PhilosopherRecommendation | null>(savedRecommendation);
-  const [recommending, setRecommending] = useState(!preview && !savedRecommendation && !draft.philosopherId && (!draft.phase || draft.phase === 'choose'));
+  const selectedId = typeof draft.philosopherId === 'string' ? draft.philosopherId : '';
+  const phase = typeof draft.phase === 'string' ? draft.phase : 'choose';
+  const [recommendation, setRecommendation] = useState<PhilosopherRecommendation | null>(() =>
+    restoredPhilosopherRecommendation(draft, profile, baselineAnswers, selectedId)
+    ?? (preview || phase !== 'choose'
+      ? normalizePhilosopherRecommendation(null, profile, baselineAnswers, selectedId) : null));
+  const [recommending, setRecommending] = useState(!preview && !recommendation && phase === 'choose');
   const [sending, setSending] = useState(false);
   const [localError, setLocalError] = useState('');
   const chatEnd = useRef<HTMLDivElement>(null);
-  const selectedId = typeof draft.philosopherId === 'string' ? draft.philosopherId : '';
-  const phase = typeof draft.phase === 'string' ? draft.phase : 'choose';
   const input = typeof draft.input === 'string' ? draft.input : '';
   const messages = Array.isArray(draft.messages) ? draft.messages.filter((message): message is ChatMessage => !!message && typeof message === 'object' && (message as ChatMessage).role !== undefined && typeof (message as ChatMessage).content === 'string') : [];
-  const philosophers = getPhilosophers();
-  const selected = philosophers.find((person) => person.id === selectedId) ?? (recommendation?.id === selectedId ? recommendation : undefined);
+  const options = recommendation?.options ?? [];
+  const selectedOption = options.find((person) => person.id === selectedId);
+  const selected = selectedOption
+    ?? getPhilosophers().find((person) => person.id === selectedId);
   const userTurns = messages.filter((message) => message.role === 'user').length;
   const awaitingAssistant = messages[messages.length - 1]?.role === 'user';
   const completedTurns = userTurns - (awaitingAssistant ? 1 : 0);
+  const contextKey = [profile.bestPossibleSelf.writeup, ...Object.values(profile.bestPossibleSelf.domains),
+    profile.currentSelf?.writeup ?? '', ...baselineAnswers].join('|');
 
   useEffect(() => {
-    if (preview || savedRecommendation || selectedId || phase !== 'choose') return;
+    if (preview || recommendation || phase !== 'choose') return;
     let cancelled = false;
     const startedAt = performance.now();
-    void recommendPhilosopher(profile).then((result) => {
+    void recommendPhilosopher(profile, baselineAnswers).then((result) => {
       if (cancelled) return;
-      setRecommendation(result);
-      update({ recommendation: result });
+      const personalized = normalizePhilosopherRecommendation(result, profile, baselineAnswers, selectedId);
+      setRecommendation(personalized);
+      update({ recommendation: personalized });
       trackAi('recommend_philosopher', 'success', startedAt);
     }).catch((cause) => {
-      if (!cancelled) {
-        trackAi('recommend_philosopher', 'error', startedAt);
-        setLocalError(`Eudia could not suggest a philosopher. You can choose one below. ${errorText(cause)}`);
-      }
+      if (cancelled) return;
+      trackAi('recommend_philosopher', 'error', startedAt);
+      const fallback = normalizePhilosopherRecommendation(null, profile, baselineAnswers, selectedId);
+      setRecommendation(fallback);
+      update({ recommendation: fallback });
+      setLocalError(`Personalized suggestions are unavailable right now. You can still choose a perspective below. ${errorText(cause)}`);
     }).finally(() => { if (!cancelled) setRecommending(false); });
     return () => { cancelled = true; };
-  }, [preview, profile.bestPossibleSelf.writeup]);
+  }, [preview, contextKey, phase]);
   useEffect(() => { chatEnd.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); }, [messages.length]);
 
   const beginChat = async () => {
@@ -2559,31 +2653,37 @@ function PhilosophyActive({ profile, draft, update, busy, preview = false, onCom
     }
     finally { setSending(false); }
   };
-  const education = selected?.education ?? recommendation?.education;
-  const suggestedReason = selectedId === recommendation?.id ? recommendation.reason : '';
+  const education = selected?.education ?? '';
+  const digest = philosophyEducationDigest(selected?.id ?? '', education);
+  const chosenForSuggestion = selectedId === recommendation?.id;
+  const whyThisPerson = (chosenForSuggestion ? recommendation?.reason : selectedOption?.reason)
+    || 'You chose this perspective. Its central idea offers another way to explore the direction and situation you described.';
   return <>
-    <h2>A perspective chosen for you—and by you.</h2>
-    <p className="lead">Choose a philosopher. Eudia will introduce one idea, then explore your own life through that perspective.</p>
+    <h2>{phase === 'choose' ? 'Choose a perspective for your story.' : phase === 'education' ? `Meet ${selected?.name ?? 'your philosopher'}.` : phase === 'reason' ? `Why ${selected?.name ?? 'this perspective'}?` : `A conversation with ${selected?.name ?? 'your philosopher'}.`}</h2>
     {localError && <div className="inline-error" role="alert">{localError}</div>}
     {phase === 'choose' && <>
-      {recommendation && <div className="panel tint"><p className="prompt-meta">EUDIA’S SUGGESTION</p><h3>{recommendation.name}</h3><p className="body-copy">{recommendation.reason}</p></div>}
-      {recommending && <p className="body-copy">Eudia is finding a perspective that fits your writing…</p>}
-      <div className="philosopher-grid">{philosophers.map((person) => <button type="button" key={person.id} className={`philosopher-option ${selectedId === person.id ? 'selected' : ''}`} aria-pressed={selectedId === person.id} onClick={() => update({ philosopherId: person.id })}><strong>{person.name}{recommendation?.id === person.id && <span className="recommended-tag">Suggested</span>}</strong><span>{person.summary ?? person.education}</span></button>)}</div>
-      <div className="actions"><button className="btn" disabled={!selected} onClick={() => update({ phase: 'education' })}>Learn about {selected?.name ?? 'this philosopher'}</button></div>
+      <p className="lead">These four perspectives were chosen from what you shared. Pick the one you want to explore.</p>
+      {recommending && <p className="body-copy" role="status">Eudia is finding four perspectives that fit your writing…</p>}
+      {options.length === 4 && <div className="philosopher-grid">{options.map((person) => <button type="button" key={person.id} className={`philosopher-option ${selectedId === person.id ? 'selected' : ''}`} aria-pressed={selectedId === person.id} onClick={() => update({ philosopherId: person.id })}><strong>{person.name}{recommendation?.id === person.id && <span className="recommended-tag">Suggested</span>}</strong><span>{person.summary ?? ''}</span>{person.reason && <span className="philosopher-option-reason">{person.reason}</span>}</button>)}</div>}
+      <div className="actions"><button className="btn" disabled={!options.some((person) => person.id === selectedId)} onClick={() => update({ phase: 'education' })}>Learn about {selected?.name ?? 'this philosopher'}</button></div>
     </>}
     {phase === 'education' && selected && <>
-      <div className="education-card"><p className="prompt-meta">THE PERSPECTIVE</p><h3>{selected.name}</h3>{education?.split(/\n\n+/).map((paragraph, index) => <p key={index}>{paragraph}</p>)}</div>
-      {suggestedReason && <div className="panel tint"><p className="prompt-meta">WHY EUDIA SUGGESTED THIS PERSPECTIVE</p><p className="body-copy">{suggestedReason}</p></div>}
-      <EudiaMessage><p>Now let’s see what this perspective brings out in your own story. Your words matter most here.</p></EudiaMessage>
-      <div className="actions"><button className="btn" disabled={sending} onClick={() => void beginChat()}>{sending ? 'Beginning…' : 'Start conversation'}</button><button className="btn ghost" onClick={() => update({ phase: 'choose' })}>Choose someone else</button></div>
+      <p className="lead">A short introduction to the idea you’ll use in conversation.</p>
+      <div className="education-card philosophy-learning-card"><div><p className="prompt-meta">CORE IDEA</p><p>{digest.core}</p></div><div><p className="prompt-meta">IN EVERYDAY LIFE</p><p>{digest.practice}</p></div><div><p className="prompt-meta">A QUESTION TO CONSIDER</p><p>{digest.question}</p></div></div>
+      <div className="actions"><button className="btn" onClick={() => update({ phase: 'reason' })}>Why this philosopher?</button><button className="btn ghost" onClick={() => update({ phase: 'choose' })}>Back to choices</button></div>
+    </>}
+    {phase === 'reason' && selected && <>
+      <p className="lead">Here is how this philosopher’s idea connects with what you shared.</p>
+      <div className="panel tint"><p className="prompt-meta">{chosenForSuggestion ? 'WHY EUDIA SUGGESTED THIS PERSON' : 'WHY THIS PERSPECTIVE COULD FIT'}</p><h3>{selected.name}</h3><p className="body-copy">{whyThisPerson}</p></div>
+      <div className="actions"><button className="btn" disabled={sending} onClick={() => void beginChat()}>{sending ? 'Beginning…' : 'Start conversation'}</button><button className="btn ghost" disabled={sending} onClick={() => update({ phase: 'education' })}>Back to introduction</button></div>
     </>}
     {phase === 'chat' && selected && <>
-      <div className="panel tint"><p className="prompt-meta">YOUR CONVERSATION WITH EUDIA</p><h3>Through {selected.name}’s perspective</h3><p className="body-copy">Explore at least three exchanges. After that, you can finish whenever you’re ready or keep talking.</p></div>
-      <div className="chat-stream" aria-live="polite">{messages.map((message, index) => <div className={`chat-line ${message.role}`} key={`${index}-${message.role}`}>{message.content}</div>)}{sending && <div className="chat-line assistant">Eudia is thinking…</div>}<div ref={chatEnd} /></div>
-      {awaitingAssistant && <div className="actions"><button className="btn ghost" disabled={sending} onClick={() => void sendTurn(true)}>{sending ? 'Eudia is thinking…' : 'Get Eudia’s reply'}</button></div>}
-      {!awaitingAssistant && userTurns < maxConversationTurns && <div className="chat-compose"><label className="field" style={{ flex: 1, margin: 0 }}><span className="field-label">Your reply{userTurns < 3 ? ` · ${userTurns + 1} of at least 3` : ''}</span><textarea className="textarea" value={input} onChange={(event) => update({ input: event.target.value })} placeholder="Tell Eudia what comes to mind…" /></label><button className="btn" disabled={!input.trim() || sending} onClick={() => void sendTurn()}>Send</button></div>}
+      <div className="panel tint"><p className="prompt-meta">YOUR CONVERSATION</p><h3>{selected.name}</h3><p className="body-copy">AI portrayal of {selected.name}’s ideas, not the historical person. Explore at least three exchanges; then you can finish or keep talking.</p></div>
+      <div className="chat-stream" aria-live="polite">{messages.map((message, index) => <div className={`chat-line ${message.role}`} key={`${index}-${message.role}`}><span className="chat-speaker">{message.role === 'assistant' ? selected.name : 'You'}</span><span>{message.content}</span></div>)}{sending && <div className="chat-line assistant"><span className="chat-speaker">{selected.name}</span><span>Thinking…</span></div>}<div ref={chatEnd} /></div>
+      {awaitingAssistant && <div className="actions"><button className="btn ghost" disabled={sending} onClick={() => void sendTurn(true)}>{sending ? 'Thinking…' : `Get ${selected.name}’s reply`}</button></div>}
+      {!awaitingAssistant && userTurns < maxConversationTurns && <div className="chat-compose"><label className="field" style={{ flex: 1, margin: 0 }}><span className="field-label">Your reply{userTurns < 3 ? ` · ${userTurns + 1} of at least 3` : ''}</span><textarea className="textarea" value={input} onChange={(event) => update({ input: event.target.value })} placeholder="What comes to mind?" /></label><button className="btn" disabled={!input.trim() || sending} onClick={() => void sendTurn()}>Send</button></div>}
       {!awaitingAssistant && userTurns >= maxConversationTurns && <p className="body-copy">You’ve reached the end of this conversation.</p>}
-      {completedTurns >= 3 && <div className="actions"><button className="btn" disabled={busy || sending || awaitingAssistant} onClick={() => onComplete({ philosopher: selected.id, philosopherName: selected.name, education, recommendation: recommendation?.id, ...(suggestedReason ? { recommendationReason: suggestedReason } : {}), messages })}>{busy ? 'Saving…' : 'Finish conversation'}</button></div>}
+      {completedTurns >= 3 && <div className="actions"><button className="btn" disabled={busy || sending || awaitingAssistant} onClick={() => onComplete({ philosopher: selected.id, philosopherName: selected.name, education, recommendation: recommendation?.id, ...(options.length === 4 ? { recommendationOptions: options.map((person) => person.id) } : {}), ...(recommendation?.reason ? { recommendationReason: recommendation.reason } : {}), messages })}>{busy ? 'Saving…' : 'Finish conversation'}</button></div>}
     </>}
   </>;
 }

@@ -281,8 +281,14 @@ export interface Philosopher {
   education: string;
 }
 
+export interface PhilosopherOption extends Philosopher {
+  reason?: string;
+}
+
 export interface PhilosopherRecommendation extends Philosopher {
+  selectionVersion: 2;
   reason: string;
+  options: PhilosopherOption[];
 }
 
 export interface GeneratedChallenge {
@@ -305,33 +311,113 @@ export const PHILOSOPHERS: Philosopher[] = [
     id: 'aristotle',
     name: 'Aristotle',
     summary: 'Explore flourishing through habits, character, and practical judgment.',
-    education:
-      'Aristotle described flourishing as an activity: living well through the choices and relationships that make up a whole life. He thought virtues such as courage and generosity become more reliable through practice. A good choice also calls for practical judgment about the particulars of a situation, rather than following one rigid rule.\n\nFrom this perspective, an aspiration is more than a distant outcome. It can be explored through the habits it asks you to build today. You might consider which repeated actions already express the person you hope to become, and where your daily pattern pulls in another direction.',
+    education: 'Aristotle described flourishing as something we do across a whole life. He thought virtues such as courage and generosity grow through practice, and that good choices need judgment about the particular situation.\n\nWhich small, repeated action would help you practice the kind of person you hope to become?',
   },
   {
     id: 'epictetus',
     name: 'Epictetus',
     summary: 'Examine what you can choose when outcomes remain uncertain.',
-    education:
-      'Epictetus, a Stoic philosopher, distinguished our own judgments and choices from outcomes we cannot fully control. Other people, luck, and the results of our efforts can matter deeply, yet they do not always obey our plans. His question is where we can act with care and integrity within that uncertainty.\n\nThis perspective does not require pretending that disappointment or difficulty feels easy. It invites you to notice when energy goes into managing an uncontrollable result, then consider the next response that is genuinely yours to choose. What would a good response look like in the situation you described?',
+    education: 'Epictetus, a Stoic philosopher, distinguished our judgments and choices from outcomes we cannot fully control. His perspective asks where we can act with care and integrity amid uncertainty.\n\nWhat part of your response is yours to choose in the situation you described?',
   },
   {
     id: 'simone_de_beauvoir',
     name: 'Simone de Beauvoir',
     summary: 'Consider freedom, responsibility, and the people affected by your choices.',
-    education:
-      'Simone de Beauvoir wrote about freedom as something lived in concrete circumstances, alongside other people whose freedom matters too. We do not choose every condition of our lives, but we still shape our projects through what we do within those conditions. She explored the ambiguity of wanting possibilities for ourselves while facing obligations, limits, and the claims of others.\n\nThis perspective can help you look at a tension between the life you want and the roles or expectations you carry now. Which commitments feel chosen, which feel inherited, and how might you pursue your own direction while recognizing the people affected by it?',
+    education: 'Simone de Beauvoir explored freedom as something lived in concrete circumstances alongside other people. We do not choose every condition of life, yet our projects still take shape through our choices.\n\nHow might you pursue your direction while recognizing the people affected by it?',
   },
   {
     id: 'confucius',
     name: 'Confucius',
     summary: 'Look at relationships and everyday conduct as paths to a good life.',
-    education:
-      'Confucius placed learning, relationships, and everyday conduct at the center of a good life. He saw character as something cultivated in ordinary interactions: how we listen, keep commitments, show respect, and respond to people around us. A meaningful direction is therefore expressed not only in private goals, but also in the quality of our shared lives.\n\nThis lens can help you examine which relationships and practices support the life you want to build. It may also reveal tensions between duties to others and your own growth. Rather than seeking a perfect rule, you can ask what thoughtful conduct would look like in one real encounter.',
+    education: 'Confucius placed learning, relationships, and everyday conduct at the center of a good life. Character is cultivated in ordinary interactions: listening, keeping commitments, and showing respect.\n\nWhat would thoughtful conduct look like in one relationship that matters to you?',
+  },
+  {
+    id: 'bell_hooks',
+    name: 'bell hooks',
+    summary: 'Consider care and love as deliberate practices in relationships.',
+    education: 'bell hooks wrote about love as a practice involving care, respect, responsibility, and trust. This view asks us to look at what we do in relationships, not only what we feel.\n\nWhat action would show the kind of care you want to give or receive?',
+  },
+  {
+    id: 'john_dewey',
+    name: 'John Dewey',
+    summary: 'Learn from concrete problems through reflection and experimentation.',
+    education: 'John Dewey treated experience as a starting point for reflective inquiry. When a situation feels unsettled, we can investigate it, try a considered response, and learn from what follows.\n\nWhat small experiment could help you learn more about the problem in front of you?',
+  },
+  {
+    id: 'hannah_arendt',
+    name: 'Hannah Arendt',
+    summary: 'Think about beginning something new through action with others.',
+    education: 'Hannah Arendt described action as a way people begin something new in a shared world. Because we act among others, their different perspectives matter too.\n\nWhat could you begin, and who would be part of that beginning?',
+  },
+  {
+    id: 'martha_nussbaum',
+    name: 'Martha Nussbaum',
+    summary: 'Ask what real opportunities people have to live and flourish.',
+    education: 'Martha Nussbaum asks what people are actually able to do and be. A good life depends on real opportunities and support, not simply on having an ideal in mind.\n\nWhat condition or resource would make your valued direction more possible?',
+  },
+  {
+    id: 'soren_kierkegaard',
+    name: 'Søren Kierkegaard',
+    summary: 'Consider personal commitment when certainty is unavailable.',
+    education: 'Søren Kierkegaard, writing within a Christian philosophical context, explored how a person becomes themselves through lived commitments. Reflection matters, yet it cannot remove every uncertainty before a choice.\n\nWhat commitment feels personally important even without a guaranteed outcome?',
+  },
+  {
+    id: 'laozi',
+    name: 'Laozi',
+    summary: 'Explore simplicity and unforced action in a difficult situation.',
+    education: 'The Laozi tradition values simplicity and wuwei: action that works with the situation rather than forcing it. This is not a call to do nothing.\n\nWhere might a simpler or less forceful response help you move forward?',
+  },
+  {
+    id: 'john_stuart_mill',
+    name: 'John Stuart Mill',
+    summary: 'Examine individuality and freedom from social conformity.',
+    education: 'John Stuart Mill defended individuality and the freedom to try different ways of living, while taking the effects of our actions on others seriously. He challenged conformity that leaves little room for personal growth.\n\nWhich choice feels genuinely yours, and how does it affect others?',
+  },
+  {
+    id: 'iris_murdoch',
+    name: 'Iris Murdoch',
+    summary: 'Look closely and fairly before deciding how to act.',
+    education: 'Iris Murdoch emphasized moral attention: trying to see a person or situation justly and lovingly, beyond our first assumptions. Clearer perception can change what a good response looks like.\n\nWhat might you notice if you looked at this situation with more patient attention?',
   },
 ];
 
 export const getPhilosophers = (): Philosopher[] => PHILOSOPHERS;
+
+const PHILOSOPHER_CONTEXT: Record<string, RegExp> = {
+  aristotle: /habit|character|virtue|practice|routine|discipline|flourish|good life|career/i,
+  epictetus: /control|uncertain|stress|anxious|worr|setback|failure|outcome|accept/i,
+  simone_de_beauvoir: /freedom|expectation|identity|role|responsib|choice|independen|limit/i,
+  confucius: /family|friend|relationship|community|parent|respect|duty|belong/i,
+  bell_hooks: /love|care|compassion|trust|healing|connect|support|relationship/i,
+  john_dewey: /learn|experiment|try|change|grow|school|curios|skill|experience/i,
+  hannah_arendt: /voice|public|community|lead|act|begin|politic|society|together/i,
+  martha_nussbaum: /opportun|access|health|well.being|emotion|support|resource|justice/i,
+  soren_kierkegaard: /meaning|commit|faith|decid|doubt|authentic|uncertain|purpose/i,
+  laozi: /balance|flow|rest|peace|nature|overwhelm|force|slow|adapt/i,
+  john_stuart_mill: /freedom|consequence|fair|harm|benefit|choice|well.being|right/i,
+  iris_murdoch: /attention|listen|understand|notice|reflect|see clearly|perspective/i,
+};
+
+/** A stable, context-based fallback for demo mode and temporary recommendation failures. */
+export function contextualPhilosopherChoices(
+  profile: ParticipantProfile, answers: readonly string[] = [], selectedId = '',
+): PhilosopherOption[] {
+  const context = [profile.bestPossibleSelf.writeup,
+    ...Object.values(profile.bestPossibleSelf.domains),
+    profile.currentSelf?.writeup ?? '',
+    ...Object.values(profile.currentSelf?.domains ?? {}), ...answers].join(' ');
+  let hash = 0;
+  for (const character of context) hash = (hash * 31 + character.charCodeAt(0)) >>> 0;
+  const ranked = PHILOSOPHERS.map((person, index) => ({
+    person,
+    score: PHILOSOPHER_CONTEXT[person.id]?.test(context) ? 1 : 0,
+    tie: (index * 7 + hash) % PHILOSOPHERS.length,
+  })).sort((left, right) => right.score - left.score || left.tie - right.tie);
+  const choices = ranked.slice(0, 4).map(({ person }) => person);
+  const previous = PHILOSOPHERS.find((person) => person.id === selectedId);
+  if (previous && !choices.some((person) => person.id === previous.id)) choices[3] = previous;
+  return choices.map((person) => ({ ...person }));
+}
 
 const backendMode =
   import.meta.env.VITE_STUDY_BACKEND_MODE ?? (import.meta.env.DEV ? 'demo' : 'firebase');
@@ -1368,15 +1454,13 @@ export async function transcribeBpsAudio(blob: Blob): Promise<string> {
 
 export async function recommendPhilosopher(
   profile: ParticipantProfile,
+  baselineAnswers: readonly string[] = [],
 ): Promise<PhilosopherRecommendation> {
   if (backendMode === 'demo') {
-    const text = `${profile.bestPossibleSelf.writeup} ${Object.values(profile.bestPossibleSelf.domains).join(' ')}`;
-    const match = /family|friend|relationship|community/i.test(text)
-      ? PHILOSOPHERS[3]
-      : /control|stress|uncertain|anxious/i.test(text)
-        ? PHILOSOPHERS[1]
-        : PHILOSOPHERS[0];
-    return { ...match, reason: `This perspective may connect with the direction you described.` };
+    const options = contextualPhilosopherChoices(profile, baselineAnswers);
+    const match = options[0];
+    return { ...match, selectionVersion: 2, options,
+      reason: `This perspective may connect with the direction you described.` };
   }
   return callStudy<PhilosopherRecommendation>('studyRecommendPhilosopher', { profile });
 }
@@ -1387,12 +1471,27 @@ export async function runPhilosophy(input: {
   profile: ParticipantProfile;
 }): Promise<{ reply: string }> {
   if (backendMode === 'demo') {
+    const prompts: Record<string, { opening: string; followUp: string }> = {
+      aristotle: { opening: 'I would begin with the habits that make up your days. Which one points toward the person you hope to become?', followUp: 'What small practice could help you develop that quality?' },
+      epictetus: { opening: 'I would ask what lies within your choice here, even if the outcome remains uncertain.', followUp: 'Which part of your response is yours to choose?' },
+      confucius: { opening: 'I would look at the relationships in this situation. Where could thoughtful conduct begin?', followUp: 'What would care and respect look like in one encounter?' },
+      simone_de_beauvoir: { opening: 'I would ask how your freedom meets the lives of others in this choice.', followUp: 'Whose freedom or responsibility is part of this decision?' },
+      bell_hooks: { opening: 'I would begin with care as something we practice. What action could make that care visible?', followUp: 'What would honest care ask you to do next?' },
+      john_dewey: { opening: 'I would treat this situation as something to learn from. What small experiment might you try?', followUp: 'What could you try, observe, and then reconsider?' },
+      hannah_arendt: { opening: 'I would ask what new beginning you could make with others in this situation.', followUp: 'Who might join you in taking a first step?' },
+      martha_nussbaum: { opening: 'I would ask what real opportunity would let you move toward the life you value.', followUp: 'What support or condition would make that possible?' },
+      soren_kierkegaard: { opening: 'I would consider the commitment before you, even if certainty is out of reach.', followUp: 'What choice would express a commitment that matters to you?' },
+      laozi: { opening: 'I would look for a simpler, less forceful way to meet this moment.', followUp: 'Where might a gentler response open a path forward?' },
+      john_stuart_mill: { opening: 'I would ask which path is genuinely yours and how it affects other people.', followUp: 'What freedom are you seeking, and who else is affected?' },
+      iris_murdoch: { opening: 'I would begin by looking more carefully. What part of this situation might you have overlooked?', followUp: 'What changes when you give this person or situation patient attention?' },
+    };
+    const voice = prompts[input.philosopher] ?? prompts.aristotle;
     const last = [...input.messages].reverse().find((message) => message.role === 'user')?.content;
-    const excerpt = last?.trim().slice(0, 120).replace(/[.!?…]+$/u, '');
+    const excerpt = last?.trim().slice(0, 80).replace(/[.!?…]+$/u, '');
     return {
       reply: excerpt
-        ? `What does “${excerpt}” reveal about the way you want to live?`
-        : `What part of your best possible self feels most important to you right now?`,
+        ? `I hear you describing “${excerpt}.” ${voice.followUp}`
+        : voice.opening,
     };
   }
   return callStudy<{ reply: string }>('studyPhilosophyTurn', input);
