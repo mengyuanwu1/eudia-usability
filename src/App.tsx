@@ -758,7 +758,7 @@ function ComparativeFeedbackScreen({ order, sessionOrder, draft, busy, onChange,
 }
 
 function SessionContent({
-  sessionKey, state, draft, update, busy, skipMode, editingBaseline, editingCalendar, calendarControls,
+  sessionKey, state, draft, update, busy, editingBaseline, editingCalendar, calendarControls,
   reflectionRecovery, onConfirmReflection, onComplete,
 }: {
   sessionKey: SessionKey;
@@ -766,7 +766,6 @@ function SessionContent({
   draft: Record<string, unknown>;
   update: (patch: Record<string, unknown>) => void;
   busy: boolean;
-  skipMode: boolean;
   editingBaseline?: boolean;
   editingCalendar?: boolean;
   calendarControls?: React.ReactNode;
@@ -778,7 +777,7 @@ function SessionContent({
     case 'reflection_baseline': return <ReflectionBaseline state={state} draft={draft} update={update} busy={busy} editing={editingBaseline} editingCalendar={editingCalendar} calendarControls={calendarControls} onComplete={onComplete} />;
     case 'reflection_active': return <ReflectionActive state={state} draft={draft} update={update} busy={busy} recoveryControl={reflectionRecovery} onConfirm={onConfirmReflection!} onComplete={onComplete} />;
     case 'philosophy_baseline': return <PhilosophyBaseline draft={draft} update={update} busy={busy} onComplete={onComplete} />;
-    case 'philosophy_active': return <PhilosophyActive profile={state.onboarding!} draft={draft} update={update} busy={busy} skipMode={skipMode} onComplete={onComplete} />;
+    case 'philosophy_active': return <PhilosophyActive profile={state.onboarding!} draft={draft} update={update} busy={busy} onComplete={onComplete} />;
     case 'challenge_baseline': return <ChallengeBaseline draft={draft} update={update} busy={busy} onComplete={onComplete} />;
     case 'challenge_active': return <ChallengeActive state={state} draft={draft} update={update} busy={busy} onComplete={onComplete} />;
   }
@@ -2051,7 +2050,7 @@ export default function App() {
               {!isReview && step.kind === 'session' && (<>
                 <p className="eyebrow">{sessionVersionLabel(step.key, sessionOrder)}</p>
                 {step.key === 'reflection_active' && study.sessions.reflection_baseline?.completedAt && <button type="button" className="btn ghost small version-review-button" onClick={() => navigateToStep({ kind: 'session', key: 'reflection_baseline', index: sessionOrder.indexOf('reflection_baseline') })}>Review or edit Version {sessionVersion('reflection_baseline', sessionOrder).versionNumber}</button>}
-                <SessionContent key={step.key} sessionKey={step.key} state={study} draft={sessionDrafts[step.key] ?? {}} update={(patch) => updateSessionDraft(step.key, patch)} busy={busy} skipMode={adminCanSkip} editingBaseline={editingBaseline} editingCalendar={editingSavedCalendar && calendarEditorOpen} calendarControls={step.key === 'reflection_baseline' ? renderReflectionCalendarPicker() : undefined} reflectionRecovery={step.key === 'reflection_active' ? renderActiveCalendarRecovery() : undefined} onConfirmReflection={async (checkpoint) => { setStudy(await saveReflectionActiveDraft(checkpoint)); }} onComplete={(data) => completeSession(step.key, data)} />
+                <SessionContent key={step.key} sessionKey={step.key} state={study} draft={sessionDrafts[step.key] ?? {}} update={(patch) => updateSessionDraft(step.key, patch)} busy={busy} editingBaseline={editingBaseline} editingCalendar={editingSavedCalendar && calendarEditorOpen} calendarControls={step.key === 'reflection_baseline' ? renderReflectionCalendarPicker() : undefined} reflectionRecovery={step.key === 'reflection_active' ? renderActiveCalendarRecovery() : undefined} onConfirmReflection={async (checkpoint) => { setStudy(await saveReflectionActiveDraft(checkpoint)); }} onComplete={(data) => completeSession(step.key, data)} />
               </>)}
               {!isReview && step.kind === 'survey' && <SurveyScreen key={step.key} sessionKey={step.key} sessionOrder={sessionOrder} initial={surveyDrafts[step.key] ?? {}} busy={busy} onChange={(answers) => setSurveyDrafts((previous) => ({ ...previous, [step.key]: answers }))} onSubmit={(answers) => handleSurvey(step.key, answers)} />}
               {!isReview && step.kind === 'comparative' && <ComparativeFeedbackScreen order={exerciseOrder} sessionOrder={sessionOrder} draft={comparativeDraft} busy={busy} onChange={setComparativeDraft} onSubmit={(data) => void commit(() => saveComparativeFeedback(data), () => trackSafe('comparative_feedback_submitted'))} />}
@@ -2334,14 +2333,14 @@ function PhilosophyBaseline({ draft, update, busy, onComplete }: {
   </>;
 }
 
-function PhilosophyActive({ profile, draft, update, busy, skipMode, onComplete }: {
+function PhilosophyActive({ profile, draft, update, busy, onComplete }: {
   profile: ParticipantProfile; draft: Record<string, unknown>; update: (patch: Record<string, unknown>) => void;
-  busy: boolean; skipMode: boolean; onComplete: (data: unknown) => void;
+  busy: boolean; onComplete: (data: unknown) => void;
 }) {
   const maxConversationTurns = 12;
   const savedRecommendation = draft.recommendation && typeof draft.recommendation === 'object' ? draft.recommendation as PhilosopherRecommendation : null;
   const [recommendation, setRecommendation] = useState<PhilosopherRecommendation | null>(savedRecommendation);
-  const [recommending, setRecommending] = useState(!skipMode && !savedRecommendation && !draft.philosopherId && (!draft.phase || draft.phase === 'choose'));
+  const [recommending, setRecommending] = useState(!savedRecommendation && !draft.philosopherId && (!draft.phase || draft.phase === 'choose'));
   const [sending, setSending] = useState(false);
   const [localError, setLocalError] = useState('');
   const chatEnd = useRef<HTMLDivElement>(null);
@@ -2356,7 +2355,7 @@ function PhilosophyActive({ profile, draft, update, busy, skipMode, onComplete }
   const completedTurns = userTurns - (awaitingAssistant ? 1 : 0);
 
   useEffect(() => {
-    if (skipMode || savedRecommendation || selectedId || phase !== 'choose') return;
+    if (savedRecommendation || selectedId || phase !== 'choose') return;
     let cancelled = false;
     const startedAt = performance.now();
     void recommendPhilosopher(profile).then((result) => {
@@ -2371,7 +2370,7 @@ function PhilosophyActive({ profile, draft, update, busy, skipMode, onComplete }
       }
     }).finally(() => { if (!cancelled) setRecommending(false); });
     return () => { cancelled = true; };
-  }, [profile.bestPossibleSelf.writeup, skipMode]);
+  }, [profile.bestPossibleSelf.writeup]);
   useEffect(() => { chatEnd.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); }, [messages.length]);
 
   const beginChat = async () => {
