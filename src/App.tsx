@@ -35,6 +35,7 @@ import {
   trackEvent,
   transcribeBpsAudio,
   updateBaselineReflection,
+  updateReflectionCalendarDate,
   type CalendarEvent,
   type ChatMessage,
   type ComparativeFeedbackInput,
@@ -757,7 +758,7 @@ function ComparativeFeedbackScreen({ order, sessionOrder, draft, busy, onChange,
 }
 
 function SessionContent({
-  sessionKey, state, draft, update, busy, skipMode, editingBaseline, calendarControls,
+  sessionKey, state, draft, update, busy, skipMode, editingBaseline, editingCalendar, calendarControls,
   reflectionRecovery, onConfirmReflection, onComplete,
 }: {
   sessionKey: SessionKey;
@@ -767,13 +768,14 @@ function SessionContent({
   busy: boolean;
   skipMode: boolean;
   editingBaseline?: boolean;
+  editingCalendar?: boolean;
   calendarControls?: React.ReactNode;
   reflectionRecovery?: React.ReactNode;
   onConfirmReflection?: (checkpoint: AffectCheckpoint) => Promise<unknown>;
   onComplete: (data: unknown) => void;
 }) {
   switch (sessionKey) {
-    case 'reflection_baseline': return <ReflectionBaseline state={state} draft={draft} update={update} busy={busy} editing={editingBaseline} calendarControls={calendarControls} onComplete={onComplete} />;
+    case 'reflection_baseline': return <ReflectionBaseline state={state} draft={draft} update={update} busy={busy} editing={editingBaseline} editingCalendar={editingCalendar} calendarControls={calendarControls} onComplete={onComplete} />;
     case 'reflection_active': return <ReflectionActive state={state} draft={draft} update={update} busy={busy} recoveryControl={reflectionRecovery} onConfirm={onConfirmReflection!} onComplete={onComplete} />;
     case 'philosophy_baseline': return <PhilosophyBaseline draft={draft} update={update} busy={busy} onComplete={onComplete} />;
     case 'philosophy_active': return <PhilosophyActive profile={state.onboarding!} draft={draft} update={update} busy={busy} skipMode={skipMode} onComplete={onComplete} />;
@@ -784,6 +786,23 @@ function SessionContent({
 
 function asRecord(value: unknown): Record<string, unknown> {
   return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {};
+}
+
+function referencedCalendarEventIds(state: StudyState, dateKey: string): Set<string> {
+  const ids = new Set<string>();
+  const baseline = asRecord(state.sessions.reflection_baseline?.data);
+  if (baseline.day === dateKey && typeof baseline.eventId === 'string') ids.add(baseline.eventId);
+  const active = asRecord(state.sessions.reflection_active?.data);
+  if (active.day === dateKey && Array.isArray(active.events)) {
+    for (const item of active.events) {
+      const eventId = asRecord(item).eventId;
+      if (typeof eventId === 'string') ids.add(eventId);
+    }
+  }
+  if (state.reflectionActiveDraft?.day === dateKey) {
+    for (const eventId of Object.keys(state.reflectionActiveDraft.eventReflections)) ids.add(eventId);
+  }
+  return ids;
 }
 
 function savedText(value: unknown): string {
@@ -896,6 +915,8 @@ export default function App() {
   const [calendarTimeDrafts, setCalendarTimeDrafts] = useStoredState<Record<string, CalendarTimes>>('eudia-study-calendar-times-v1', {});
   const [calendarStage, setCalendarStage] = useStoredState<CalendarStage>('eudia-study-calendar-stage-v1', 'setup');
   const [calendarEditorOpen, setCalendarEditorOpen] = useState(false);
+  const [editingSavedCalendar, setEditingSavedCalendar] = useState(false);
+  const [calendarEditSaved, setCalendarEditSaved] = useState(false);
   const [eventEditorOpen, setEventEditorOpen] = useState(false);
   const [sessionDrafts, setSessionDrafts] = useStoredState<DraftRecord>('eudia-study-session-drafts', {});
   const [surveyDrafts, setSurveyDrafts] = useStoredState<Record<string, Partial<SurveyAnswers>>>('eudia-study-survey-drafts', {});
@@ -938,6 +959,8 @@ export default function App() {
       setCalendarDrafts({});
       setCalendarTimeDrafts({});
       setCalendarStage('setup');
+      setEditingSavedCalendar(false);
+      setCalendarEditSaved(false);
       setEventEditorOpen(false);
       setSessionDrafts({});
       setSurveyDrafts({});
@@ -1446,6 +1469,56 @@ export default function App() {
     setEventError('');
   };
 
+  const closeSavedCalendarEditor = () => {
+    setCalendarDrafts((previous) => {
+      const next = { ...previous };
+      delete next[targetDay];
+      return next;
+    });
+    setCalendarTimeDrafts((previous) => {
+      const next = { ...previous };
+      delete next[targetDay];
+      return next;
+    });
+    setCalendarEditorOpen(false);
+    setEditingSavedCalendar(false);
+    setEventEditorOpen(false);
+    setEditingEventId(null);
+    setEventError('');
+  };
+
+  const openSavedCalendarEditor = () => {
+    if (!study || !editingBaseline || busy) return;
+    const selectedDay = selectedReflectionDate(study, 'reflection_baseline', sessionDrafts.reflection_baseline ?? {});
+    const saved = calendarDates(study)[selectedDay];
+    if (!saved) return;
+    const systemWake = saved.events.find((event) => event.id.startsWith(SYSTEM_WAKE_PREFIX));
+    const systemSleep = saved.events.find((event) => event.id.startsWith(SYSTEM_SLEEP_PREFIX));
+    const timing = {
+      wakeTime: saved.wakeTime || (systemWake ? inputTime(systemWake.start) : ''),
+      bedTime: saved.bedTime || (systemSleep ? inputTime(systemSleep.start) : ''),
+    };
+    setTargetDay(selectedDay);
+    setCalendarDrafts((previous) => ({ ...previous, [selectedDay]: saved.events.map((event) => ({ ...event })) }));
+    setCalendarTimeDrafts((previous) => ({ ...previous, [selectedDay]: timing }));
+    setCalendarStage(CALENDAR_CLOCK.test(timing.wakeTime) && CALENDAR_CLOCK.test(timing.bedTime) ? 'plan' : 'setup');
+    setEditingSavedCalendar(true);
+    setCalendarEditorOpen(true);
+    setCalendarEditSaved(false);
+    setEventEditorOpen(false);
+    setEditingEventId(null);
+    setEventError('');
+  };
+
+  const updateSavedCalendarTime = (field: keyof CalendarTimes, value: string) => {
+    const timing = { ...calendarTimes, [field]: value };
+    setCalendarTimeDrafts((previous) => ({ ...previous, [calendarDay]: timing }));
+    if (CALENDAR_CLOCK.test(timing.wakeTime) && CALENDAR_CLOCK.test(timing.bedTime)) {
+      setCalendarDraft((previous) => withWakeAndSleepEvents(previous, calendarDay, timing));
+    }
+    setEventError('');
+  };
+
   const continueCalendarSetup = async () => {
     if (!study || busy) return;
     const { wakeTime, bedTime } = calendarTimes;
@@ -1534,6 +1607,65 @@ export default function App() {
       }
     } catch (cause) {
       setError(errorText(cause));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleUpdateSavedCalendar = async () => {
+    if (!study || !editingBaseline || !editingSavedCalendar || busy || eventEditorOpen) return;
+    const timing = calendarTimes;
+    if (!CALENDAR_CLOCK.test(timing.wakeTime) || !CALENDAR_CLOCK.test(timing.bedTime)) {
+      setEventError('Enter both your wake-up time and bedtime.');
+      return;
+    }
+    const events = withWakeAndSleepEvents(calendarDraft, calendarDay, timing)
+      .map((event) => ({ ...event, dateKey: calendarDay }));
+    if (events.length < 2 || events.length > MAX_EVENTS_PER_DATE) {
+      setEventError(`Keep between 2 and ${MAX_EVENTS_PER_DATE} events on this date.`);
+      return;
+    }
+    const clockMinutes = (time: string) => {
+      const [hour, minute] = time.split(':').map(Number);
+      return hour * 60 + minute;
+    };
+    const wakeMinute = clockMinutes(timing.wakeTime);
+    const bedMinute = clockMinutes(timing.bedTime);
+    const lastMinute = bedMinute <= wakeMinute ? bedMinute + 1440 : bedMinute;
+    const eventMinute = (iso: string) => dayOffsetFromEvent(calendarDay, iso) * 1440 + clockMinutes(inputTime(iso));
+    if (events.some((event) => !isSystemCalendarEvent(event) &&
+      (eventMinute(event.start) < wakeMinute - 60 || eventMinute(event.end) > lastMinute + 60))) {
+      setEventError('One or more events fall outside the hours shown. Adjust the wake-up or bedtime, or edit those events.');
+      return;
+    }
+    const remainingIds = new Set(events.map((event) => event.id));
+    const localActive = asRecord(sessionDrafts.reflection_active);
+    if (localActive.day === calendarDay &&
+      Object.keys(asRecord(localActive.eventReflections)).some((id) => !remainingIds.has(id))) {
+      setEventError('An event rated in your reflection cannot be removed. Keep it or clear its ratings first.');
+      return;
+    }
+    setBusy(true);
+    setError('');
+    setEventError('');
+    try {
+      const next = await updateReflectionCalendarDate(calendarDay, events, timing);
+      setStudy(next);
+      closeSavedCalendarEditor();
+      const savedResponse = asRecord(study.sessions.reflection_baseline?.data);
+      const draftResponse = asRecord(sessionDrafts.reflection_baseline);
+      const textChanged = typeof draftResponse.reflection === 'string' &&
+        draftResponse.reflection.trim() !== savedResponse.reflection;
+      const dayChanged = typeof draftResponse.day === 'string' && draftResponse.day !== savedResponse.day;
+      if (textChanged || dayChanged) {
+        setCalendarEditSaved(true);
+      } else {
+        setBaselineEditSaved(true);
+        setViewOverride({ step: { kind: 'session', key: 'reflection_baseline', index: sessionOrder.indexOf('reflection_baseline') }, review: true });
+      }
+      trackSafe('calendar_saved', { count: events.filter((event) => !isSystemCalendarEvent(event)).length });
+    } catch (cause) {
+      setEventError(errorText(cause));
     } finally {
       setBusy(false);
     }
@@ -1638,6 +1770,8 @@ export default function App() {
   const startEditingBaseline = () => {
     if (!study?.sessions.reflection_baseline?.completedAt || study.sessions.reflection_baseline.skippedAt || study.comparativeFeedback?.submittedAt) return;
     setBaselineEditSaved(false);
+    setCalendarEditSaved(false);
+    setEditingSavedCalendar(false);
     setCalendarEditorOpen(false);
     const saved = asRecord(study.sessions.reflection_baseline.data);
     setSessionDrafts((previous) => ({ ...previous, reflection_baseline: {
@@ -1673,6 +1807,8 @@ export default function App() {
   const goBack = () => {
     if (busy || audioBusy || !study) return;
     if (editingBaseline) {
+      if (editingSavedCalendar) closeSavedCalendarEditor();
+      setCalendarEditSaved(false);
       setBaselineEditSaved(false);
       setViewOverride({ step, review: true });
       return;
@@ -1905,14 +2041,14 @@ export default function App() {
               {!isReview && step.kind === 'session' && (<>
                 <p className="eyebrow">{sessionVersionLabel(step.key, sessionOrder)}</p>
                 {step.key === 'reflection_active' && study.sessions.reflection_baseline?.completedAt && <button type="button" className="btn ghost small version-review-button" onClick={() => navigateToStep({ kind: 'session', key: 'reflection_baseline', index: sessionOrder.indexOf('reflection_baseline') })}>Review or edit Version {sessionVersion('reflection_baseline', sessionOrder).versionNumber}</button>}
-                <SessionContent key={step.key} sessionKey={step.key} state={study} draft={sessionDrafts[step.key] ?? {}} update={(patch) => updateSessionDraft(step.key, patch)} busy={busy} skipMode={adminCanSkip} editingBaseline={editingBaseline} calendarControls={step.key === 'reflection_baseline' ? renderReflectionCalendarPicker() : undefined} reflectionRecovery={step.key === 'reflection_active' ? renderActiveCalendarRecovery() : undefined} onConfirmReflection={async (checkpoint) => { setStudy(await saveReflectionActiveDraft(checkpoint)); }} onComplete={(data) => completeSession(step.key, data)} />
+                <SessionContent key={step.key} sessionKey={step.key} state={study} draft={sessionDrafts[step.key] ?? {}} update={(patch) => updateSessionDraft(step.key, patch)} busy={busy} skipMode={adminCanSkip} editingBaseline={editingBaseline} editingCalendar={editingSavedCalendar && calendarEditorOpen} calendarControls={step.key === 'reflection_baseline' ? renderReflectionCalendarPicker() : undefined} reflectionRecovery={step.key === 'reflection_active' ? renderActiveCalendarRecovery() : undefined} onConfirmReflection={async (checkpoint) => { setStudy(await saveReflectionActiveDraft(checkpoint)); }} onComplete={(data) => completeSession(step.key, data)} />
               </>)}
               {!isReview && step.kind === 'survey' && <SurveyScreen key={step.key} sessionKey={step.key} sessionOrder={sessionOrder} initial={surveyDrafts[step.key] ?? {}} busy={busy} onChange={(answers) => setSurveyDrafts((previous) => ({ ...previous, [step.key]: answers }))} onSubmit={(answers) => handleSurvey(step.key, answers)} />}
               {!isReview && step.kind === 'comparative' && <ComparativeFeedbackScreen order={exerciseOrder} sessionOrder={sessionOrder} draft={comparativeDraft} busy={busy} onChange={setComparativeDraft} onSubmit={(data) => void commit(() => saveComparativeFeedback(data), () => trackSafe('comparative_feedback_submitted'))} />}
               {!isReview && step.kind === 'complete' && <><div className="complete-mark"><IconCheck /></div><p className="eyebrow">Journey complete</p><h1>Thank you for exploring with Eudia.</h1><p className="lead">You completed all six experiences and the study feedback. Your responses have been saved.</p>{launchError ? <div className="panel tint"><p className="body-copy">Completion return is blocked because this link is invalid. Reopen the study from Prolific or contact the study team.</p></div> : prolificParticipant ? completionUrl ? <a className="btn completion-link" href={completionUrl} onClick={(event) => void handleCompletionClick(event)} aria-disabled={redirecting}>{redirecting ? 'Returning to Prolific…' : 'Return to Prolific'}</a> : <div className="panel tint"><p className="body-copy">Prolific completion link is not configured yet. Keep this page open and contact the study team for completion instructions.</p></div> : <div className="panel tint"><p className="body-copy">Preview complete. This run is not linked to a Prolific submission.</p></div>}</>}
               {(isReview || step.kind === 'session' || step.kind === 'survey' || step.kind === 'comparative' || step.kind === 'complete') && <div className="actions back-actions">
                 {step.kind !== 'details' && !(isReview && step.kind === 'onboarding' && authUser?.isAdmin) && <button type="button" className="btn ghost" disabled={busy || audioBusy} onClick={goBack}>{editingBaseline ? 'Cancel editing' : 'Back'}</button>}
-                {(isReview || editingBaseline) && <button type="button" className="btn secondary" onClick={() => { setBaselineEditSaved(false); setViewOverride(null); }}>Return to current step</button>}
+                {(isReview || editingBaseline) && <button type="button" className="btn secondary" onClick={() => { if (editingSavedCalendar) closeSavedCalendarEditor(); setCalendarEditSaved(false); setBaselineEditSaved(false); setViewOverride(null); }}>Return to current step</button>}
               </div>}
             </div>
           </main>
@@ -2012,16 +2148,25 @@ export default function App() {
     const dates = availableCalendarDates(study);
     const selectedDay = selectedReflectionDate(study, step.key, sessionDrafts[step.key] ?? {});
     const dateLocked = editingBaseline && !!study.sessions.reflection_active?.completedAt;
+    const savedBaselineDay = asRecord(study.sessions.reflection_baseline?.data).day;
+    const canEditSelectedCalendar = editingBaseline && selectedDay === savedBaselineDay && !!calendarDates(study)[selectedDay];
     return <div className="reflection-calendar-panel">
       {dates.length ? <label className="field"><span className="field-label">Calendar date for this reflection</span>
         <select className="select-input" value={selectedDay} disabled={busy || dateLocked} onChange={(event) => {
           updateSessionDraft(step.key, { day: event.target.value, selectedIds: [], eventReflections: {} });
-          setCalendarEditorOpen(false);
+          if (editingSavedCalendar) closeSavedCalendarEditor();
+          else setCalendarEditorOpen(false);
+          setCalendarEditSaved(false);
         }}>
           {dates.map((day) => <option key={day} value={day}>{dayLabel(day)} · {calendarDates(study)[day].events.length} event{calendarDates(study)[day].events.length === 1 ? '' : 's'}</option>)}
         </select>
       </label> : <p className="body-copy">Add a calendar date to do this reflection.</p>}
-      {!dateLocked && <button className="btn secondary small" type="button" disabled={busy || (dates.length >= MAX_CALENDAR_DATES && !calendarEditorOpen && !study.calendarSetupDraft)} aria-expanded={calendarEditorOpen} aria-controls="inline-calendar-editor" onClick={() => {
+      {calendarEditSaved && <p className="field-success" role="status">Calendar changes saved. Save your reflection text separately if you changed it.</p>}
+      {canEditSelectedCalendar && <button className="btn secondary small" type="button" disabled={busy} aria-expanded={editingSavedCalendar && calendarEditorOpen} aria-controls="inline-calendar-editor" onClick={() => {
+        if (editingSavedCalendar && calendarEditorOpen) closeSavedCalendarEditor();
+        else openSavedCalendarEditor();
+      }}>{editingSavedCalendar && calendarEditorOpen ? 'Cancel calendar changes' : 'Edit this calendar'}</button>}
+      {!dateLocked && !editingSavedCalendar && <button className="btn secondary small" type="button" disabled={busy || (dates.length >= MAX_CALENDAR_DATES && !calendarEditorOpen && !study.calendarSetupDraft)} aria-expanded={calendarEditorOpen} aria-controls="inline-calendar-editor" onClick={() => {
         if (!calendarEditorOpen) {
           const pending = study.calendarSetupDraft;
           changeCalendarDay(pending?.dateKey ??
@@ -2031,7 +2176,7 @@ export default function App() {
         setCalendarEditorOpen((open) => !open);
       }}>{calendarEditorOpen ? 'Close calendar editor' : study.calendarSetupDraft ? 'Continue remembering your day' : 'Add another calendar date'}</button>}
       {dates.length >= MAX_CALENDAR_DATES && !calendarEditorOpen && <p className="calendar-limit-note">You’ve saved {MAX_CALENDAR_DATES} dates. Choose one of them to continue.</p>}
-      <div id="inline-calendar-editor" className="inline-calendar-editor" hidden={!calendarEditorOpen}>{calendarEditorOpen && renderCalendar(true)}</div>
+      <div id="inline-calendar-editor" className="inline-calendar-editor" hidden={!calendarEditorOpen}>{calendarEditorOpen && renderCalendar(true, editingSavedCalendar)}</div>
     </div>;
   }
 
@@ -2066,31 +2211,46 @@ export default function App() {
     </div>;
   }
 
-  function renderCalendar(inline = false) {
+  function renderCalendar(inline = false, savedEdit = false) {
     const savedDate = study ? calendarDates(study)[calendarDay] : undefined;
-    const chooseNewDate = inline && !!savedDate?.events.length;
+    const chooseNewDate = inline && !savedEdit && !!savedDate?.events.length;
     const planning = calendarStage === 'plan' && !chooseNewDate &&
       CALENDAR_CLOCK.test(calendarTimes.wakeTime) && CALENDAR_CLOCK.test(calendarTimes.bedTime);
     if (!planning) return <>
-      {inline ? <h3>Add a calendar date</h3> : <><p className="eyebrow">Onboarding · calendar</p><h2>Choose your day to reflect on.</h2></>}
-      <label className="field calendar-date-field"><span className="field-label">Exact date</span><input className="text-input" type="date" value={calendarDay} max={todayDateKey()} onInput={(event) => changeCalendarDay(event.currentTarget.value)} onChange={(event) => changeCalendarDay(event.target.value)} /></label>
+      {savedEdit ? <h3>Edit your calendar</h3> : inline ? <h3>Add a calendar date</h3> : <><p className="eyebrow">Onboarding · calendar</p><h2>Choose your day to reflect on.</h2></>}
+      {savedEdit ? <p className="body-copy">{dayLabel(calendarDay)}</p> : <label className="field calendar-date-field"><span className="field-label">Exact date</span><input className="text-input" type="date" value={calendarDay} max={todayDateKey()} onInput={(event) => changeCalendarDay(event.currentTarget.value)} onChange={(event) => changeCalendarDay(event.target.value)} /></label>}
       {chooseNewDate ? <p className="body-copy">This date is already saved. Choose another date here.</p> : <>
         <div className="calendar-sleep-times two-cols">
-          <label className="field"><span className="field-label">When did you wake up?</span><input className="text-input" type="time" value={calendarTimes.wakeTime} onChange={(event) => { setCalendarTime('wakeTime', event.target.value); setEventError(''); }} /></label>
-          <label className="field"><span className="field-label">When did you go to bed?</span><input className="text-input" type="time" value={calendarTimes.bedTime} onChange={(event) => { setCalendarTime('bedTime', event.target.value); setEventError(''); }} /></label>
+          <label className="field"><span className="field-label">When did you wake up?</span><input className="text-input" type="time" value={calendarTimes.wakeTime} onChange={(event) => { savedEdit ? updateSavedCalendarTime('wakeTime', event.target.value) : setCalendarTime('wakeTime', event.target.value); setEventError(''); }} /></label>
+          <label className="field"><span className="field-label">When did you go to bed?</span><input className="text-input" type="time" value={calendarTimes.bedTime} onChange={(event) => { savedEdit ? updateSavedCalendarTime('bedTime', event.target.value) : setCalendarTime('bedTime', event.target.value); setEventError(''); }} /></label>
         </div>
         <p className="calendar-time-hint">For a bedtime after midnight, enter the time on the clock.</p>
         {eventError && <p className="field-error" role="alert">{eventError}</p>}
       </>}
       <div className="actions">
-        {!chooseNewDate && <button className="btn" disabled={busy || !calendarDay || !calendarTimes.wakeTime || !calendarTimes.bedTime} onClick={() => void continueCalendarSetup()}>{busy ? 'Saving…' : 'Continue to remember your day'}</button>}
-        <button type="button" className="btn ghost" disabled={busy} onClick={() => inline ? setCalendarEditorOpen(false) : goBack()}>Back</button>
+        {!chooseNewDate && <button className="btn" disabled={busy || !calendarDay || !calendarTimes.wakeTime || !calendarTimes.bedTime} onClick={() => {
+          if (savedEdit) {
+            setCalendarDraft((previous) => withWakeAndSleepEvents(previous, calendarDay, calendarTimes));
+            setCalendarStage('plan');
+          } else void continueCalendarSetup();
+        }}>{busy ? 'Saving…' : 'Continue to remember your day'}</button>}
+        <button type="button" className="btn ghost" disabled={busy} onClick={() => savedEdit ? closeSavedCalendarEditor() : inline ? setCalendarEditorOpen(false) : goBack()}>Back</button>
       </div>
     </>;
     const manualCount = calendarDraft.filter((event) => !isSystemCalendarEvent(event)).length;
+    const protectedIds = study ? referencedCalendarEventIds(study, calendarDay) : new Set<string>();
+    const localActive = asRecord(sessionDrafts.reflection_active);
+    if (localActive.day === calendarDay) {
+      for (const eventId of Object.keys(asRecord(localActive.eventReflections))) protectedIds.add(eventId);
+    }
     return <>
+      {savedEdit && <><h3>Edit your calendar</h3><p className="body-copy">{dayLabel(calendarDay)}</p>
+        <div className="calendar-sleep-times two-cols">
+          <label className="field"><span className="field-label">Wake-up time</span><input className="text-input" type="time" value={calendarTimes.wakeTime} onChange={(event) => updateSavedCalendarTime('wakeTime', event.target.value)} /></label>
+          <label className="field"><span className="field-label">Bedtime</span><input className="text-input" type="time" value={calendarTimes.bedTime} onChange={(event) => updateSavedCalendarTime('bedTime', event.target.value)} /></label>
+        </div>{eventError && !eventEditorOpen && <p className="field-error" role="alert">{eventError}</p>}</>}
       <CalendarDayGrid dateKey={calendarDay} events={calendarDraft} wakeTime={calendarTimes.wakeTime}
-        bedTime={calendarTimes.bedTime} disabled={busy || calendarDraft.length >= MAX_EVENTS_PER_DATE}
+        bedTime={calendarTimes.bedTime} disabled={busy || (!savedEdit && calendarDraft.length >= MAX_EVENTS_PER_DATE)}
         onSelectRange={selectEventRange} onEdit={editEvent} />
       {calendarDraft.length > MAX_EVENTS_PER_DATE && <p className="calendar-limit-note" role="alert">Remove {calendarDraft.length - MAX_EVENTS_PER_DATE} event{calendarDraft.length - MAX_EVENTS_PER_DATE === 1 ? '' : 's'} before saving this date.</p>}
       {eventEditorOpen && <div className="panel" id="event-editor"><h3>{editingEventId ? 'Edit event' : 'Event details'}</h3>
@@ -2103,18 +2263,22 @@ export default function App() {
         <label className="field"><span className="field-label">Notes <span className="muted small">Optional</span></span><input className="text-input" value={eventNotes} onChange={(event) => setEventNotes(event.target.value)} placeholder="Anything you want to remember" /></label>
         {eventError && <p className="field-error" role="alert">{eventError}</p>}
         <button className="btn secondary small" disabled={!editingEventId && calendarDraft.length >= MAX_EVENTS_PER_DATE} onClick={addEvent}>{editingEventId ? 'Save changes' : 'Add event'}</button>
-        {editingEventId && <button className="btn ghost small" onClick={() => { setCalendarDraft((previous) => previous.filter((item) => item.id !== editingEventId)); setEditingEventId(null); setEventEditorOpen(false); setEventTitle(''); setEventNotes(''); }}>Remove event</button>}
+        {editingEventId && <button className="btn ghost small" disabled={savedEdit && protectedIds.has(editingEventId)} onClick={() => { setCalendarDraft((previous) => previous.filter((item) => item.id !== editingEventId)); setEditingEventId(null); setEventEditorOpen(false); setEventTitle(''); setEventNotes(''); }}>Remove event</button>}
+        {editingEventId && savedEdit && protectedIds.has(editingEventId) && <p className="field-hint">This event is used by a saved reflection, so it cannot be removed. You can still correct its details.</p>}
         <button className="btn ghost small" onClick={() => { setEditingEventId(null); setEventEditorOpen(false); setEventTitle(''); setEventNotes(''); }}>Cancel</button>
       </div>}
-      {!eventEditorOpen && eventError && <p className="field-error" role="alert">{eventError}</p>}
-      <div className="actions"><button className="btn" disabled={calendarDraft.length < 2 || calendarDraft.length > MAX_EVENTS_PER_DATE || busy} onClick={() => void handleSaveCalendar()}>{busy ? 'Saving…' : inline ? 'Save date and use it' : 'Save date and continue'}</button><button type="button" className="btn ghost" disabled={busy} onClick={() => { setEventEditorOpen(false); setEventError(''); setCalendarStage('setup'); }}>Back to date and times</button></div>
+      {!savedEdit && !eventEditorOpen && eventError && <p className="field-error" role="alert">{eventError}</p>}
+      <div className="actions"><button className="btn" disabled={calendarDraft.length < 2 || calendarDraft.length > MAX_EVENTS_PER_DATE || busy || eventEditorOpen} onClick={() => void (savedEdit ? handleUpdateSavedCalendar() : handleSaveCalendar())}>{busy ? 'Saving…' : savedEdit ? 'Save calendar changes' : inline ? 'Save date and use it' : 'Save date and continue'}</button><button type="button" className="btn ghost" disabled={busy} onClick={() => {
+        if (savedEdit) closeSavedCalendarEditor();
+        else { setEventEditorOpen(false); setEventError(''); setCalendarStage('setup'); }
+      }}>{savedEdit ? 'Cancel calendar changes' : 'Back to date and times'}</button></div>
     </>;
   }
 }
 
-function ReflectionBaseline({ state, draft, update, busy, editing, calendarControls, onComplete }: {
+function ReflectionBaseline({ state, draft, update, busy, editing, editingCalendar, calendarControls, onComplete }: {
   state: StudyState; draft: Record<string, unknown>; update: (patch: Record<string, unknown>) => void;
-  busy: boolean; editing?: boolean; calendarControls?: React.ReactNode; onComplete: (data: unknown) => void;
+  busy: boolean; editing?: boolean; editingCalendar?: boolean; calendarControls?: React.ReactNode; onComplete: (data: unknown) => void;
 }) {
   const dayKey = selectedReflectionDate(state, 'reflection_baseline', draft);
   const calendar = calendarDates(state)[dayKey];
@@ -2124,9 +2288,10 @@ function ReflectionBaseline({ state, draft, update, busy, editing, calendarContr
     <h2>Look back at {day.text}.</h2>
     <p className="lead">Look over your calendar, then reflect on the day as a whole.</p>
     {calendarControls}
-    {calendar && <CalendarDayGrid dateKey={day.key} events={calendar.events} wakeTime={calendar.wakeTime} bedTime={calendar.bedTime} readOnly heading="Your calendar" onSelectRange={() => {}} onEdit={() => {}} />}
+    {calendar && !editingCalendar && <CalendarDayGrid dateKey={day.key} events={calendar.events} wakeTime={calendar.wakeTime} bedTime={calendar.bedTime} readOnly heading="Your calendar" onSelectRange={() => {}} onEdit={() => {}} />}
     <label className="field"><span className="field-label">Reflect on your day overall</span><textarea className="textarea lined" maxLength={12000} value={reflection} onChange={(event) => update({ reflection: event.target.value })} placeholder="Looking back on the day, I remember…" /></label>
-    <div className="actions"><button className="btn" disabled={!calendar || !reflection.trim() || busy} onClick={() => onComplete({ day: day.key, reflection: reflection.trim() })}>{busy ? 'Saving…' : editing ? 'Save changes' : 'Finish reflection'}</button></div>
+    {editingCalendar && <p className="field-hint">Save or cancel your calendar changes before saving the reflection text.</p>}
+    <div className="actions"><button className="btn" disabled={!calendar || !reflection.trim() || busy || editingCalendar} onClick={() => onComplete({ day: day.key, reflection: reflection.trim() })}>{busy ? 'Saving…' : editing ? 'Save reflection changes' : 'Finish reflection'}</button></div>
   </>;
 }
 

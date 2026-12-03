@@ -99,6 +99,7 @@ export interface CalendarEvent {
 export interface CalendarDay {
   events: CalendarEvent[];
   savedAt: string;
+  editedAt?: string;
   wakeTime?: string;
   bedTime?: string;
 }
@@ -1118,6 +1119,36 @@ export async function saveCalendarDate(
   }
   return cleanState(await callStudy<StudyState>('studySaveCalendarDate',
     { dateKey, events, ...(timing ?? {}) }));
+}
+
+export async function updateReflectionCalendarDate(
+  dateKey: string, events: CalendarEvent[], timing: { wakeTime: string; bedTime: string },
+): Promise<StudyState> {
+  if (backendMode === 'demo') {
+    const state = demoState();
+    const existing = state.onboarding?.calendarByDate?.[dateKey];
+    if (!state.onboarding || !existing) throw new Error('Open a saved calendar date first.');
+    const eventIds = new Set(events.map((event) => event.id));
+    const baseline = record(state.sessions.reflection_baseline?.data);
+    const active = record(state.sessions.reflection_active?.data);
+    const activeEvents = Array.isArray(active.events) ? active.events : [];
+    const protectedIds = [
+      ...(baseline.day === dateKey && typeof baseline.eventId === 'string' ? [baseline.eventId] : []),
+      ...(active.day === dateKey ? activeEvents.map((event) => record(event).eventId).filter((id): id is string => typeof id === 'string') : []),
+      ...(state.reflectionActiveDraft?.day === dateKey ? Object.keys(state.reflectionActiveDraft.eventReflections) : []),
+    ];
+    if (protectedIds.some((id) => !eventIds.has(id))) {
+      throw new Error('An event used in a reflection cannot be removed.');
+    }
+    return saveDemoState({ ...state, onboarding: { ...state.onboarding,
+      calendarByDate: { ...state.onboarding.calendarByDate,
+        [dateKey]: { ...existing, events, wakeTime: timing.wakeTime, bedTime: timing.bedTime,
+          editedAt: new Date().toISOString() },
+      },
+    } });
+  }
+  return cleanState(await callStudy<StudyState>('studyUpdateReflectionCalendarDate',
+    { dateKey, events, ...timing }));
 }
 
 export async function saveSession(key: SessionKey, data: unknown): Promise<StudyState> {

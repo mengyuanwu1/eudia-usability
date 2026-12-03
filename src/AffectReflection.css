@@ -14,12 +14,23 @@
 .affect-notice { margin: 18px 0; padding: 13px 15px; border: 1px solid #e5caa7; border-radius: 10px; background: #fff8ec; color: #79552b; font-size: 14px; line-height: 1.5; }
 .affect-recovery-controls { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
 .affect-recovery-controls .inline-calendar-editor { flex-basis: 100%; }
-.affect-event-list { display: grid; gap: 13px; margin-top: 20px; }
-.affect-event { min-width: 0; padding: 17px; border: 1px solid #d3e7e8; border-radius: 12px; background: #fff; }
+.affect-calendar-layout { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(235px, .85fr); align-items: start; gap: 16px; margin-top: 19px; }
+.affect-calendar-layout .calendar-grid-section { min-width: 0; margin: 0; }
+.affect-calendar-layout .calendar-grid-scroll { max-height: 545px; }
+.affect-calendar-layout .calendar-grid-heading { padding: 12px; }
+.affect-calendar-layout .calendar-grid-heading h2 { font-size: 13px; }
+.affect-calendar-layout .calendar-scroll-controls .btn { min-height: 30px; padding: 4px 6px; font-size: 11px; }
+.affect-calendar-layout .calendar-grid-scroll { grid-template-columns: 57px minmax(0, 1fr); }
+.affect-calendar-layout .calendar-hour-gutter span { right: 4px; font-size: 9px; }
+.affect-detail-panel { min-width: 0; padding: 16px; border: 1px solid #d3e7e8; border-radius: 12px; background: #fff; }
+.affect-detail-kicker { margin: 0 0 10px; color: #4b8581; font-size: 11px; font-weight: 800; letter-spacing: .07em; text-transform: uppercase; }
+.affect-detail-instruction { margin: 0 0 15px; color: #55777a; font-size: 13px; line-height: 1.48; }
+.affect-event-nav { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 19px; border-top: 1px solid #e5efef; padding-top: 13px; }
+.affect-event-nav .btn { min-height: 33px; padding: 5px 8px; }
 .affect-event-heading { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px 14px; margin-bottom: 14px; }
 .affect-event-heading strong { color: #214e52; font-size: 15px; }
 .affect-event-heading span { color: #70898c; font-size: 12px; }
-.affect-rating-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 15px; }
+.affect-rating-pair { display: grid; grid-template-columns: 1fr; gap: 15px; }
 .affect-scale { min-width: 0; margin: 0; padding: 0; border: 0; }
 .affect-scale legend { padding: 0; margin-bottom: 8px; color: #325b5e; font-size: 13px; font-weight: 800; }
 .affect-scale-options { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 5px; }
@@ -41,8 +52,9 @@
 .affect-meaning textarea { width: 100%; min-height: 75px; resize: vertical; padding: 10px 12px; border: 1px solid #bdd9da; border-radius: 9px; background: #fff; color: #213f43; font: inherit; font-size: 14px; line-height: 1.5; }
 .affect-meaning textarea:focus-visible { outline: 3px solid #0a8986; outline-offset: 2px; }
 @media (max-width: 700px) {
-  .affect-rating-pair { grid-template-columns: 1fr; gap: 13px; }
+  .affect-calendar-layout { grid-template-columns: 1fr; }
+  .affect-calendar-layout .calendar-grid-scroll { max-height: 390px; }
+  .affect-rating-pair { gap: 13px; }
   .affect-stage { padding: 15px; }
-  .affect-event { padding: 14px; }
   .affect-stage-heading h3 { font-size: 16px; }
 }

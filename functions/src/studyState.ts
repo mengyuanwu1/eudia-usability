@@ -7,7 +7,8 @@ import {
   type Intervention, type SessionAnalysis, type SessionKey, type StudyProtocol,
 } from './studyAnalysis';
 import {
-  isCalendarDateKey, MAX_CALENDAR_DAYS, MAX_EVENTS_PER_DAY, reflectionUsesDate,
+  isCalendarDateKey, MAX_CALENDAR_DAYS, MAX_EVENTS_PER_DAY,
+  reflectionReferencedEventIds, reflectionUsesDate,
 } from './studyCalendar';
 import { COUNTRY_CODES } from './countryCodes';
 import { isStudyAdmin, uidOrThrow } from './studyAuth';
@@ -118,6 +119,7 @@ interface CalendarEvent {
 interface CalendarDay {
   events: CalendarEvent[];
   savedAt: string;
+  editedAt?: string;
   wakeTime?: string;
   bedTime?: string;
 }
@@ -2102,6 +2104,67 @@ export const studySaveCalendarDate = onCall({ region: REGION }, async (request) 
     tx.update(ref, { ...patch,
       calendarSetupDraft: admin.firestore.FieldValue.delete() });
     return next;
+  });
+});
+
+/** Correct the calendar attached to a completed day reflection. Event IDs used
+ * by another reflection stay in place, so its saved ratings remain joinable. */
+export const studyUpdateReflectionCalendarDate = onCall({ region: REGION }, async (request) => {
+  const uid = uidOrThrow(request);
+  const raw = asRecord(request.data);
+  const dateKey = raw['dateKey'];
+  if (!isCalendarDateKey(dateKey)) {
+    throw new HttpsError('invalid-argument', 'Choose a valid calendar date.');
+  }
+  const events = parseCalendarEvents(raw['events'], dateKey);
+  const timing = parseCalendarTiming(raw);
+  if (!events.length) {
+    throw new HttpsError('invalid-argument', 'Keep at least one calendar event.');
+  }
+  const ref = runRef(uid);
+  return admin.firestore().runTransaction(async (tx) => {
+    const snap = await tx.get(ref);
+    if (!snap.exists) throw new HttpsError('failed-precondition', 'Open the study first.');
+    const state = await stateFromSnapshot(tx, uid, snap);
+    rejectAdminPaidRun(request, state);
+    if (state.completedAt) {
+      throw new HttpsError('failed-precondition', 'A completed study cannot be edited.');
+    }
+    const baseline = state.sessions.reflection_baseline;
+    if (!baseline?.completedAt || baseline.skippedAt ||
+      asRecord(baseline.data)['day'] !== dateKey) {
+      throw new HttpsError('failed-precondition',
+        'Edit the calendar date used by your saved day reflection.');
+    }
+    const existing = state.calendarByDate[dateKey];
+    if (!state.onboarding || !existing) {
+      throw new HttpsError('failed-precondition', 'Save this calendar date first.');
+    }
+    const dayTiming = timing ?? (existing.wakeTime && existing.bedTime
+      ? { wakeTime: existing.wakeTime, bedTime: existing.bedTime } : undefined);
+    if (JSON.stringify(existing.events) === JSON.stringify(events) &&
+      existing.wakeTime === dayTiming?.wakeTime &&
+      existing.bedTime === dayTiming?.bedTime) return state;
+    const oldIds = new Set(existing.events.map((event) => event.id));
+    const newIds = new Set(events.map((event) => event.id));
+    const referenced = reflectionReferencedEventIds(
+      state.sessions as Record<string, unknown>, state.reflectionActiveDraft, dateKey);
+    for (const id of referenced) {
+      if (oldIds.has(id) && !newIds.has(id)) {
+        throw new HttpsError('failed-precondition',
+          'This event is used by a reflection. Edit its details instead of removing it.');
+      }
+    }
+    const day: CalendarDay = { events, savedAt: existing.savedAt,
+      editedAt: new Date().toISOString(), ...dayTiming };
+    const calendarByDate = { ...state.calendarByDate, [dateKey]: day };
+    const onboarding = { ...state.onboarding, calendarByDate };
+    const metadata = analysisMetadata(snap.data()).patch;
+    const patch = { onboarding, ...metadata,
+      updatedAt: admin.firestore.FieldValue.serverTimestamp() };
+    ensureDocumentCapacity(snap.data(), patch);
+    tx.update(ref, patch);
+    return { ...state, onboarding, calendarByDate };
   });
 });
 

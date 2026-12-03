@@ -22,3 +22,43 @@ export function reflectionUsesDate(
       (data as Record<string, unknown>)['day'] === dateKey;
   });
 }
+
+/** Event IDs already attached to a saved response or an unfinished affect draft.
+ * Calendar corrections may change an event's details, but must keep these IDs. */
+export function reflectionReferencedEventIds(
+  sessions: Record<string, unknown>,
+  activeDraft: unknown,
+  dateKey: string,
+): Set<string> {
+  const used = new Set<string>();
+  const savedData = (key: string): Record<string, unknown> | undefined => {
+    const session = sessions[key];
+    if (!session || typeof session !== 'object' || Array.isArray(session)) return undefined;
+    const record = session as Record<string, unknown>;
+    if (typeof record['completedAt'] !== 'string') return undefined;
+    const data = record['data'];
+    if (!data || typeof data !== 'object' || Array.isArray(data)) return undefined;
+    const response = data as Record<string, unknown>;
+    return response['day'] === dateKey ? response : undefined;
+  };
+  const baseline = savedData('reflection_baseline');
+  if (typeof baseline?.['eventId'] === 'string') used.add(baseline['eventId']);
+  const active = savedData('reflection_active');
+  if (Array.isArray(active?.['events'])) {
+    for (const item of active['events']) {
+      if (item && typeof item === 'object' && !Array.isArray(item)) {
+        const id = (item as Record<string, unknown>)['eventId'];
+        if (typeof id === 'string') used.add(id);
+      }
+    }
+  }
+  if (activeDraft && typeof activeDraft === 'object' && !Array.isArray(activeDraft)) {
+    const draft = activeDraft as Record<string, unknown>;
+    const reflections = draft['eventReflections'];
+    if (draft['day'] === dateKey && reflections && typeof reflections === 'object' &&
+      !Array.isArray(reflections)) {
+      for (const id of Object.keys(reflections)) used.add(id);
+    }
+  }
+  return used;
+}

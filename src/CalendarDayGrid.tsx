@@ -75,7 +75,7 @@ function placeEvents(events: CalendarEvent[], dateKey: string, windowStart: numb
   });
 }
 
-export function CalendarDayGrid({ dateKey, events, wakeTime, bedTime, disabled, readOnly = false, heading = 'Remember your day', onSelectRange, onEdit }: {
+export function CalendarDayGrid({ dateKey, events, wakeTime, bedTime, disabled, readOnly = false, heading = 'Remember your day', onSelectRange, onEdit, onSelectEvent, selectedEventId, selectableEventIds, completedEventIds }: {
   dateKey: string;
   events: CalendarEvent[];
   wakeTime?: string;
@@ -85,6 +85,10 @@ export function CalendarDayGrid({ dateKey, events, wakeTime, bedTime, disabled, 
   heading?: string;
   onSelectRange: (start: string, end: string, startDayOffset: number, endDayOffset: number) => void;
   onEdit: (event: CalendarEvent) => void;
+  onSelectEvent?: (event: CalendarEvent) => void;
+  selectedEventId?: string;
+  selectableEventIds?: ReadonlySet<string>;
+  completedEventIds?: ReadonlySet<string>;
 }) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const selectionRef = useRef<{ pointerId: number; start: number; end: number } | null>(null);
@@ -189,20 +193,24 @@ export function CalendarDayGrid({ dateKey, events, wakeTime, bedTime, disabled, 
         }} aria-hidden="true" />}
         {placements.map(({ event, top, height, left, width }) => {
           const fixed = event.id === `system-wake:${dateKey}` || event.id === `system-sleep:${dateKey}`;
+          const selectable = !selectableEventIds || selectableEventIds.has(event.id);
+          const selected = onSelectEvent && selectedEventId === event.id;
+          const completed = onSelectEvent && completedEventIds?.has(event.id);
           const short = height < SLOT_HEIGHT * 2;
           const startLabel = labelForMinutes(eventMinutes(event.start, dateKey));
           const endLabel = labelForMinutes(eventMinutes(event.end, dateKey));
           const style = { top: `${top}px`, height: `${height}px`, left: `calc(${left}% + 3px)`,
             width: `calc(${width}% - 6px)` } as CSSProperties;
           const contents = <><strong>{event.title}</strong>{!short && <span>{clockLabel(eventMinutes(event.start, dateKey))}–{clockLabel(eventMinutes(event.end, dateKey))}</span>}</>;
-          return fixed || readOnly ? <div key={event.id} className={`calendar-event-block${fixed ? ' is-fixed' : ''}${readOnly ? ' is-readonly' : ''}${short ? ' is-short' : ''}`} role="note"
+          return (fixed || readOnly) && !onSelectEvent ? <div key={event.id} className={`calendar-event-block${fixed ? ' is-fixed' : ''}${readOnly ? ' is-readonly' : ''}${short ? ' is-short' : ''}`} role="note"
             onPointerDown={(input) => input.stopPropagation()} style={style}
             title={`${event.title}, ${startLabel} to ${endLabel}`} aria-label={`${event.title}, ${startLabel} to ${endLabel}`}>{contents}</div>
-            : <button key={event.id} type="button" className={`calendar-event-block${short ? ' is-short' : ''}`}
+            : <button key={event.id} type="button" className={`calendar-event-block${fixed ? ' is-fixed' : ''}${short ? ' is-short' : ''}${selected ? ' is-selected' : ''}${completed ? ' is-complete' : ''}${!selectable ? ' is-unavailable' : ''}`}
               onPointerDown={(input) => input.stopPropagation()}
-              onClick={(input) => { input.stopPropagation(); onEdit(event); }} style={style}
+              onClick={(input) => { input.stopPropagation(); if (onSelectEvent) onSelectEvent(event); else onEdit(event); }}
+              disabled={onSelectEvent ? disabled || !selectable : undefined} aria-pressed={onSelectEvent ? !!selected : undefined} style={style}
               title={`${event.title}, ${startLabel} to ${endLabel}`}
-              aria-label={`Edit ${event.title}, ${startLabel} to ${endLabel}`}>{contents}</button>;
+              aria-label={`${onSelectEvent ? 'Rate' : 'Edit'} ${event.title}, ${startLabel} to ${endLabel}${completed ? ', rated' : ''}`}>{contents}{completed && <span className="calendar-event-complete" aria-hidden="true">✓</span>}</button>;
         })}
       </div>
     </div>

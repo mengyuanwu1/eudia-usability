@@ -197,6 +197,7 @@ h3 { font: 800 18px/1.25 Manrope,sans-serif; letter-spacing: -.025em; color: #23
 .reflection-calendar-panel { margin: 0 0 27px; padding: 17px 19px; border: 1px solid #c7e4e3; border-radius: 13px; background: #f1faf9; }
 .reflection-calendar-panel > .field { max-width: 350px; margin-bottom: 13px; }
 .reflection-calendar-panel > .btn { min-height: 39px; }
+.reflection-calendar-panel > .btn + .btn { margin-left: 8px; }
 .calendar-limit-note { margin: 8px 0 0; color: #648185; font-size: 13px; line-height: 1.45; }
 .inline-calendar-editor { margin-top: 20px; padding-top: 19px; border-top: 1px solid #c7e4e3; }
 .inline-calendar-editor > h3 { margin: 0 0 14px; }
