@@ -1026,15 +1026,26 @@ export default function App() {
   const handleSaveOnboarding = () => {
     const currentSelf = onboarding.currentSelf ?? emptyCurrentSelf();
     const quadrantGap = onboarding.quadrantGap ?? emptyQuadrantGap();
+    const savedProfile = study?.onboarding;
     const profile: ParticipantProfile = {
-      essay: onboarding.essay.trim(),
-      domains: Object.fromEntries(DOMAINS.map((domain) => [domain, onboarding.domains[domain].trim()])) as DomainSummaries,
-      goal: onboarding.goal.trim(),
+      essay: onboarding.essay.trim() || savedProfile?.essay || '',
+      domains: Object.fromEntries(DOMAINS.map((domain) => [
+        domain, onboarding.domains[domain].trim() || savedProfile?.domains[domain] || '',
+      ])) as DomainSummaries,
+      goal: onboarding.goal.trim() || savedProfile?.goal || '',
       currentSelf: {
-        essay: currentSelf.essay.trim(),
-        domains: Object.fromEntries(DOMAINS.map((domain) => [domain, currentSelf.domains[domain].trim()])) as DomainSummaries,
+        essay: currentSelf.essay.trim() || savedProfile?.currentSelf?.essay || '',
+        domains: Object.fromEntries(DOMAINS.map((domain) => [
+          domain, currentSelf.domains[domain].trim() || savedProfile?.currentSelf?.domains[domain] || '',
+        ])) as DomainSummaries,
       },
-      quadrantGap: { alignment: quadrantGap.alignment, largestGap: quadrantGap.largestGap.trim() },
+      quadrantGap: {
+        alignment: Object.fromEntries(DOMAINS.map((domain) => [
+          domain, quadrantGap.alignment[domain] || savedProfile?.quadrantGap?.alignment[domain] || 0,
+        ])) as Record<Domain, number>,
+        largestGap: quadrantGap.largestGap.trim() || savedProfile?.quadrantGap?.largestGap || '',
+      },
+      ...(savedProfile?.adminSkipped ? { adminSkipped: true as const } : {}),
     };
     void commit(async () => {
       await saveOnboardingProgress({ stage: 'quadrant_gap', quadrantGap: profile.quadrantGap });
