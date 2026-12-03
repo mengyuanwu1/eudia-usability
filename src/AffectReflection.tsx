@@ -348,7 +348,7 @@ export function AffectReflection({ dateKey, dayText, events, draft, update, busy
   };
 
   return <div className="affect-flow">
-    <h2>{affectSkipped ? `What mattered on ${dayText}?` : `How did ${dayText} feel—and what mattered?`}</h2>
+    <h2>{affectSkipped ? 'What mattered on this day?' : `How did ${dayText} feel—and what mattered?`}</h2>
     <section className={`affect-stage${currentPhase === 'during' ? ' is-current' : ' is-folded'}`} aria-labelledby="affect-during-title">
       <div className="affect-stage-heading">
         <span className="affect-stage-number">1</span>
