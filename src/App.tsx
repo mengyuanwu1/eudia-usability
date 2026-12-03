@@ -795,7 +795,9 @@ function ReviewItem({ label, value }: { label: string; value: unknown }) {
   return text ? <div className="review-item"><strong>{label}</strong><p>{text}</p></div> : null;
 }
 
-function SavedStepReview({ step, state, onEditBaseline }: { step: MainStep; state: StudyState; onEditBaseline?: () => void }) {
+function SavedStepReview({ step, state, onEditBaseline, baselineEditSaved }: {
+  step: MainStep; state: StudyState; onEditBaseline?: () => void; baselineEditSaved?: boolean;
+}) {
   const order = state.protocol?.sessionOrder ?? SESSION_ORDER;
   if (step.kind === 'details') {
     const details = state.participant?.demographics;
@@ -827,8 +829,10 @@ function SavedStepReview({ step, state, onEditBaseline }: { step: MainStep; stat
   }
   if (step.kind === 'session') {
     const data = asRecord(state.sessions[step.key]?.data);
+    const baselineDay = step.key === 'reflection_baseline' && typeof data.day === 'string' ? data.day : '';
+    const baselineCalendar = baselineDay ? calendarDates(state)[baselineDay] : undefined;
     const rows: Array<{ label: string; value: unknown }> = [];
-    if (step.key === 'reflection_baseline') rows.push({ label: 'Date', value: data.day }, { label: 'Event', value: data.eventTitle }, { label: 'Your day reflection', value: data.reflection });
+    if (step.key === 'reflection_baseline') rows.push({ label: 'Date', value: data.day }, { label: 'Your day reflection', value: data.reflection });
     if (step.key === 'philosophy_active') rows.push({ label: 'Philosopher', value: data.philosopherName }, { label: 'Short introduction', value: data.education });
     if (step.key === 'challenge_baseline' || step.key === 'challenge_active') rows.push(
       { label: 'Goal', value: data.goal }, { label: 'Situation', value: data.situation },
@@ -841,14 +845,16 @@ function SavedStepReview({ step, state, onEditBaseline }: { step: MainStep; stat
     const questions = Array.isArray(data.questions) ? data.questions : [];
     const messages = Array.isArray(data.messages) ? data.messages.map(asRecord) : [];
     return <><p className="eyebrow">Saved activity · {sessionVersionLabel(step.key, order)}</p><h2>{SESSION_LABELS[step.key]}</h2><p className="lead">{state.sessions[step.key]?.skippedAt ? 'This activity was skipped.' : 'This activity has been saved.'}</p>
+      {step.key === 'reflection_baseline' && baselineEditSaved && <p className="field-success" role="status">Changes saved.</p>}
+      {step.key === 'reflection_baseline' && onEditBaseline && <button type="button" className="btn secondary" onClick={onEditBaseline}>Edit Version {sessionVersion(step.key, order).versionNumber} response</button>}
       <>
         {!!rows.length && <div className="panel review-panel">{rows.map(({ label, value }) => <ReviewItem key={label} label={label} value={value} />)}</div>}
+        {baselineCalendar && <CalendarDayGrid dateKey={baselineDay} events={baselineCalendar.events} wakeTime={baselineCalendar.wakeTime} bedTime={baselineCalendar.bedTime} readOnly heading="Your calendar" onSelectRange={() => {}} onEdit={() => {}} />}
         {events.map((event, index) => <div className="panel review-panel" key={index}><h3>{savedText(event.eventTitle) || `Event ${index + 1}`}</h3>
           <ReviewItem label="Life area" value={event.domain} /><ReviewItem label="Alignment" value={event.alignment} /><ReviewItem label="Pleasantness during" value={event.affectDuring} /><ReviewItem label="Pleasantness looking back" value={event.affectNow} /><ReviewItem label="Activation during" value={event.arousalDuring} /><ReviewItem label="Activation looking back" value={event.arousalNow} /><ReviewItem label="Meaning" value={event.meaning} /><ReviewItem label="What made it meaningful" value={event.meaningNote} />
         </div>)}
         {answers.map((answer, index) => <div className="panel review-panel" key={index}><h3>{savedText(questions[index]) || `Question ${index + 1}`}</h3><p className="body-copy">{savedText(answer)}</p></div>)}
         {messages.map((message, index) => <div className="panel review-panel" key={index}><ReviewItem label={message.role === 'user' ? 'You' : 'Eudia'} value={message.content} /></div>)}
-        {step.key === 'reflection_baseline' && onEditBaseline && <button type="button" className="btn secondary" onClick={onEditBaseline}>Edit Version 1 response</button>}
       </>
     </>;
   }
@@ -876,6 +882,7 @@ export default function App() {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
   const [error, setError] = useState('');
+  const [baselineEditSaved, setBaselineEditSaved] = useState(false);
   const [busy, setBusy] = useState(false);
   const [audioBusy, setAudioBusy] = useState(false);
   const [demographics, setDemographics] = useState<Demographics>({ birthDate: '', gender: '', country: '', education: '' });
@@ -1602,9 +1609,21 @@ export default function App() {
     if (editingBaseline && key === 'reflection_baseline') {
       const next = data as { day: string; reflection: string };
       const previousDay = asRecord(study?.sessions.reflection_baseline?.data).day;
-      void commit(() => updateBaselineReflection(next), () => {
-        if (next.day !== previousDay) setSessionDrafts((previous) => ({ ...previous, reflection_active: {} }));
-      });
+      void (async () => {
+        setError('');
+        setBusy(true);
+        try {
+          const saved = await updateBaselineReflection(next);
+          setStudy(saved);
+          if (next.day !== previousDay) setSessionDrafts((previous) => ({ ...previous, reflection_active: {} }));
+          setBaselineEditSaved(true);
+          setViewOverride({ step: { kind: 'session', key: 'reflection_baseline', index: sessionOrder.indexOf('reflection_baseline') }, review: true });
+        } catch (cause) {
+          setError(errorText(cause));
+        } finally {
+          setBusy(false);
+        }
+      })();
       return;
     }
     void commit(() => saveSession(key, data), () => {
@@ -1618,6 +1637,7 @@ export default function App() {
   const sessionOrder = study?.protocol?.sessionOrder ?? SESSION_ORDER;
   const startEditingBaseline = () => {
     if (!study?.sessions.reflection_baseline?.completedAt || study.sessions.reflection_baseline.skippedAt || study.comparativeFeedback?.submittedAt) return;
+    setBaselineEditSaved(false);
     setCalendarEditorOpen(false);
     const saved = asRecord(study.sessions.reflection_baseline.data);
     setSessionDrafts((previous) => ({ ...previous, reflection_baseline: {
@@ -1628,6 +1648,7 @@ export default function App() {
   };
   const navigateToStep = (target: MainStep) => {
     if (!study) return;
+    setBaselineEditSaved(false);
     const review = isSavedReview(study, target);
     if (target.kind === 'details' && !review) {
       setDemographics(study.participant?.demographics ?? { birthDate: '', gender: '', country: '', education: '' });
@@ -1652,6 +1673,7 @@ export default function App() {
   const goBack = () => {
     if (busy || audioBusy || !study) return;
     if (editingBaseline) {
+      setBaselineEditSaved(false);
       setViewOverride({ step, review: true });
       return;
     }
@@ -1876,13 +1898,13 @@ export default function App() {
           <main id="main" className="content-main">
             <div className="card main-card">
               {error && <div className="inline-error" role="alert">{error}</div>}
-              {isReview && <SavedStepReview step={step} state={study} onEditBaseline={study.comparativeFeedback?.submittedAt || study.sessions.reflection_baseline?.skippedAt ? undefined : startEditingBaseline} />}
+              {isReview && <SavedStepReview step={step} state={study} onEditBaseline={study.comparativeFeedback?.submittedAt || study.sessions.reflection_baseline?.skippedAt ? undefined : startEditingBaseline} baselineEditSaved={baselineEditSaved} />}
               {!isReview && step.kind === 'details' && renderDetails()}
               {!isReview && step.kind === 'onboarding' && renderOnboarding()}
               {!isReview && step.kind === 'calendar' && renderCalendar()}
               {!isReview && step.kind === 'session' && (<>
                 <p className="eyebrow">{sessionVersionLabel(step.key, sessionOrder)}</p>
-                {step.key === 'reflection_active' && study.sessions.reflection_baseline?.completedAt && <button type="button" className="btn ghost small version-review-button" onClick={() => navigateToStep({ kind: 'session', key: 'reflection_baseline', index: sessionOrder.indexOf('reflection_baseline') })}>Review Version 1</button>}
+                {step.key === 'reflection_active' && study.sessions.reflection_baseline?.completedAt && <button type="button" className="btn ghost small version-review-button" onClick={() => navigateToStep({ kind: 'session', key: 'reflection_baseline', index: sessionOrder.indexOf('reflection_baseline') })}>Review or edit Version {sessionVersion('reflection_baseline', sessionOrder).versionNumber}</button>}
                 <SessionContent key={step.key} sessionKey={step.key} state={study} draft={sessionDrafts[step.key] ?? {}} update={(patch) => updateSessionDraft(step.key, patch)} busy={busy} skipMode={adminCanSkip} editingBaseline={editingBaseline} calendarControls={step.key === 'reflection_baseline' ? renderReflectionCalendarPicker() : undefined} reflectionRecovery={step.key === 'reflection_active' ? renderActiveCalendarRecovery() : undefined} onConfirmReflection={async (checkpoint) => { setStudy(await saveReflectionActiveDraft(checkpoint)); }} onComplete={(data) => completeSession(step.key, data)} />
               </>)}
               {!isReview && step.kind === 'survey' && <SurveyScreen key={step.key} sessionKey={step.key} sessionOrder={sessionOrder} initial={surveyDrafts[step.key] ?? {}} busy={busy} onChange={(answers) => setSurveyDrafts((previous) => ({ ...previous, [step.key]: answers }))} onSubmit={(answers) => handleSurvey(step.key, answers)} />}
@@ -1890,7 +1912,7 @@ export default function App() {
               {!isReview && step.kind === 'complete' && <><div className="complete-mark"><IconCheck /></div><p className="eyebrow">Journey complete</p><h1>Thank you for exploring with Eudia.</h1><p className="lead">You completed all six experiences and the study feedback. Your responses have been saved.</p>{launchError ? <div className="panel tint"><p className="body-copy">Completion return is blocked because this link is invalid. Reopen the study from Prolific or contact the study team.</p></div> : prolificParticipant ? completionUrl ? <a className="btn completion-link" href={completionUrl} onClick={(event) => void handleCompletionClick(event)} aria-disabled={redirecting}>{redirecting ? 'Returning to Prolific…' : 'Return to Prolific'}</a> : <div className="panel tint"><p className="body-copy">Prolific completion link is not configured yet. Keep this page open and contact the study team for completion instructions.</p></div> : <div className="panel tint"><p className="body-copy">Preview complete. This run is not linked to a Prolific submission.</p></div>}</>}
               {(isReview || step.kind === 'session' || step.kind === 'survey' || step.kind === 'comparative' || step.kind === 'complete') && <div className="actions back-actions">
                 {step.kind !== 'details' && !(isReview && step.kind === 'onboarding' && authUser?.isAdmin) && <button type="button" className="btn ghost" disabled={busy || audioBusy} onClick={goBack}>{editingBaseline ? 'Cancel editing' : 'Back'}</button>}
-                {(isReview || editingBaseline) && <button type="button" className="btn secondary" onClick={() => setViewOverride(null)}>Return to current step</button>}
+                {(isReview || editingBaseline) && <button type="button" className="btn secondary" onClick={() => { setBaselineEditSaved(false); setViewOverride(null); }}>Return to current step</button>}
               </div>}
             </div>
           </main>

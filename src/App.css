@@ -130,6 +130,7 @@ h3 { font: 800 18px/1.25 Manrope,sans-serif; letter-spacing: -.025em; color: #23
 .textarea.lined { min-height: 220px; line-height: 30px; background-image: linear-gradient(transparent 29px,#e5eff0 30px); background-size: 100% 30px; padding-top: 2px; }
 .two-cols { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 14px; }
 .field-error { color: #9b4141; font-size: 13px; margin: 7px 0 0; }
+.field-success { color: #176b5c; background: #e8f6f1; border: 1px solid #b7ded4; border-radius: 10px; padding: 10px 14px; font-weight: 700; margin: 0 0 16px; }
 .participant-details { max-width: 640px; }
 .audio-recorder { margin: -6px 0 24px; padding: 17px 19px; border: 1px dashed #a9d6d4; border-radius: 12px; background: #f5fbfa; }
 .audio-recorder-copy { display: grid; gap: 4px; margin-bottom: 13px; }
