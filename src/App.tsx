@@ -715,7 +715,7 @@ function SurveyScreen({ sessionKey, sessionOrder, initial, busy, onChange, onSub
   };
   return (
     <>
-      <p className="eyebrow">Quick check-in · {sessionVersionLabel(sessionKey, sessionOrder)}</p>
+      <p className="eyebrow">Version survey · {sessionVersionLabel(sessionKey, sessionOrder)}</p>
       <h2>How was Version {sessionVersion(sessionKey, sessionOrder).versionNumber}?</h2>
       <p className="lead survey-intro">Four short questions about this version of the exercise.</p>
       {SURVEY_QUESTIONS.map(({ key, label }) => (
@@ -1024,7 +1024,7 @@ function SavedStepReview({ step, state, onEditBaseline, baselineEditSaved }: {
   }
   if (step.kind === 'survey') {
     const answers = state.sessions[step.key]?.survey ?? state.surveys?.postIntervention?.[step.key]?.answers;
-    return <><p className="eyebrow">Saved check-in · {sessionVersionLabel(step.key, order)}</p><h2>{SESSION_LABELS[step.key]}</h2><p className="lead">{state.surveys?.postIntervention?.[step.key]?.skippedAt ? 'This check-in was skipped.' : 'Your answers to the activity check-in have been saved.'}</p><div className="panel review-panel">
+    return <><p className="eyebrow">Saved survey · {sessionVersionLabel(step.key, order)}</p><h2>{SESSION_LABELS[step.key]}</h2><p className="lead">{state.surveys?.postIntervention?.[step.key]?.skippedAt ? 'This survey was skipped.' : 'Your answers to the version survey have been saved.'}</p><div className="panel review-panel">
       {SURVEY_QUESTIONS.map(({ key, label }) => <ReviewItem key={key} label={label} value={answers?.[key] ? `${answers[key]} / 7` : ''} />)}<ReviewItem label="Anything else" value={answers?.comment} />
     </div></>;
   }
@@ -2344,7 +2344,7 @@ export default function App() {
               {testSessionEdit && <div className="admin-preview-note" role="status"><strong>Editing eudia-test</strong><p>Finish this activity to save your changes to the test account.</p><button type="button" className="btn secondary small" onClick={() => setViewOverride(null)}>Return to current step</button></div>}
               {authUser.uid === 'study-admin-eudia-test' && !adminPreview && (step.kind === 'session' || step.kind === 'survey') && <div className="test-reset-control">
                 {resetConfirmKey === step.key ? <div className="test-reset-confirm" role="group" aria-label={`Reset ${sessionVersionLabel(step.key, sessionOrder)}`}>
-                  <p>Reset {sessionVersionLabel(step.key, sessionOrder)}? This clears its activity, check-in, and any final comparison. Your onboarding, calendar, and the other five versions stay saved.</p>
+                  <p>Reset {sessionVersionLabel(step.key, sessionOrder)}? This clears its activity, version survey, and any final comparison. Your onboarding, calendar, and the other five versions stay saved.</p>
                   <div className="test-reset-actions">
                     <button type="button" className="btn secondary small" disabled={busy} onClick={() => setResetConfirmKey(null)}>Cancel</button>
                     <button type="button" className="btn small test-reset-danger" disabled={busy} onClick={() => void handleResetTestSession(step.key)}>{busy ? 'Resetting…' : 'Reset this version'}</button>
