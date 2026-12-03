@@ -218,7 +218,10 @@ async function reserveQuota(uid: string, endpoint: AiEndpoint, isAdminPreview: b
 }
 
 function client(): OpenAI {
-  return new OpenAI({ apiKey: openaiKey.value() });
+  return new OpenAI({
+    apiKey: openaiKey.value(),
+    baseURL: 'https://us.api.openai.com/v1',
+  });
 }
 
 async function jsonCompletion(
