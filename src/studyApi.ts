@@ -177,10 +177,11 @@ export type StudyEventName =
 export interface StudyEventMetadata {
   screen?: 'signin' | 'details' | 'onboarding' | 'onboarding_intro' | 'onboarding_imagery' |
     'onboarding_essay' | 'onboarding_domains' | 'onboarding_current_self' |
+    'onboarding_current_self_domains' |
     'onboarding_quadrant_gap' | 'calendar' | 'session' | 'survey' | 'comparative' | 'complete';
   sessionKey?: SessionKey;
   count?: number;
-  operation?: 'categorize_bps' | 'recommend_philosopher' | 'philosophy_turn' |
+  operation?: 'categorize_bps' | 'categorize_current_self' | 'recommend_philosopher' | 'philosophy_turn' |
     'generate_challenge' | 'transcribe_bps';
   outcome?: 'success' | 'error' | 'done' | 'partly' | 'not_today';
   visibility?: 'visible' | 'hidden';
@@ -725,7 +726,7 @@ export async function saveComparativeFeedback(data: ComparativeFeedbackInput): P
   return cleanState(await callStudy<StudyState>('studySaveComparativeFeedback', { data }));
 }
 
-function demoCategories(essay: string): DomainSummaries {
+function demoCategories(essay: string, fallbackDomain: Domain | null = 'Growth & Well-being'): DomainSummaries {
   const sentences = essay.match(/[^.!?]+[.!?]?/g)?.map((s) => s.trim()).filter(Boolean) ?? [];
   const result = Object.fromEntries(DOMAINS.map((domain) => [domain, ''])) as DomainSummaries;
   const patterns: Record<Domain, RegExp> = {
@@ -736,7 +737,8 @@ function demoCategories(essay: string): DomainSummaries {
   };
   for (const sentence of sentences) {
     const match = DOMAINS.find((domain) => patterns[domain].test(sentence));
-    const domain = match ?? 'Growth & Well-being';
+    const domain = match ?? fallbackDomain;
+    if (!domain) continue;
     result[domain] = [result[domain], sentence].filter(Boolean).join(' ');
   }
   return result;
@@ -745,6 +747,13 @@ function demoCategories(essay: string): DomainSummaries {
 export async function categorizeBps(essay: string): Promise<DomainSummaries> {
   if (backendMode === 'demo') return demoCategories(essay);
   const result = await callStudy<{ domains: DomainSummaries }>('studyCategorizeBps', { essay });
+  return result.domains;
+}
+
+export async function categorizeCurrentSelf(essay: string): Promise<DomainSummaries> {
+  if (!essay.trim()) throw new Error('Write about your current life first.');
+  if (backendMode === 'demo') return demoCategories(essay, null);
+  const result = await callStudy<{ domains: DomainSummaries }>('studyCategorizeCurrentSelf', { essay });
   return result.domains;
 }
 

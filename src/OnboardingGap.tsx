@@ -24,31 +24,41 @@ const DOMAIN_DETAILS: Record<Domain, { short: string; color: string; angle: numb
   'Growth & Well-being': { short: 'Growth', color: '#4e9a72', angle: 135 },
 };
 
-export function CurrentSelfScreen({ value, onChange, busy, onBack, onNext }: SharedProps & {
+type CurrentSelfProps = SharedProps & {
   value: CurrentSelfDraft;
   onChange: (value: CurrentSelfDraft) => void;
-}) {
-  const complete = value.essay.trim() && DOMAINS.every((domain) => value.domains[domain]?.trim());
+};
+
+export function CurrentSelfWriteScreen({ value, onChange, busy, onBack, onNext }: CurrentSelfProps) {
   return <>
-    <p className="eyebrow">Onboarding · current realistic self</p>
+    <p className="eyebrow">Current realistic self · write</p>
     <h2>Where are you today?</h2>
     <p className="lead">Think about your life as it is now, with its strengths, demands, and limits. Describe it in your own words.</p>
     <label className="field">
       <span className="field-label">Your current life</span>
       <textarea className="textarea lined" value={value.essay} onChange={(event) => onChange({ ...value, essay: event.target.value })} placeholder="Right now, my life looks like…" />
     </label>
-    <div className="current-self-domains">
-      <h3>Look across four areas</h3>
-      <p className="body-copy">Add a short, realistic note in each area. You can describe both what is going well and what feels difficult.</p>
-      <div className="domain-grid">
-        {DOMAINS.map((domain, index) => <div className="domain-card" key={domain}>
-          <span className="domain-number">{index + 1}</span>
-          <label className="field">
-            <span className="field-label">{domain}</span>
-            <textarea className="textarea" value={value.domains[domain] ?? ''} onChange={(event) => onChange({ ...value, domains: { ...value.domains, [domain]: event.target.value } })} placeholder={`Currently, in ${domain.toLowerCase()}…`} />
-          </label>
-        </div>)}
-      </div>
+    <div className="actions">
+      <button className="btn" disabled={!value.essay.trim() || busy} onClick={onNext}>{busy ? 'Organizing…' : 'Continue to four areas'}</button>
+      <button className="btn ghost" disabled={busy} onClick={onBack}>Back</button>
+    </div>
+  </>;
+}
+
+export function CurrentSelfDomainsScreen({ value, onChange, busy, onBack, onNext }: CurrentSelfProps) {
+  const complete = value.essay.trim() && DOMAINS.every((domain) => value.domains[domain]?.trim());
+  return <>
+    <p className="eyebrow">Current realistic self · four areas</p>
+    <h2>Look across four areas</h2>
+    <p className="lead">Review each area after your writeup. Edit any draft until it sounds like you, and add what is missing.</p>
+    <div className="domain-grid">
+      {DOMAINS.map((domain, index) => <div className="domain-card" key={domain}>
+        <span className="domain-number">{index + 1}</span>
+        <label className="field">
+          <span className="field-label">{domain}</span>
+          <textarea className="textarea" value={value.domains[domain] ?? ''} onChange={(event) => onChange({ ...value, domains: { ...value.domains, [domain]: event.target.value } })} placeholder={`Currently, in ${domain.toLowerCase()}…`} />
+        </label>
+      </div>)}
     </div>
     <div className="actions">
       <button className="btn" disabled={!complete || busy} onClick={onNext}>Continue to your values map</button>

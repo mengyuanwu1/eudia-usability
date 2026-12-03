@@ -4,6 +4,7 @@ if (getApps().length === 0) initializeApp();
 
 export {
   studyCategorizeBps,
+  studyCategorizeCurrentSelf,
   studyTranscribeBps,
   studyRecommendPhilosopher,
   studyPhilosophyTurn,

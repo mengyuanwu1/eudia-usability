@@ -2,11 +2,12 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import './App.css';
 import { AuthGate, type AuthMode } from './AuthGate';
 import { COUNTRY_OPTIONS } from './countries';
-import { CurrentSelfScreen, QuadrantGapScreen, type CurrentSelfDraft, type QuadrantGapDraft } from './OnboardingGap';
+import { CurrentSelfWriteScreen, CurrentSelfDomainsScreen, QuadrantGapScreen, type CurrentSelfDraft, type QuadrantGapDraft } from './OnboardingGap';
 import {
   DOMAINS,
   SESSION_ORDER,
   categorizeBps,
+  categorizeCurrentSelf,
   generateChallenge,
   getCurrentUser,
   getLaunchContext,
@@ -73,7 +74,7 @@ const COMPARISON_PAIRS: Record<ExerciseKind, { baseline: string; active: string 
   challenge: { baseline: 'Choice point', active: 'Five-minute challenge' },
 };
 
-type OnboardingStage = 'intro' | 'imagery' | 'essay' | 'domains' | 'current_self' | 'quadrant_gap';
+type OnboardingStage = 'intro' | 'imagery' | 'essay' | 'domains' | 'current_self' | 'current_self_domains' | 'quadrant_gap';
 type MainStep =
   | { kind: 'details' }
   | { kind: 'onboarding' }
@@ -273,7 +274,7 @@ function trackSafe(name: Parameters<typeof trackEvent>[0], metadata?: Parameters
   void trackEvent(name, metadata).catch(() => {});
 }
 
-function trackAi(operation: 'categorize_bps' | 'recommend_philosopher' | 'philosophy_turn' | 'generate_challenge' | 'transcribe_bps', outcome: 'success' | 'error', startedAt: number): void {
+function trackAi(operation: 'categorize_bps' | 'categorize_current_self' | 'recommend_philosopher' | 'philosophy_turn' | 'generate_challenge' | 'transcribe_bps', outcome: 'success' | 'error', startedAt: number): void {
   trackSafe('ai_request', { operation, outcome, latencyMs: Math.min(120000, Math.max(0, Math.round(performance.now() - startedAt))) });
 }
 
@@ -872,6 +873,27 @@ export default function App() {
     }
   };
 
+  const handleCategorizeCurrentSelf = async () => {
+    const essay = onboarding.currentSelf?.essay.trim() ?? '';
+    if (!essay) return;
+    setBusy(true);
+    setError('');
+    const startedAt = performance.now();
+    try {
+      const domains = await categorizeCurrentSelf(essay);
+      setOnboarding((previous) => ({ ...previous, currentSelf: {
+        ...(previous.currentSelf ?? emptyCurrentSelf()), domains,
+      } }));
+      trackAi('categorize_current_self', 'success', startedAt);
+    } catch (cause) {
+      trackAi('categorize_current_self', 'error', startedAt);
+      setError(`Eudia could not organize your current-life writing automatically. You can fill the four areas yourself. ${errorText(cause)}`);
+    } finally {
+      setOnboardingStage('current_self_domains');
+      setBusy(false);
+    }
+  };
+
   const handleSaveOnboarding = () => {
     const currentSelf = onboarding.currentSelf ?? emptyCurrentSelf();
     const quadrantGap = onboarding.quadrantGap ?? emptyQuadrantGap();
@@ -1296,8 +1318,9 @@ export default function App() {
         <label className="field" style={{ marginTop: 22 }}><span className="field-label">One goal that matters to you <span className="muted small">Optional</span></span><input className="text-input" value={onboarding.goal} onChange={(event) => setOnboarding((previous) => ({ ...previous, goal: event.target.value }))} placeholder="For example, reconnect with a friend" /></label>
         <div className="actions"><button className="btn" disabled={busy || DOMAINS.some((domain) => !onboarding.domains[domain].trim())} onClick={() => setOnboardingStage('current_self')}>Continue to your current self</button><button className="btn ghost" onClick={() => setOnboardingStage('essay')}>Back</button></div>
       </>;
-      case 'current_self': return <CurrentSelfScreen value={onboarding.currentSelf ?? emptyCurrentSelf()} onChange={(value) => setOnboarding((previous) => ({ ...previous, currentSelf: value }))} busy={busy} onBack={() => setOnboardingStage('domains')} onNext={() => setOnboardingStage('quadrant_gap')} />;
-      case 'quadrant_gap': return <QuadrantGapScreen value={onboarding.quadrantGap ?? emptyQuadrantGap()} onChange={(value) => setOnboarding((previous) => ({ ...previous, quadrantGap: value }))} busy={busy} onBack={() => setOnboardingStage('current_self')} onNext={handleSaveOnboarding} />;
+      case 'current_self': return <CurrentSelfWriteScreen value={onboarding.currentSelf ?? emptyCurrentSelf()} onChange={(value) => setOnboarding((previous) => ({ ...previous, currentSelf: value }))} busy={busy} onBack={() => setOnboardingStage('domains')} onNext={() => void handleCategorizeCurrentSelf()} />;
+      case 'current_self_domains': return <CurrentSelfDomainsScreen value={onboarding.currentSelf ?? emptyCurrentSelf()} onChange={(value) => setOnboarding((previous) => ({ ...previous, currentSelf: value }))} busy={busy} onBack={() => setOnboardingStage('current_self')} onNext={() => setOnboardingStage('quadrant_gap')} />;
+      case 'quadrant_gap': return <QuadrantGapScreen value={onboarding.quadrantGap ?? emptyQuadrantGap()} onChange={(value) => setOnboarding((previous) => ({ ...previous, quadrantGap: value }))} busy={busy} onBack={() => setOnboardingStage('current_self_domains')} onNext={handleSaveOnboarding} />;
     }
   }
 

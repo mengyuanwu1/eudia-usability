@@ -33,11 +33,12 @@ type StudyEventName = (typeof EVENT_NAMES)[number];
 const SCREEN_NAMES = [
   'signin', 'details', 'onboarding', 'onboarding_intro', 'onboarding_imagery',
   'onboarding_essay', 'onboarding_domains', 'onboarding_current_self',
+  'onboarding_current_self_domains',
   'onboarding_quadrant_gap', 'calendar', 'session',
   'survey', 'comparative', 'complete',
 ] as const;
 const AI_OPERATIONS = [
-  'categorize_bps', 'recommend_philosopher', 'philosophy_turn',
+  'categorize_bps', 'categorize_current_self', 'recommend_philosopher', 'philosophy_turn',
   'generate_challenge', 'transcribe_bps',
 ] as const;
 const OUTCOMES = ['success', 'error', 'done', 'partly', 'not_today'] as const;

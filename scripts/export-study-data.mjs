@@ -31,11 +31,12 @@ const EVENT_NAMES = new Set([
 ]);
 const SCREENS = new Set([
   'signin', 'onboarding', 'onboarding_intro', 'onboarding_imagery',
-  'onboarding_essay', 'onboarding_domains', 'onboarding_current_self', 'details',
+  'onboarding_essay', 'onboarding_domains', 'onboarding_current_self',
+  'onboarding_current_self_domains', 'details',
   'onboarding_quadrant_gap', 'calendar', 'session', 'survey', 'comparative', 'complete',
 ]);
 const OPERATIONS = new Set([
-  'categorize_bps', 'recommend_philosopher', 'philosophy_turn',
+  'categorize_bps', 'categorize_current_self', 'recommend_philosopher', 'philosophy_turn',
   'generate_challenge', 'transcribe_bps',
 ]);
 const OUTCOMES = new Set(['success', 'error', 'done', 'partly', 'not_today']);

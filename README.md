@@ -4,7 +4,7 @@ Standalone, mobile-style web study. GitHub Pages hosts the interface; a dedicate
 
 ## Study path
 
-1. **Participant details and onboarding:** Birth date, gender, country selection, and education, followed by Best Possible Self (typed or transcribed audio), Current Realistic Self, ACT four-domain values bullseye, then a calendar day selected by date. The Prolific ID is entered at sign-in and is not asked again in demographics.
+1. **Participant details and onboarding:** Birth date, gender, country selection, and education, followed by Best Possible Self (typed or transcribed audio), Current Realistic Self, ACT four-domain values bullseye, then a calendar day selected by date. Both self reflections show a writeup screen followed by four editable area notes. Eudia drafts the Current Realistic Self notes from its writeup; unsupported areas remain blank for the participant to fill. The Prolific ID is entered at sign-in and is not asked again in demographics.
 2. **Eudaimonic Exercises 1–3:** Reflection, philosophical conversation, and five-minute challenge. Each has a baseline followed by an active version; a four-item synthetic survey follows each of the six activities. The exercise types are randomly ordered once per participant, then saved with the run. Admin preview keeps Reflection → Philosophy → Challenge.
 3. **Comparative feedback:** Choose the more helpful condition for each exercise and the exercise you would repeat.
 
