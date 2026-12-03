@@ -243,12 +243,6 @@ h3 { font: 800 18px/1.25 Manrope,sans-serif; letter-spacing: -.025em; color: #23
 .chat-compose .textarea { min-height: 75px; max-height: 170px; }
 .chat-compose .btn { height: 49px; }
 
-.choice-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px; margin: 18px 0; }
-.choice-card { border-radius: 13px; border: 1px solid #d1e5e7; background: #fff; padding: 20px; }
-.choice-card.toward { border-color: #9bd8d3; background: #eaf8f6; }
-.choice-card.away { background: #f5f8f9; }
-.choice-card strong { display: block; color: #24565a; font-family: Manrope,sans-serif; margin-bottom: 7px; }
-.choice-card p { margin: 0; color: #607c80; font-size: 14px; line-height: 1.5; }
 .challenge-card { border: 1px solid #9fd9d5; border-radius: 15px; background: linear-gradient(135deg,#e6f8f5,#f7fcfb); padding: 24px; margin: 20px 0; }
 .challenge-card h3 { font-size: 21px; }
 .challenge-card p { color: #476e71; line-height: 1.55; }
@@ -302,7 +296,7 @@ h3 { font: 800 18px/1.25 Manrope,sans-serif; letter-spacing: -.025em; color: #23
   h1 { font-size: 30px; }
   h2 { font-size: 25px; }
   .lead { font-size: 16px; }
-  .two-cols, .domain-grid, .rating-grid, .philosopher-grid, .choice-grid { grid-template-columns: 1fr; }
+  .two-cols, .domain-grid, .rating-grid, .philosopher-grid { grid-template-columns: 1fr; }
   .comparison-options { grid-template-columns: 1fr; }
   .comparison-options span { min-height: 43px; }
   .reflection-calendar-panel { padding: 15px; }

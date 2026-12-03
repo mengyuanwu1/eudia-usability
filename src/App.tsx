@@ -78,7 +78,7 @@ const SESSION_LABELS: Record<SessionKey, string> = {
   reflection_active: 'Affect & meaning reflection',
   philosophy_baseline: 'Philosophy questions',
   philosophy_active: 'Philosophical conversation',
-  challenge_baseline: 'Choice point',
+  challenge_baseline: 'Choose a small step',
   challenge_active: 'Five-minute challenge',
 };
 const EXERCISE_LABELS: Record<ExerciseKind, string> = {
@@ -858,10 +858,15 @@ function SavedStepReview({ step, state, onEditBaseline, baselineEditSaved }: {
       { label: 'Introduction', value: data.education },
       { label: 'Why Eudia suggested this perspective', value: data.recommendationReason },
     );
-    if (step.key === 'challenge_baseline' || step.key === 'challenge_active') rows.push(
-      { label: 'Goal', value: data.goal }, { label: 'Situation', value: data.situation },
+    if (step.key === 'challenge_baseline') rows.push(
+      { label: 'Situation', value: data.situation }, { label: 'What matters', value: data.goal },
       { label: 'Value', value: data.value }, { label: 'Away from what matters', value: data.away },
       { label: 'Toward what matters', value: data.toward }, { label: 'Five-minute action', value: data.action },
+      { label: 'How it went', value: data.outcome }, { label: 'Your note', value: data.note },
+    );
+    if (step.key === 'challenge_active') rows.push(
+      { label: 'Goal', value: data.goal }, { label: 'Situation', value: data.situation },
+      { label: 'Five-minute action', value: data.action },
       { label: 'How it went', value: data.outcome }, { label: 'Your note', value: data.note },
     );
     const events = Array.isArray(data.events) ? data.events.map(asRecord) : [];
@@ -2459,9 +2464,6 @@ function ChallengeBaseline({ draft, update, busy, onComplete }: {
 }) {
   const goal = typeof draft.goal === 'string' ? draft.goal : '';
   const situation = typeof draft.situation === 'string' ? draft.situation : '';
-  const value = typeof draft.value === 'string' ? draft.value : '';
-  const away = typeof draft.away === 'string' ? draft.away : '';
-  const toward = typeof draft.toward === 'string' ? draft.toward : '';
   const action = typeof draft.action === 'string' ? draft.action : '';
   const outcome = typeof draft.outcome === 'string' ? draft.outcome : '';
   const note = typeof draft.note === 'string' ? draft.note : '';
@@ -2469,18 +2471,16 @@ function ChallengeBaseline({ draft, update, busy, onComplete }: {
   const startedAt = typeof draft.startedAt === 'number' ? draft.startedAt : 0;
   const returnedAt = typeof draft.returnedAt === 'number' ? draft.returnedAt : 0;
   return <>
-    <h2>Notice your choice point.</h2>
-    <p className="lead">Think about what is happening now, the direction you care about, and one small action you choose for yourself.</p>
+    <h2>Choose one small step.</h2>
+    <p className="lead">A familiar reaction may pull you one way. Pause and choose a step toward what matters to you. A few words for each answer are enough.</p>
     {phase === 'prepare' && <>
-      <label className="field"><span className="field-label">What goal matters to you right now?</span><input className="text-input" value={goal} onChange={(event) => update({ goal: event.target.value })} placeholder="A direction I want to move toward…" /></label>
-      <label className="field"><span className="field-label">What is your current situation?</span><textarea className="textarea" value={situation} onChange={(event) => update({ situation: event.target.value })} placeholder="What is happening around you right now?" /></label>
-      <label className="field"><span className="field-label">What personal value could guide you here?</span><input className="text-input" value={value} onChange={(event) => update({ value: event.target.value })} placeholder="For example, curiosity or care" /></label>
-      <div className="choice-grid"><div className="choice-card away"><strong>Away from what matters</strong><p>What familiar reaction might pull you away?</p><textarea className="textarea" style={{ marginTop: 12 }} value={away} onChange={(event) => update({ away: event.target.value })} placeholder="I might…" /></div><div className="choice-card toward"><strong>Toward what matters</strong><p>What would a step in your chosen direction look like?</p><textarea className="textarea" style={{ marginTop: 12 }} value={toward} onChange={(event) => update({ toward: event.target.value })} placeholder="I could…" /></div></div>
-      <label className="field"><span className="field-label">Choose your own five-minute action</span><span className="field-hint">Make it small enough to start now.</span><input className="text-input" value={action} onChange={(event) => update({ action: event.target.value })} placeholder="For the next five minutes, I will…" /></label>
-      <div className="actions"><button className="btn" disabled={!goal.trim() || !situation.trim() || !value.trim() || !away.trim() || !toward.trim() || !action.trim()} onClick={() => { update({ phase: 'doing', startedAt: Date.now() }); trackSafe('challenge_started', { sessionKey: 'challenge_baseline' }); }}>Start five minutes</button></div>
+      <label className="field"><span className="field-label">What is happening right now?</span><input className="text-input" value={situation} onChange={(event) => update({ situation: event.target.value })} placeholder="A situation I am facing…" /></label>
+      <label className="field"><span className="field-label">What matters to you in this situation?</span><input className="text-input" value={goal} onChange={(event) => update({ goal: event.target.value })} placeholder="For example, being kind or making progress…" /></label>
+      <label className="field"><span className="field-label">What small step could you take now?</span><span className="field-hint">Choose something you can try in five minutes.</span><input className="text-input" value={action} onChange={(event) => update({ action: event.target.value })} placeholder="In the next five minutes, I will…" /></label>
+      <div className="actions"><button className="btn" disabled={!goal.trim() || !situation.trim() || !action.trim()} onClick={() => { update({ phase: 'doing', startedAt: Date.now() }); trackSafe('challenge_started', { sessionKey: 'challenge_baseline' }); }}>Start five minutes</button></div>
     </>}
     {phase === 'doing' && <ActionWindow action={action} startedAt={startedAt} onReturn={() => { const returned = Date.now(); update({ phase: 'checkin', returnedAt: returned }); trackSafe('challenge_returned', { sessionKey: 'challenge_baseline', elapsedSeconds: trackedElapsedSeconds(startedAt, returned) }); }} />}
-    {phase === 'checkin' && <ActionCheckin outcome={outcome} note={note} onOutcome={(value) => update({ outcome: value })} onNote={(value) => update({ note: value })} onFinish={() => onComplete({ goal: goal.trim(), situation: situation.trim(), value: value.trim(), away: away.trim(), toward: toward.trim(), action: action.trim(), startedAt: new Date(startedAt).toISOString(), returnedAt: new Date(returnedAt || Date.now()).toISOString(), outcome, note: note.trim() })} busy={busy} />}
+    {phase === 'checkin' && <ActionCheckin outcome={outcome} note={note} onOutcome={(value) => update({ outcome: value })} onNote={(value) => update({ note: value })} onFinish={() => onComplete({ goal: goal.trim(), situation: situation.trim(), action: action.trim(), startedAt: new Date(startedAt).toISOString(), returnedAt: new Date(returnedAt || Date.now()).toISOString(), outcome, note: note.trim() })} busy={busy} />}
   </>;
 }
 
