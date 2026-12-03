@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { classifyStudyAuth, uidOrThrow } from './studyAuth';
+import { classifyStudyAuth, isEditableEudiaTestRun, uidOrThrow } from './studyAuth';
 import { CallableRequest } from 'firebase-functions/v2/https';
 
 const now = 1_800_000_000;
@@ -86,4 +86,23 @@ test('a reserved admin alias cannot be used as a participant', () => {
   assert.throws(() => uidOrThrow(request), (error: unknown) =>
     typeof error === 'object' && error !== null &&
     'code' in error && error.code === 'unauthenticated');
+});
+
+test('only the signed synthetic preview account can edit exercises freely', () => {
+  const authTime = Math.floor(Date.now() / 1000);
+  const request = (uid: string, username: string, studyAdmin = true) => ({ auth: {
+    uid,
+    token: { firebase: { sign_in_provider: 'custom' }, auth_time: authTime,
+      studyAdmin, studyAdminUsername: username },
+  } }) as unknown as CallableRequest<unknown>;
+  const testAdmin = request('study-admin-eudia-test', 'eudia-test');
+  const preview = { participant: { source: 'preview' } };
+  assert.equal(isEditableEudiaTestRun(testAdmin, preview), true);
+  assert.equal(isEditableEudiaTestRun(testAdmin, { participant: { source: 'prolific' } }), false);
+  assert.equal(isEditableEudiaTestRun(testAdmin, {
+    ...preview, launchContext: { source: 'prolific' },
+  }), false);
+  assert.equal(isEditableEudiaTestRun(request('study-admin-eudia-millie', 'eudia-millie'), preview), false);
+  assert.equal(isEditableEudiaTestRun(request('study-admin-eudia-test', 'eudia-test', false), preview), false);
+  assert.equal(isEditableEudiaTestRun(request('study-admin-eudia-test', 'eudia-millie'), preview), false);
 });

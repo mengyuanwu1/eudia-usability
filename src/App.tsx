@@ -128,7 +128,7 @@ type MainStep =
   | { kind: 'survey'; key: SessionKey; index: number }
   | { kind: 'comparative' }
   | { kind: 'complete' };
-type ViewOverride = { step: MainStep; review: boolean; editing?: boolean; preview?: {
+type ViewOverride = { step: MainStep; review: boolean; editing?: boolean; testSessionEdit?: boolean; preview?: {
   onboardingStage?: OnboardingStage; calendarStage?: CalendarStage;
 } };
 type OnboardingDraft = {
@@ -816,6 +816,36 @@ function asRecord(value: unknown): Record<string, unknown> {
   return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {};
 }
 
+function draftFromSavedTestSession(key: SessionKey, data: unknown): Record<string, unknown> {
+  const saved = asRecord(data);
+  if (key === 'reflection_baseline') return {
+    day: saved.day, reflection: saved.reflection,
+  };
+  if (key === 'reflection_active') {
+    const eventReflections: Record<string, Record<string, unknown>> = {};
+    for (const item of Array.isArray(saved.events) ? saved.events : []) {
+      const event = asRecord(item);
+      if (typeof event.eventId !== 'string') continue;
+      eventReflections[event.eventId] = {
+        affectDuring: event.affectDuring, arousalDuring: event.arousalDuring,
+        alignment: event.alignment, affectNow: event.affectNow,
+        arousalNow: event.arousalNow, meaningNote: event.meaningNote,
+      };
+    }
+    return { day: saved.day, phase: 'during', eventReflections, messages: [] };
+  }
+  if (key === 'philosophy_baseline') return { answers: saved.answers };
+  if (key === 'philosophy_active') return {
+    philosopherId: saved.philosopher, phase: 'choose', messages: [],
+  };
+  if (key === 'challenge_baseline' || key === 'challenge_active') return {
+    goal: saved.goal, situation: saved.situation, action: saved.action,
+    proposal: saved.proposal, outcome: saved.outcome, note: saved.note,
+    phase: 'prepare',
+  };
+  return {};
+}
+
 function referencedCalendarEventIds(state: StudyState, dateKey: string): Set<string> {
   const ids = new Set<string>();
   const baseline = asRecord(state.sessions.reflection_baseline?.data);
@@ -1104,6 +1134,7 @@ export default function App() {
     const id = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(id);
   }, []);
+  const testSessionEdit = authUser?.uid === 'study-admin-eudia-test' && viewOverride?.testSessionEdit === true;
   const adminPreview = authUser?.isAdmin === true && !!viewOverride?.preview;
   useEffect(() => {
     if (!study || adminPreview) return;
@@ -1291,8 +1322,8 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }, [step.kind, step.kind === 'session' || step.kind === 'survey' ? step.key : '', visibleOnboardingStage, visibleCalendarStage]);
   useEffect(() => {
-    if (adminPreview) document.getElementById('main')?.focus();
-  }, [adminPreview, step.kind, step.kind === 'session' || step.kind === 'survey' ? step.key : '', visibleOnboardingStage, visibleCalendarStage]);
+    if (adminPreview || testSessionEdit) document.getElementById('main')?.focus();
+  }, [adminPreview, testSessionEdit, step.kind, step.kind === 'session' || step.kind === 'survey' ? step.key : '', visibleOnboardingStage, visibleCalendarStage]);
   useEffect(() => {
     setCalendarEditorOpen(false);
   }, [step.kind, step.kind === 'session' || step.kind === 'survey' ? step.key : '']);
@@ -1812,7 +1843,11 @@ export default function App() {
       return;
     }
     void commit(() => saveSession(key, data), () => {
-      if (key === 'reflection_active') setSessionDrafts((previous) => ({ ...previous, reflection_active: {} }));
+      if (testSessionEdit || key === 'reflection_active') setSessionDrafts((previous) => {
+        const next = { ...previous };
+        delete next[key];
+        return next;
+      });
       const outcome = data && typeof data === 'object' && 'outcome' in data ? (data as { outcome: unknown }).outcome : undefined;
       const validOutcome = outcome === 'done' || outcome === 'partly' || outcome === 'not_today' ? outcome : undefined;
       trackSafe('activity_completed', { sessionKey: key, ...(validOutcome ? { outcome: validOutcome } : {}) });
@@ -1864,6 +1899,16 @@ export default function App() {
     setCalendarEditSaved(false);
     setEditingSavedCalendar(false);
     setCalendarEditorOpen(false);
+    if (authUser.uid === 'study-admin-eudia-test' && target.kind === 'session') {
+      const saved = study.sessions[target.key];
+      if (saved?.completedAt) setSessionDrafts((previous) => ({
+        ...previous,
+        [target.key]: Object.keys(previous[target.key] ?? {}).length
+          ? previous[target.key] : draftFromSavedTestSession(target.key, saved.data),
+      }));
+      setViewOverride({ step: target, review: false, testSessionEdit: true });
+      return;
+    }
     setViewOverride({ step: target, review: false, preview });
   };
   const goBack = () => {
@@ -1892,7 +1937,7 @@ export default function App() {
   const exerciseOrder = study?.protocol?.exerciseOrder ?? (['reflection', 'philosophy', 'challenge'] as ExerciseKind[]);
   const completedSessions = study ? sessionOrder.filter((key) => sessionCompleteForProgress(key, study.sessions[key])).length : 0;
   const progress = progressStep.kind === 'complete' ? 100 : progressStep.kind === 'comparative' ? 96 : progressStep.kind === 'details' ? 1 : progressStep.kind === 'onboarding' ? 4 : progressStep.kind === 'calendar' ? 15 : 20 + (completedSessions / 6) * 75;
-  const progressTitle = adminPreview ? 'Admin screen preview' : isReview ? 'Reviewing saved responses' : step.kind === 'details' ? 'Participant details' : step.kind === 'onboarding' ? 'Getting to know you' : step.kind === 'calendar' ? 'Calendar date' : step.kind === 'comparative' ? 'Final comparison' : step.kind === 'complete' ? 'All complete' : `Exercise ${sessionVersion(step.key, sessionOrder).exerciseNumber} · Version ${sessionVersion(step.key, sessionOrder).versionNumber} of 2`;
+  const progressTitle = adminPreview ? 'Admin screen preview' : testSessionEdit ? 'Editing test exercise' : isReview ? 'Reviewing saved responses' : step.kind === 'details' ? 'Participant details' : step.kind === 'onboarding' ? 'Getting to know you' : step.kind === 'calendar' ? 'Calendar date' : step.kind === 'comparative' ? 'Final comparison' : step.kind === 'complete' ? 'All complete' : `Exercise ${sessionVersion(step.key, sessionOrder).exerciseNumber} · Version ${sessionVersion(step.key, sessionOrder).versionNumber} of 2`;
   const launchError = authUser?.isAdmin ? '' : launch && 'error' in launch && typeof launch.error === 'string' ? launch.error : '';
   const storedLaunch = study?.launchContext;
   const paidRun = storedLaunch?.source === 'prolific' && /^[a-f0-9]{24}$/i.test(storedLaunch.prolificPid ?? '');
@@ -2138,6 +2183,7 @@ export default function App() {
             <div className="card main-card">
               {error && <div className="inline-error" role="alert">{error}</div>}
               {adminPreview && <div className="admin-preview-note" role="status"><strong>Read-only admin preview</strong><p>Inspect this screen without changing saved progress. Calendar and reflection previews use example events.</p><button type="button" className="btn secondary small" onClick={() => setViewOverride(null)}>Return to current step</button></div>}
+              {testSessionEdit && <div className="admin-preview-note" role="status"><strong>Editing eudia-test</strong><p>Finish this activity to save your changes to the test account.</p><button type="button" className="btn secondary small" onClick={() => setViewOverride(null)}>Return to current step</button></div>}
               {isReview && <SavedStepReview step={step} state={study} onEditBaseline={study.comparativeFeedback?.submittedAt || study.sessions.reflection_baseline?.skippedAt ? undefined : startEditingBaseline} baselineEditSaved={baselineEditSaved} />}
               <fieldset className="admin-preview-fields" disabled={adminPreview}>
               {!isReview && step.kind === 'details' && renderDetails()}
@@ -2146,13 +2192,13 @@ export default function App() {
               {!isReview && step.kind === 'session' && (<>
                 <p className="eyebrow">{sessionVersionLabel(step.key, sessionOrder)}</p>
                 {!adminPreview && step.key === 'reflection_active' && study.sessions.reflection_baseline?.completedAt && <button type="button" className="btn ghost small version-review-button" onClick={() => navigateToStep({ kind: 'session', key: 'reflection_baseline', index: sessionOrder.indexOf('reflection_baseline') })}>Review or edit Version {sessionVersion('reflection_baseline', sessionOrder).versionNumber}</button>}
-                <SessionContent key={`${step.key}:${adminPreview ? 'preview' : 'live'}`} sessionKey={step.key} state={adminPreview ? samplePreview!.state : study} draft={adminPreview ? (step.key === 'reflection_baseline' || step.key === 'reflection_active' ? { day: samplePreview!.day } : {}) : sessionDrafts[step.key] ?? {}} update={(patch) => updateSessionDraft(step.key, patch)} busy={busy || adminPreview} preview={adminPreview} editingBaseline={editingBaseline} editingCalendar={editingSavedCalendar && calendarEditorOpen} calendarControls={!adminPreview && step.key === 'reflection_baseline' ? renderReflectionCalendarPicker() : undefined} reflectionRecovery={!adminPreview && step.key === 'reflection_active' ? renderActiveCalendarRecovery() : undefined} onConfirmReflection={async (checkpoint) => { if (!adminPreview) setStudy(await saveReflectionActiveDraft(checkpoint)); }} onComplete={(data) => completeSession(step.key, data)} />
+                <SessionContent key={`${step.key}:${adminPreview ? 'preview' : testSessionEdit ? 'test-edit' : 'live'}`} sessionKey={step.key} state={adminPreview ? samplePreview!.state : study} draft={adminPreview ? (step.key === 'reflection_baseline' || step.key === 'reflection_active' ? { day: samplePreview!.day } : {}) : sessionDrafts[step.key] ?? {}} update={(patch) => updateSessionDraft(step.key, patch)} busy={busy || adminPreview} preview={adminPreview} editingBaseline={editingBaseline} editingCalendar={editingSavedCalendar && calendarEditorOpen} calendarControls={!adminPreview && step.key === 'reflection_baseline' ? renderReflectionCalendarPicker() : undefined} reflectionRecovery={!adminPreview && step.key === 'reflection_active' ? renderActiveCalendarRecovery() : undefined} onConfirmReflection={async (checkpoint) => { if (!adminPreview) setStudy(await saveReflectionActiveDraft(checkpoint)); }} onComplete={(data) => completeSession(step.key, data)} />
               </>)}
               {!isReview && step.kind === 'survey' && <SurveyScreen key={`${step.key}:${adminPreview ? 'preview' : 'live'}`} sessionKey={step.key} sessionOrder={sessionOrder} initial={adminPreview ? {} : surveyDrafts[step.key] ?? {}} busy={busy || adminPreview} onChange={(answers) => setSurveyDrafts((previous) => ({ ...previous, [step.key]: answers }))} onSubmit={(answers) => handleSurvey(step.key, answers)} />}
               {!isReview && step.kind === 'comparative' && <ComparativeFeedbackScreen order={exerciseOrder} sessionOrder={sessionOrder} draft={adminPreview ? emptyComparativeDraft() : comparativeDraft} busy={busy || adminPreview} onChange={setComparativeDraft} onSubmit={(data) => void commit(() => saveComparativeFeedback(data), () => trackSafe('comparative_feedback_submitted'))} />}
               {!isReview && step.kind === 'complete' && <><div className="complete-mark"><IconCheck /></div><p className="eyebrow">Journey complete</p><h1>Thank you for exploring with Eudia.</h1><p className="lead">You completed all six experiences and the study feedback. Your responses have been saved.</p>{launchError ? <div className="panel tint"><p className="body-copy">Completion return is blocked because this link is invalid. Reopen the study from Prolific or contact the study team.</p></div> : prolificParticipant ? completionUrl ? <a className="btn completion-link" href={completionUrl} onClick={(event) => void handleCompletionClick(event)} aria-disabled={redirecting}>{redirecting ? 'Returning to Prolific…' : 'Return to Prolific'}</a> : <div className="panel tint"><p className="body-copy">Prolific completion link is not configured yet. Keep this page open and contact the study team for completion instructions.</p></div> : <div className="panel tint"><p className="body-copy">Preview complete. This run is not linked to a Prolific submission.</p></div>}</>}
               </fieldset>
-              {!adminPreview && (isReview || step.kind === 'session' || step.kind === 'survey' || step.kind === 'comparative' || step.kind === 'complete') && <div className="actions back-actions">
+              {!adminPreview && !testSessionEdit && (isReview || step.kind === 'session' || step.kind === 'survey' || step.kind === 'comparative' || step.kind === 'complete') && <div className="actions back-actions">
                 {step.kind !== 'details' && !(isReview && step.kind === 'onboarding' && authUser?.isAdmin) && <button type="button" className="btn ghost" disabled={busy || audioBusy} onClick={goBack}>{editingBaseline ? 'Cancel editing' : 'Back'}</button>}
                 {(isReview || editingBaseline) && <button type="button" className="btn secondary" onClick={() => { if (editingSavedCalendar) closeSavedCalendarEditor(); setCalendarEditSaved(false); setBaselineEditSaved(false); setViewOverride(null); }}>Return to current step</button>}
               </div>}

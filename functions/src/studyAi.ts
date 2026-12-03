@@ -3,7 +3,7 @@ import { HttpsError, onCall, CallableRequest } from 'firebase-functions/v2/https
 import { defineSecret } from 'firebase-functions/params';
 import * as logger from 'firebase-functions/logger';
 import OpenAI, { toFile } from 'openai';
-import { isStudyAdmin, uidOrThrow } from './studyAuth';
+import { isEditableEudiaTestRun, isStudyAdmin, uidOrThrow } from './studyAuth';
 import {
   parseReflectionChatMessages, reflectionChatEvents, reflectionChatPrefix,
   reflectionChatPromptEvents,
@@ -636,6 +636,11 @@ export const studyReflectionTurn = onCall({
   timeoutSeconds: 120,
 }, async (request) => {
   const uid = requireUid(request);
+  const editableTestPreview = (document: Record<string, unknown>) =>
+    isEditableEudiaTestRun(request, {
+      participant: asObject(document['participant']),
+      launchContext: document['launchContext'],
+    });
   const input = asObject(request.data);
   const day = stringField(input['day'], 'reflection day', 10, true);
   const messages = parseReflectionChatMessages(input['messages']);
@@ -644,7 +649,8 @@ export const studyReflectionTurn = onCall({
   const snapshot = await ref.get();
   if (!snapshot.exists) throw new HttpsError('failed-precondition', 'Open the study first.');
   const document = asObject(snapshot.data());
-  if (asObject(asObject(document['sessions'])['reflection_active'])['completedAt']) {
+  if (asObject(asObject(document['sessions'])['reflection_active'])['completedAt'] &&
+    !editableTestPreview(document)) {
     throw new HttpsError('failed-precondition', 'This reflection is already finished.');
   }
   const draft = asObject(document['reflectionActiveDraft']);
@@ -702,7 +708,8 @@ export const studyReflectionTurn = onCall({
       const freshDocument = asObject(fresh.data());
       const freshDraft = asObject(freshDocument['reflectionActiveDraft']);
       if (freshDraft['day'] !== day || freshDraft['phase'] !== 'chat' ||
-        asObject(asObject(freshDocument['sessions'])['reflection_active'])['completedAt']) {
+        (asObject(asObject(freshDocument['sessions'])['reflection_active'])['completedAt'] &&
+          !editableTestPreview(freshDocument))) {
         throw new HttpsError('failed-precondition', 'This reflection changed while Eudia replied.');
       }
       const current = parseReflectionChatMessages(freshDraft['messages']);
