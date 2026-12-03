@@ -2592,6 +2592,50 @@ export const studySaveSurvey = onCall({ region: REGION }, async (request) => {
   });
 });
 
+/** Remove one synthetic activity and its check-in without touching the other five. */
+export function resetEudiaTestSessionState(state: StudyState, key: SessionKey): StudyState {
+  const sessions = { ...state.sessions };
+  delete sessions[key];
+  const postIntervention = { ...state.surveys.postIntervention };
+  delete postIntervention[key];
+  const surveys = { ...state.surveys, postIntervention };
+  delete surveys.comparative;
+  const next: StudyState = { ...state, sessions, surveys };
+  delete next.completedAt;
+  delete next.comparativeFeedback;
+  if (key === 'reflection_active') delete next.reflectionActiveDraft;
+  return next;
+}
+
+export const studyResetTestSession = onCall({ region: REGION }, async (request) => {
+  const uid = uidOrThrow(request);
+  const key = parseSessionKey(asRecord(request.data)['key']);
+  const ref = runRef(uid);
+  return admin.firestore().runTransaction(async (tx) => {
+    const snap = await tx.get(ref);
+    if (!snap.exists) throw new HttpsError('failed-precondition', 'Open the study first.');
+    const state = await stateFromSnapshot(tx, uid, snap);
+    if (!isEditableEudiaTestRun(request, state)) {
+      throw new HttpsError('permission-denied',
+        'Only the eudia-test preview can reset activities.');
+    }
+    const next = resetEudiaTestSessionState(state, key);
+    tx.update(ref, {
+      [`sessions.${key}`]: admin.firestore.FieldValue.delete(),
+      [`surveys.postIntervention.${key}`]: admin.firestore.FieldValue.delete(),
+      [`sessionAnalysis.${key}`]: admin.firestore.FieldValue.delete(),
+      ...(key === 'reflection_active'
+        ? { reflectionActiveDraft: admin.firestore.FieldValue.delete() } : {}),
+      'surveys.comparative': admin.firestore.FieldValue.delete(),
+      comparativeFeedback: admin.firestore.FieldValue.delete(),
+      comparativeFeedbackAnalysis: admin.firestore.FieldValue.delete(),
+      completedAt: admin.firestore.FieldValue.delete(),
+      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+    });
+    return next;
+  });
+});
+
 export const studySaveComparativeFeedback = onCall({ region: REGION }, async (request) => {
   const uid = uidOrThrow(request);
   const feedback = parseComparativeFeedback(asRecord(request.data)['data']);

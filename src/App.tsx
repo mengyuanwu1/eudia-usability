@@ -30,6 +30,7 @@ import {
   saveOnboarding,
   saveSession,
   saveSurvey,
+  resetTestSession,
   signOutStudy,
   suggestQuadrantGap,
   suggestAlignedActions,
@@ -1048,6 +1049,9 @@ export default function App() {
   const [eventEditorOpen, setEventEditorOpen] = useState(false);
   const [sessionDrafts, setSessionDrafts] = useStoredState<DraftRecord>('eudia-study-session-drafts', {});
   const [surveyDrafts, setSurveyDrafts] = useStoredState<Record<string, Partial<SurveyAnswers>>>('eudia-study-survey-drafts', {});
+  const [resetConfirmKey, setResetConfirmKey] = useState<SessionKey | null>(null);
+  const [resetNonce, setResetNonce] = useState(0);
+  const resetEpochRef = useRef(0);
   const [comparativeDraft, setComparativeDraft] = useStoredState<ComparativeDraft>('eudia-study-comparative-draft', emptyComparativeDraft());
   const [now, setNow] = useState(Date.now());
   const [eventTitle, setEventTitle] = useState('');
@@ -1924,10 +1928,45 @@ export default function App() {
       const outcome = data && typeof data === 'object' && 'outcome' in data ? (data as { outcome: unknown }).outcome : undefined;
       const validOutcome = outcome === 'done' || outcome === 'partly' || outcome === 'not_today' ? outcome : undefined;
       trackSafe('activity_completed', { sessionKey: key, ...(validOutcome ? { outcome: validOutcome } : {}) });
+      if (testSessionEdit && !study?.sessions[key]?.surveySubmittedAt) {
+        setViewOverride({ step: { kind: 'survey', key, index: sessionOrder.indexOf(key) }, review: false });
+      }
     });
   };
 
   const sessionOrder = study?.protocol?.sessionOrder ?? SESSION_ORDER;
+  const handleResetTestSession = async (key: SessionKey) => {
+    if (authUser?.uid !== 'study-admin-eudia-test' || busy || audioBusy) return;
+    setError('');
+    setBusy(true);
+    try {
+      const saved = await resetTestSession(key);
+      setStudy(saved);
+      setSessionDrafts((previous) => {
+        const next = { ...previous };
+        delete next[key];
+        return next;
+      });
+      setSurveyDrafts((previous) => {
+        const next = { ...previous };
+        delete next[key];
+        return next;
+      });
+      setComparativeDraft(emptyComparativeDraft());
+      resetEpochRef.current += 1;
+      setResetNonce(resetEpochRef.current);
+      setResetConfirmKey(null);
+      setBaselineEditSaved(false);
+      setCalendarEditSaved(false);
+      setEditingSavedCalendar(false);
+      setCalendarEditorOpen(false);
+      setViewOverride({ step: { kind: 'session', key, index: sessionOrder.indexOf(key) }, review: false, testSessionEdit: true });
+    } catch (cause) {
+      setError(errorText(cause));
+    } finally {
+      setBusy(false);
+    }
+  };
   const startEditingBaseline = () => {
     if (!study?.sessions.reflection_baseline?.completedAt || study.sessions.reflection_baseline.skippedAt || study.comparativeFeedback?.submittedAt) return;
     setBaselineEditSaved(false);
@@ -2258,6 +2297,15 @@ export default function App() {
               {error && <div className="inline-error" role="alert">{error}</div>}
               {adminPreview && <div className="admin-preview-note" role="status"><strong>Read-only admin preview</strong><p>Inspect this screen without changing saved progress. Calendar and reflection previews use example events.</p><button type="button" className="btn secondary small" onClick={() => setViewOverride(null)}>Return to current step</button></div>}
               {testSessionEdit && <div className="admin-preview-note" role="status"><strong>Editing eudia-test</strong><p>Finish this activity to save your changes to the test account.</p><button type="button" className="btn secondary small" onClick={() => setViewOverride(null)}>Return to current step</button></div>}
+              {authUser.uid === 'study-admin-eudia-test' && !adminPreview && (step.kind === 'session' || step.kind === 'survey') && <div className="test-reset-control">
+                {resetConfirmKey === step.key ? <div className="test-reset-confirm" role="group" aria-label={`Reset ${sessionVersionLabel(step.key, sessionOrder)}`}>
+                  <p>Reset {sessionVersionLabel(step.key, sessionOrder)}? This clears its activity, check-in, and any final comparison. Your onboarding, calendar, and the other five versions stay saved.</p>
+                  <div className="test-reset-actions">
+                    <button type="button" className="btn secondary small" disabled={busy} onClick={() => setResetConfirmKey(null)}>Cancel</button>
+                    <button type="button" className="btn small test-reset-danger" disabled={busy} onClick={() => void handleResetTestSession(step.key)}>{busy ? 'Resetting…' : 'Reset this version'}</button>
+                  </div>
+                </div> : <button type="button" className="btn secondary small test-reset-trigger" disabled={busy || audioBusy} onClick={() => setResetConfirmKey(step.key)}>Reset Version {sessionVersion(step.key, sessionOrder).versionNumber}</button>}
+              </div>}
               {isReview && <SavedStepReview step={step} state={study} onEditBaseline={study.comparativeFeedback?.submittedAt || study.sessions.reflection_baseline?.skippedAt ? undefined : startEditingBaseline} baselineEditSaved={baselineEditSaved} />}
               <fieldset className="admin-preview-fields" disabled={adminPreview}>
               {!isReview && step.kind === 'details' && renderDetails()}
@@ -2266,7 +2314,7 @@ export default function App() {
               {!isReview && step.kind === 'session' && (<>
                 <p className="eyebrow">{sessionVersionLabel(step.key, sessionOrder)}</p>
                 {!adminPreview && step.key === 'reflection_active' && study.sessions.reflection_baseline?.completedAt && <button type="button" className="btn ghost small version-review-button" onClick={() => navigateToStep({ kind: 'session', key: 'reflection_baseline', index: sessionOrder.indexOf('reflection_baseline') })}>Review or edit Version {sessionVersion('reflection_baseline', sessionOrder).versionNumber}</button>}
-                <SessionContent key={`${step.key}:${adminPreview ? 'preview' : testSessionEdit ? 'test-edit' : 'live'}`} sessionKey={step.key} state={adminPreview ? samplePreview!.state : study} draft={adminPreview ? (step.key === 'reflection_baseline' || step.key === 'reflection_active' ? { day: samplePreview!.day } : {}) : sessionDrafts[step.key] ?? {}} update={(patch) => updateSessionDraft(step.key, patch)} busy={busy || adminPreview} preview={adminPreview} editingBaseline={editingBaseline} editingCalendar={editingSavedCalendar && calendarEditorOpen} calendarControls={!adminPreview && step.key === 'reflection_baseline' ? renderReflectionCalendarPicker() : undefined} reflectionRecovery={!adminPreview && step.key === 'reflection_active' ? renderActiveCalendarRecovery() : undefined} onConfirmReflection={async (checkpoint) => { if (!adminPreview) setStudy(await saveReflectionActiveDraft(checkpoint)); }} onComplete={(data) => completeSession(step.key, data)} />
+                <SessionContent key={`${step.key}:${adminPreview ? 'preview' : testSessionEdit ? 'test-edit' : 'live'}:${resetNonce}`} sessionKey={step.key} state={adminPreview ? samplePreview!.state : study} draft={adminPreview ? (step.key === 'reflection_baseline' || step.key === 'reflection_active' ? { day: samplePreview!.day } : {}) : sessionDrafts[step.key] ?? {}} update={(patch) => { if (resetEpochRef.current === resetNonce) updateSessionDraft(step.key, patch); }} busy={busy || adminPreview} preview={adminPreview} editingBaseline={editingBaseline} editingCalendar={editingSavedCalendar && calendarEditorOpen} reflectionRecovery={!adminPreview && step.key === 'reflection_active' ? renderActiveCalendarRecovery() : undefined} calendarControls={!adminPreview && step.key === 'reflection_baseline' ? renderReflectionCalendarPicker() : undefined} onConfirmReflection={async (checkpoint) => { if (adminPreview) return; setBusy(true); try { setStudy(await saveReflectionActiveDraft(checkpoint)); } finally { setBusy(false); } }} onComplete={(data) => completeSession(step.key, data)} />
               </>)}
               {!isReview && step.kind === 'survey' && <SurveyScreen key={`${step.key}:${adminPreview ? 'preview' : 'live'}`} sessionKey={step.key} sessionOrder={sessionOrder} initial={adminPreview ? {} : surveyDrafts[step.key] ?? {}} busy={busy || adminPreview} onChange={(answers) => setSurveyDrafts((previous) => ({ ...previous, [step.key]: answers }))} onSubmit={(answers) => handleSurvey(step.key, answers)} />}
               {!isReview && step.kind === 'comparative' && <ComparativeFeedbackScreen order={exerciseOrder} sessionOrder={sessionOrder} draft={adminPreview ? emptyComparativeDraft() : comparativeDraft} busy={busy || adminPreview} onChange={setComparativeDraft} onSubmit={(data) => void commit(() => saveComparativeFeedback(data), () => trackSafe('comparative_feedback_submitted'))} />}

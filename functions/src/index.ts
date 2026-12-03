@@ -28,6 +28,7 @@ export {
   studyUpdateBaselineReflection,
   studySaveSession,
   studySaveSurvey,
+  studyResetTestSession,
   studySaveComparativeFeedback,
   studyAdminSkipStep,
   studyLogEvent,

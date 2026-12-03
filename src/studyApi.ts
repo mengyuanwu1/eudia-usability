@@ -1277,6 +1277,25 @@ export async function saveSession(key: SessionKey, data: unknown): Promise<Study
   return cleanState(await callStudy<StudyState>('studySaveSession', { key, data }));
 }
 
+export async function resetTestSession(key: SessionKey): Promise<StudyState> {
+  if (backendMode === 'demo') {
+    const state = demoState();
+    const sessions = { ...state.sessions };
+    const postIntervention = { ...state.surveys?.postIntervention };
+    delete sessions[key];
+    delete postIntervention[key];
+    return saveDemoState({
+      ...state,
+      completedAt: undefined,
+      comparativeFeedback: undefined,
+      ...(key === 'reflection_active' ? { reflectionActiveDraft: undefined } : {}),
+      sessions,
+      surveys: { ...state.surveys, postIntervention, comparative: undefined },
+    });
+  }
+  return cleanState(await callStudy<StudyState>('studyResetTestSession', { key }));
+}
+
 export async function saveReflectionActiveDraft(data: Omit<ReflectionActiveDraft, 'updatedAt'>): Promise<StudyState> {
   if (backendMode === 'demo') {
     const state = demoState();
