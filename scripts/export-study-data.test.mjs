@@ -125,6 +125,28 @@ test('edited reflection time is quantitative metadata and unfinished active draf
     'PRIVATE DRAFT NOTE');
 });
 
+test('reflection conversation exports status and turn count without text by default', () => {
+  const run = structuredClone(paid);
+  run.sessions.reflection_active = { completedAt: '2026-11-28T12:30:00Z', data: {
+    day: '2026-11-27', chatStatus: 'completed',
+    events: [], messages: [
+      { role: 'assistant', content: 'PRIVATE EUDIA OPENING' },
+      { role: 'user', content: 'PRIVATE PARTICIPANT REPLY' },
+      { role: 'assistant', content: 'PRIVATE EUDIA RESPONSE' },
+    ],
+  } };
+  const projected = projectRun(runPath, run, []);
+  const active = projected.sessions.find((session) => session.session_key === 'reflection_active');
+  assert.equal(active.reflection_chat_status, 'completed');
+  assert.equal(active.reflection_chat_user_turns, 1);
+  assert.equal(projected.sessions[0].reflection_chat_status, '');
+  assert.equal(JSON.stringify(projected).includes('PRIVATE EUDIA'), false);
+  assert.equal(JSON.stringify(projected).includes('PRIVATE PARTICIPANT'), false);
+  const full = projectRun(runPath, run, [], { includeResponses: true });
+  assert.equal(full.responses.sessions.reflection_active.data.messages[1].content,
+    'PRIVATE PARTICIPANT REPLY');
+});
+
 test('dated calendar export separates automatic sleep markers from participant events', () => {
   const day = { events: [
     { id: 'system-wake:2026-11-26', title: 'Wake up' },

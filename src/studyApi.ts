@@ -111,7 +111,7 @@ export interface CalendarSetupDraft {
   savedAt: string;
 }
 
-export type ReflectionActivePhase = 'during' | 'alignment' | 'now';
+export type ReflectionActivePhase = 'during' | 'alignment' | 'now' | 'chat';
 
 export interface ReflectionActiveDraft {
   day: string;
@@ -124,6 +124,7 @@ export interface ReflectionActiveDraft {
     arousalNow?: number;
     meaningNote?: string;
   }>;
+  messages?: ChatMessage[];
   updatedAt: string;
 }
 
@@ -261,7 +262,7 @@ export interface StudyEventMetadata {
   sessionKey?: SessionKey;
   count?: number;
   operation?: 'categorize_bps' | 'categorize_current_self' | 'recommend_philosopher' | 'philosophy_turn' |
-    'generate_challenge' | 'transcribe_bps' | 'suggest_quadrant_gap' | 'suggest_aligned_actions';
+    'reflection_turn' | 'generate_challenge' | 'transcribe_bps' | 'suggest_quadrant_gap' | 'suggest_aligned_actions';
   outcome?: 'success' | 'error' | 'done' | 'partly' | 'not_today';
   visibility?: 'visible' | 'hidden';
   latencyMs?: number;
@@ -276,6 +277,7 @@ export interface ChatMessage {
 export interface Philosopher {
   id: string;
   name: string;
+  summary?: string;
   education: string;
 }
 
@@ -302,26 +304,30 @@ export const PHILOSOPHERS: Philosopher[] = [
   {
     id: 'aristotle',
     name: 'Aristotle',
+    summary: 'Explore flourishing through habits, character, and practical judgment.',
     education:
-      'Aristotle explored how repeated choices shape character and how a flourishing life grows through purposeful activity and relationships.',
+      'Aristotle described flourishing as an activity: living well through the choices and relationships that make up a whole life. He thought virtues such as courage and generosity become more reliable through practice. A good choice also calls for practical judgment about the particulars of a situation, rather than following one rigid rule.\n\nFrom this perspective, an aspiration is more than a distant outcome. It can be explored through the habits it asks you to build today. You might consider which repeated actions already express the person you hope to become, and where your daily pattern pulls in another direction.',
   },
   {
     id: 'epictetus',
     name: 'Epictetus',
+    summary: 'Examine what you can choose when outcomes remain uncertain.',
     education:
-      'Epictetus asked people to distinguish what they can choose from what lies outside their control, then practice acting well within that space.',
+      'Epictetus, a Stoic philosopher, distinguished our own judgments and choices from outcomes we cannot fully control. Other people, luck, and the results of our efforts can matter deeply, yet they do not always obey our plans. His question is where we can act with care and integrity within that uncertainty.\n\nThis perspective does not require pretending that disappointment or difficulty feels easy. It invites you to notice when energy goes into managing an uncontrollable result, then consider the next response that is genuinely yours to choose. What would a good response look like in the situation you described?',
   },
   {
     id: 'simone_de_beauvoir',
     name: 'Simone de Beauvoir',
+    summary: 'Consider freedom, responsibility, and the people affected by your choices.',
     education:
-      'Simone de Beauvoir examined freedom as something lived through choices, commitments, and responsibility toward other people.',
+      'Simone de Beauvoir wrote about freedom as something lived in concrete circumstances, alongside other people whose freedom matters too. We do not choose every condition of our lives, but we still shape our projects through what we do within those conditions. She explored the ambiguity of wanting possibilities for ourselves while facing obligations, limits, and the claims of others.\n\nThis perspective can help you look at a tension between the life you want and the roles or expectations you carry now. Which commitments feel chosen, which feel inherited, and how might you pursue your own direction while recognizing the people affected by it?',
   },
   {
     id: 'confucius',
     name: 'Confucius',
+    summary: 'Look at relationships and everyday conduct as paths to a good life.',
     education:
-      'Confucius emphasized learning, everyday conduct, and the care shown in relationships as ways to cultivate a good life.',
+      'Confucius placed learning, relationships, and everyday conduct at the center of a good life. He saw character as something cultivated in ordinary interactions: how we listen, keep commitments, show respect, and respond to people around us. A meaningful direction is therefore expressed not only in private goals, but also in the quality of our shared lives.\n\nThis lens can help you examine which relationships and practices support the life you want to build. It may also reveal tensions between duties to others and your own growth. Rather than seeking a perfect rule, you can ask what thoughtful conduct would look like in one real encounter.',
   },
 ];
 
@@ -569,7 +575,7 @@ function normalizeCalendarSetupDraft(value: unknown): CalendarSetupDraft | undef
 function normalizeReflectionActiveDraft(value: unknown): ReflectionActiveDraft | undefined {
   const raw = record(value);
   if (typeof raw.day !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(raw.day) ||
-    !['during', 'alignment', 'now'].includes(String(raw.phase)) ||
+    !['during', 'alignment', 'now', 'chat'].includes(String(raw.phase)) ||
     typeof raw.updatedAt !== 'string' || !Number.isFinite(Date.parse(raw.updatedAt)) ||
     !raw.eventReflections || typeof raw.eventReflections !== 'object' ||
     Array.isArray(raw.eventReflections)) return undefined;
@@ -828,7 +834,8 @@ async function studyUser(): Promise<StudyUser> {
 async function callStudy<T>(name: string, data: unknown): Promise<T> {
   await studyUser();
   const app = getApp();
-  const options = name === 'studySuggestQuadrantGap' || name === 'studySuggestAlignedActions'
+  const options = name === 'studySuggestQuadrantGap' || name === 'studySuggestAlignedActions' ||
+    name === 'studyReflectionTurn'
     ? { timeout: 130000 } : undefined;
   const fn = httpsCallable<unknown, T>(getFunctions(app, 'us-central1'), name, options);
   const result = await fn(data);
@@ -1388,6 +1395,44 @@ export async function runPhilosophy(input: {
     };
   }
   return callStudy<{ reply: string }>('studyPhilosophyTurn', input);
+}
+
+export async function runReflectionTurn(input: {
+  day: string;
+  messages: ChatMessage[];
+}): Promise<{ reply: string; messages: ChatMessage[] }> {
+  if (backendMode === 'demo') {
+    const state = demoState();
+    const draft = state.reflectionActiveDraft;
+    if (!draft || draft.day !== input.day || draft.phase !== 'chat') {
+      throw new Error('Finish your event ratings before talking with Eudia.');
+    }
+    const saved = draft.messages ?? [];
+    if (saved.length === input.messages.length + 1 &&
+      JSON.stringify(saved.slice(0, -1)) === JSON.stringify(input.messages) &&
+      saved.at(-1)?.role === 'assistant') {
+      return { reply: saved.at(-1)!.content, messages: saved };
+    }
+    const lastUser = input.messages.at(-1)?.role === 'user'
+      ? input.messages.at(-1)!.content : '';
+    const ratings = Object.entries(draft.eventReflections).map(([id, item]) => ({
+      event: state.onboarding?.calendarByDate?.[input.day]?.events.find((entry) => entry.id === id),
+      change: (item.affectNow ?? 0) - (item.affectDuring ?? 0),
+    })).sort((left, right) => Math.abs(right.change) - Math.abs(left.change));
+    const notable = ratings[0];
+    const opening = notable?.event && notable.change
+      ? `You rated “${notable.event.title}” differently while it happened and while looking back. What feels meaningful about that change to you?`
+      : 'Looking back, some moments may feel different from how they felt at the time. What stands out to you about that difference?';
+    const reply = lastUser
+      ? 'How might that understanding shape what you choose to notice or do next?'
+      : opening;
+    const messages: ChatMessage[] = [...input.messages, { role: 'assistant', content: reply }];
+    saveDemoState({ ...state, reflectionActiveDraft: {
+      ...draft, messages, updatedAt: new Date().toISOString(),
+    } });
+    return { reply, messages };
+  }
+  return callStudy<{ reply: string; messages: ChatMessage[] }>('studyReflectionTurn', input);
 }
 
 export async function generateChallenge(input: {

@@ -10,6 +10,7 @@ export {
   studyTranscribeBps,
   studyRecommendPhilosopher,
   studyPhilosophyTurn,
+  studyReflectionTurn,
   studyGenerateChallenge,
 } from './studyAi';
 

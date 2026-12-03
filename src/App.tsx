@@ -852,7 +852,12 @@ function SavedStepReview({ step, state, onEditBaseline, baselineEditSaved }: {
     const baselineCalendar = baselineDay ? calendarDates(state)[baselineDay] : undefined;
     const rows: Array<{ label: string; value: unknown }> = [];
     if (step.key === 'reflection_baseline') rows.push({ label: 'Date', value: data.day }, { label: 'Your day reflection', value: data.reflection });
-    if (step.key === 'philosophy_active') rows.push({ label: 'Philosopher', value: data.philosopherName }, { label: 'Short introduction', value: data.education });
+    if (step.key === 'reflection_active' && data.chatStatus === 'unavailable') rows.push({ label: 'Eudia conversation', value: 'Unavailable during this reflection' });
+    if (step.key === 'philosophy_active') rows.push(
+      { label: 'Philosopher', value: data.philosopherName },
+      { label: 'Introduction', value: data.education },
+      { label: 'Why Eudia suggested this perspective', value: data.recommendationReason },
+    );
     if (step.key === 'challenge_baseline' || step.key === 'challenge_active') rows.push(
       { label: 'Goal', value: data.goal }, { label: 'Situation', value: data.situation },
       { label: 'Value', value: data.value }, { label: 'Away from what matters', value: data.away },
@@ -1602,7 +1607,7 @@ export default function App() {
       setCalendarStage('setup');
       setEventEditorOpen(false);
       if (step.kind === 'session' && (step.key === 'reflection_baseline' || step.key === 'reflection_active')) {
-        updateSessionDraft(step.key, { day: calendarDay, phase: 'during', eventReflections: {} });
+        updateSessionDraft(step.key, { day: calendarDay, phase: 'during', eventReflections: {}, messages: [] });
         setCalendarEditorOpen(false);
       }
     } catch (cause) {
@@ -2194,7 +2199,7 @@ export default function App() {
           try {
             const checkpoint = { day, phase: 'during' as const, eventReflections: {} };
             setStudy(await saveReflectionActiveDraft(checkpoint));
-            updateSessionDraft('reflection_active', checkpoint);
+            updateSessionDraft('reflection_active', { ...checkpoint, messages: [] });
           } catch (cause) { setError(errorText(cause)); }
           finally { setBusy(false); }
         })();
@@ -2328,6 +2333,7 @@ function PhilosophyActive({ profile, draft, update, busy, skipMode, onComplete }
   profile: ParticipantProfile; draft: Record<string, unknown>; update: (patch: Record<string, unknown>) => void;
   busy: boolean; skipMode: boolean; onComplete: (data: unknown) => void;
 }) {
+  const maxConversationTurns = 12;
   const savedRecommendation = draft.recommendation && typeof draft.recommendation === 'object' ? draft.recommendation as PhilosopherRecommendation : null;
   const [recommendation, setRecommendation] = useState<PhilosopherRecommendation | null>(savedRecommendation);
   const [recommending, setRecommending] = useState(!skipMode && !savedRecommendation && !draft.philosopherId && (!draft.phase || draft.phase === 'choose'));
@@ -2341,6 +2347,8 @@ function PhilosophyActive({ profile, draft, update, busy, skipMode, onComplete }
   const philosophers = getPhilosophers();
   const selected = philosophers.find((person) => person.id === selectedId) ?? (recommendation?.id === selectedId ? recommendation : undefined);
   const userTurns = messages.filter((message) => message.role === 'user').length;
+  const awaitingAssistant = messages[messages.length - 1]?.role === 'user';
+  const completedTurns = userTurns - (awaitingAssistant ? 1 : 0);
 
   useEffect(() => {
     if (skipMode || savedRecommendation || selectedId || phase !== 'choose') return;
@@ -2372,20 +2380,26 @@ function PhilosophyActive({ profile, draft, update, busy, skipMode, onComplete }
     } catch (cause) { trackAi('philosophy_turn', 'error', startedAt); setLocalError(errorText(cause)); }
     finally { setSending(false); }
   };
-  const sendTurn = async () => {
-    if (!selected || !input.trim() || sending || userTurns >= 3) return;
-    const next: ChatMessage[] = [...messages, { role: 'user', content: input.trim() }];
-    update({ messages: next, input: '' });
+  const sendTurn = async (retryPending = false) => {
+    if (!selected || sending || (retryPending && !awaitingAssistant) ||
+      (!retryPending && (!input.trim() || awaitingAssistant || userTurns >= maxConversationTurns))) return;
+    const next: ChatMessage[] = retryPending ? messages : [...messages, { role: 'user', content: input.trim() }];
+    if (!retryPending) update({ messages: next, input: '' });
     setSending(true); setLocalError('');
     const startedAt = performance.now();
     try {
       const result = await runPhilosophy({ philosopher: selected.id, messages: next, profile });
       trackAi('philosophy_turn', 'success', startedAt);
       update({ messages: [...next, { role: 'assistant', content: result.reply }] });
-    } catch (cause) { trackAi('philosophy_turn', 'error', startedAt); update({ messages, input }); setLocalError(errorText(cause)); }
+    } catch (cause) {
+      trackAi('philosophy_turn', 'error', startedAt);
+      if (!retryPending) update({ messages, input });
+      setLocalError(errorText(cause));
+    }
     finally { setSending(false); }
   };
-  const education = selectedId === recommendation?.id ? recommendation.education : selected?.education;
+  const education = selected?.education ?? recommendation?.education;
+  const suggestedReason = selectedId === recommendation?.id ? recommendation.reason : '';
   return <>
     <h2>A perspective chosen for you—and by you.</h2>
     <p className="lead">Choose a philosopher. Eudia will introduce one idea, then explore your own life through that perspective.</p>
@@ -2393,19 +2407,22 @@ function PhilosophyActive({ profile, draft, update, busy, skipMode, onComplete }
     {phase === 'choose' && <>
       {recommendation && <div className="panel tint"><p className="prompt-meta">EUDIA’S SUGGESTION</p><h3>{recommendation.name}</h3><p className="body-copy">{recommendation.reason}</p></div>}
       {recommending && <p className="body-copy">Eudia is finding a perspective that fits your writing…</p>}
-      <div className="philosopher-grid">{philosophers.map((person) => <button type="button" key={person.id} className={`philosopher-option ${selectedId === person.id ? 'selected' : ''}`} aria-pressed={selectedId === person.id} onClick={() => update({ philosopherId: person.id })}><strong>{person.name}{recommendation?.id === person.id && <span className="recommended-tag">Suggested</span>}</strong><span>{person.education}</span></button>)}</div>
+      <div className="philosopher-grid">{philosophers.map((person) => <button type="button" key={person.id} className={`philosopher-option ${selectedId === person.id ? 'selected' : ''}`} aria-pressed={selectedId === person.id} onClick={() => update({ philosopherId: person.id })}><strong>{person.name}{recommendation?.id === person.id && <span className="recommended-tag">Suggested</span>}</strong><span>{person.summary ?? person.education}</span></button>)}</div>
       <div className="actions"><button className="btn" disabled={!selected} onClick={() => update({ phase: 'education' })}>Learn about {selected?.name ?? 'this philosopher'}</button></div>
     </>}
     {phase === 'education' && selected && <>
-      <div className="education-card"><p className="prompt-meta">A SHORT INTRODUCTION</p><h3>{selected.name}</h3><p>{education}</p></div>
+      <div className="education-card"><p className="prompt-meta">THE PERSPECTIVE</p><h3>{selected.name}</h3>{education?.split(/\n\n+/).map((paragraph, index) => <p key={index}>{paragraph}</p>)}</div>
+      {suggestedReason && <div className="panel tint"><p className="prompt-meta">WHY EUDIA SUGGESTED THIS PERSPECTIVE</p><p className="body-copy">{suggestedReason}</p></div>}
       <EudiaMessage><p>Now let’s see what this perspective brings out in your own story. Your words matter most here.</p></EudiaMessage>
       <div className="actions"><button className="btn" disabled={sending} onClick={() => void beginChat()}>{sending ? 'Beginning…' : 'Start conversation'}</button><button className="btn ghost" onClick={() => update({ phase: 'choose' })}>Choose someone else</button></div>
     </>}
     {phase === 'chat' && selected && <>
-      <div className="panel tint"><p className="prompt-meta">YOUR CONVERSATION WITH EUDIA</p><h3>Through {selected.name}’s perspective</h3><p className="body-copy">Three short turns, shaped by what you share.</p></div>
+      <div className="panel tint"><p className="prompt-meta">YOUR CONVERSATION WITH EUDIA</p><h3>Through {selected.name}’s perspective</h3><p className="body-copy">Explore at least three exchanges. After that, you can finish whenever you’re ready or keep talking.</p></div>
       <div className="chat-stream" aria-live="polite">{messages.map((message, index) => <div className={`chat-line ${message.role}`} key={`${index}-${message.role}`}>{message.content}</div>)}{sending && <div className="chat-line assistant">Eudia is thinking…</div>}<div ref={chatEnd} /></div>
-      {userTurns < 3 && <div className="chat-compose"><label className="field" style={{ flex: 1, margin: 0 }}><span className="field-label">Your reply · {userTurns + 1} of 3</span><textarea className="textarea" value={input} onChange={(event) => update({ input: event.target.value })} placeholder="Tell Eudia what comes to mind…" /></label><button className="btn" disabled={!input.trim() || sending} onClick={() => void sendTurn()}>Send</button></div>}
-      {userTurns >= 3 && <div className="actions"><button className="btn" disabled={busy || sending} onClick={() => onComplete({ philosopher: selected.id, philosopherName: selected.name, education, recommendation: recommendation?.id, messages })}>{busy ? 'Saving…' : 'Finish conversation'}</button></div>}
+      {awaitingAssistant && <div className="actions"><button className="btn ghost" disabled={sending} onClick={() => void sendTurn(true)}>{sending ? 'Eudia is thinking…' : 'Get Eudia’s reply'}</button></div>}
+      {!awaitingAssistant && userTurns < maxConversationTurns && <div className="chat-compose"><label className="field" style={{ flex: 1, margin: 0 }}><span className="field-label">Your reply{userTurns < 3 ? ` · ${userTurns + 1} of at least 3` : ''}</span><textarea className="textarea" value={input} onChange={(event) => update({ input: event.target.value })} placeholder="Tell Eudia what comes to mind…" /></label><button className="btn" disabled={!input.trim() || sending} onClick={() => void sendTurn()}>Send</button></div>}
+      {!awaitingAssistant && userTurns >= maxConversationTurns && <p className="body-copy">You’ve reached the end of this conversation.</p>}
+      {completedTurns >= 3 && <div className="actions"><button className="btn" disabled={busy || sending || awaitingAssistant} onClick={() => onComplete({ philosopher: selected.id, philosopherName: selected.name, education, recommendation: recommendation?.id, ...(suggestedReason ? { recommendationReason: suggestedReason } : {}), messages })}>{busy ? 'Saving…' : 'Finish conversation'}</button></div>}
     </>}
   </>;
 }

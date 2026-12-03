@@ -12,6 +12,11 @@ import {
 } from './studyCalendar';
 import { COUNTRY_CODES } from './countryCodes';
 import { isStudyAdmin, uidOrThrow } from './studyAuth';
+import {
+  completedReflectionChat, parseReflectionChatMessages, reflectionChatEvents,
+  reflectionChatPrefix, type ReflectionChatMessage,
+} from './studyReflectionChat';
+import { validateCompletedPhilosophySession } from './studyPhilosophy';
 import { canonicalProlificPid } from './studyParticipantLogin';
 
 const REGION = 'us-central1';
@@ -40,6 +45,7 @@ const SCREEN_NAMES = [
 ] as const;
 const AI_OPERATIONS = [
   'categorize_bps', 'categorize_current_self', 'recommend_philosopher', 'philosophy_turn',
+  'reflection_turn',
   'generate_challenge', 'transcribe_bps', 'suggest_quadrant_gap', 'suggest_aligned_actions',
 ] as const;
 const OUTCOMES = ['success', 'error', 'done', 'partly', 'not_today'] as const;
@@ -182,7 +188,7 @@ interface CalendarSetupDraft {
   savedAt: string;
 }
 
-type ReflectionActivePhase = 'during' | 'alignment' | 'now';
+type ReflectionActivePhase = 'during' | 'alignment' | 'now' | 'chat';
 
 interface ReflectionActiveDraft {
   day: string;
@@ -195,6 +201,7 @@ interface ReflectionActiveDraft {
     arousalNow?: number;
     meaningNote?: string;
   }>;
+  messages?: ReflectionChatMessage[];
   updatedAt: string;
 }
 
@@ -1331,7 +1338,7 @@ export function parseReflectionActiveDraft(
     throw new HttpsError('invalid-argument', 'Choose a saved reflection date.');
   }
   const phase = raw['phase'];
-  if (phase !== 'during' && phase !== 'alignment' && phase !== 'now') {
+  if (phase !== 'during' && phase !== 'alignment' && phase !== 'now' && phase !== 'chat') {
     throw new HttpsError('invalid-argument', 'Choose a valid reflection step.');
   }
   if (!plainRecord(raw['eventReflections'])) {
@@ -1361,11 +1368,19 @@ export function parseReflectionActiveDraft(
   if (phase !== 'during' && values.filter((item) => hasRatings(item, duringFields)).length < 3) {
     throw new HttpsError('invalid-argument', 'Rate how at least three events felt first.');
   }
-  if (phase === 'now' && values.filter((item) =>
+  if ((phase === 'now' || phase === 'chat') && values.filter((item) =>
     hasRatings(item, [...duringFields, 'alignment'])).length < 3) {
     throw new HttpsError('invalid-argument', 'Rate value alignment for at least three events.');
   }
-  return { day, phase, eventReflections };
+  if (phase === 'chat' && values.filter((item) =>
+    hasRatings(item, REFLECTION_RATING_FIELDS)).length < 3) {
+    throw new HttpsError('invalid-argument', 'Finish all ratings for at least three events.');
+  }
+  const messages = parseReflectionChatMessages(raw['messages']);
+  if (phase !== 'chat' && messages.length) {
+    throw new HttpsError('invalid-argument', 'Finish the ratings before chatting.');
+  }
+  return { day, phase, eventReflections, ...(phase === 'chat' ? { messages } : {}) };
 }
 
 export function normalizeStoredReflectionActiveDraft(
@@ -1384,7 +1399,8 @@ export function normalizeStoredReflectionActiveDraft(
 export function validateActiveReflection(
   value: unknown, savedEventIds: ReadonlySet<string>,
 ): void {
-  const selected = asRecord(value)['events'];
+  const raw = asRecord(value);
+  const selected = raw['events'];
   if (!Array.isArray(selected) || selected.length < 3 || selected.length > 15) {
     throw new HttpsError('invalid-argument', 'Rate at least three calendar events.');
   }
@@ -1400,6 +1416,14 @@ export function validateActiveReflection(
       throw new HttpsError('invalid-argument', 'Complete all five ratings for each chosen event.');
     }
     if (item['meaningNote'] !== undefined) cleanText(item['meaningNote'], 1000, 'Meaning note');
+  }
+  const status = raw['chatStatus'];
+  const messages = parseReflectionChatMessages(raw['messages']);
+  if (status !== 'completed' && status !== 'unavailable') {
+    throw new HttpsError('invalid-argument', 'Finish or explicitly bypass the reflection conversation.');
+  }
+  if (status === 'completed' && !completedReflectionChat(messages)) {
+    throw new HttpsError('invalid-argument', 'Exchange at least one message with Eudia.');
   }
 }
 
@@ -2195,8 +2219,33 @@ export const studySaveReflectionActiveDraft = onCall({ region: REGION }, async (
     }
     const parsed = parseReflectionActiveDraft(raw, new Set(dayEvents.map((event) => event.id)));
     const previous = state.reflectionActiveDraft;
+    if (parsed.phase === 'chat') {
+      const savedMessages = previous?.phase === 'chat' && previous.day === parsed.day
+        ? previous.messages ?? [] : [];
+      const incomingMessages = parsed.messages ?? [];
+      if ((!previous || previous.phase !== 'chat' || previous.day !== parsed.day) &&
+        incomingMessages.length) {
+        throw new HttpsError('failed-precondition',
+          'Save your reflection ratings before starting the conversation.');
+      }
+      if (!reflectionChatPrefix(savedMessages, incomingMessages) ||
+        incomingMessages.length > savedMessages.length + 1 ||
+        (incomingMessages.length === savedMessages.length + 1 &&
+          (incomingMessages.at(-1)?.role !== 'user' ||
+            savedMessages.at(-1)?.role !== 'assistant'))) {
+        throw new HttpsError('failed-precondition',
+          'The reflection conversation changed in another tab. Reopen it to continue.');
+      }
+      if (savedMessages.length && JSON.stringify(previous?.eventReflections) !==
+        JSON.stringify(parsed.eventReflections)) {
+        throw new HttpsError('failed-precondition',
+          'Return to the ratings step before changing answers used in the conversation.');
+      }
+    }
     if (previous && JSON.stringify({ day: previous.day, phase: previous.phase,
-      eventReflections: previous.eventReflections }) === JSON.stringify(parsed)) return state;
+      eventReflections: previous.eventReflections,
+      ...(previous.phase === 'chat' ? { messages: previous.messages ?? [] } : {}) }) ===
+      JSON.stringify(parsed)) return state;
     const reflectionActiveDraft: ReflectionActiveDraft = {
       ...parsed, updatedAt: new Date().toISOString(),
     };
@@ -2306,7 +2355,32 @@ export const studySaveSession = onCall({ region: REGION }, async (request) => {
         validateBaselineReflection(sessionData, ids);
       } else {
         validateActiveReflection(sessionData, ids);
+        const draft = state.reflectionActiveDraft;
+        if (!draft || draft.day !== dateKey || draft.phase !== 'chat') {
+          throw new HttpsError('failed-precondition',
+            'Finish the reflection ratings and conversation first.');
+        }
+        const submittedMessages = parseReflectionChatMessages(sessionData['messages']);
+        if (JSON.stringify(submittedMessages) !== JSON.stringify(draft.messages ?? [])) {
+          throw new HttpsError('failed-precondition',
+            'The reflection conversation changed. Reopen it before continuing.');
+        }
+        const rated = reflectionChatEvents(draft.eventReflections, dayEvents);
+        const submitted = sessionData['events'] as Record<string, unknown>[];
+        if (rated.length !== submitted.length || rated.some((event) => {
+          const item = submitted.find((entry) => asRecord(entry)['eventId'] === event.eventId);
+          const response = asRecord(item);
+          return !item || REFLECTION_RATING_FIELDS.some((field) =>
+            response[field] !== event[field]) ||
+            (response['meaningNote'] ?? '') !== (event.meaningNote ?? '');
+        })) {
+          throw new HttpsError('failed-precondition',
+            'The reflection ratings changed. Return to the ratings step before continuing.');
+        }
       }
+    }
+    if (key === 'philosophy_active') {
+      validateCompletedPhilosophySession(sessionData['messages']);
     }
     const index = state.protocol.sessionOrder.indexOf(key);
     for (const prior of state.protocol.sessionOrder.slice(0, index)) {

@@ -41,7 +41,8 @@ const SCREENS = new Set([
 ]);
 const OPERATIONS = new Set([
   'categorize_bps', 'categorize_current_self', 'recommend_philosopher', 'philosophy_turn',
-  'generate_challenge', 'transcribe_bps', 'suggest_quadrant_gap', 'suggest_quadrant_actions',
+  'generate_challenge', 'transcribe_bps', 'suggest_quadrant_gap', 'suggest_aligned_actions',
+  'reflection_turn',
 ]);
 const OUTCOMES = new Set(['success', 'error', 'done', 'partly', 'not_today']);
 const VISIBILITY = new Set(['visible', 'hidden']);
@@ -74,6 +75,7 @@ const RUN_COLUMNS = [
 const SESSION_COLUMNS = [
   'analysis_run_id', 'protocol_version', 'session_key', 'intervention',
   'condition', 'order_index', 'reflection_day', 'completed_at', 'response_edited_at',
+  'reflection_chat_status', 'reflection_chat_user_turns',
   'survey_expected', 'survey_submitted_at',
   'helpful', 'relevant', 'clarity', 'motivation',
 ];
@@ -399,6 +401,11 @@ function sessionRows(analysisRunId, data, sessionOrder) {
       reflection_day: intervention === 'reflection' ? calendarDate(raw.day) : '',
       completed_at: iso(summary.completedAt || session.completedAt),
       response_edited_at: iso(session.editedAt),
+      reflection_chat_status: key === 'reflection_active' &&
+        ['completed', 'unavailable'].includes(raw.chatStatus) ? raw.chatStatus : '',
+      reflection_chat_user_turns: key === 'reflection_active' &&
+        Array.isArray(raw.messages) ? Math.min(3, raw.messages.filter((entry) =>
+          object(entry).role === 'user').length) : '',
       survey_expected: true,
       survey_submitted_at: iso(canonical.submittedAt || canonical.surveySubmittedAt ||
         summary.surveySubmittedAt || session.surveySubmittedAt),

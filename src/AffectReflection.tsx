@@ -1,9 +1,9 @@
-import { useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { CalendarDayGrid } from './CalendarDayGrid';
-import type { CalendarEvent } from './studyApi';
+import { runReflectionTurn, trackEvent, type CalendarEvent, type ChatMessage } from './studyApi';
 import './AffectReflection.css';
 
-export type AffectPhase = 'during' | 'alignment' | 'now';
+export type AffectPhase = 'during' | 'alignment' | 'now' | 'chat';
 
 export type AffectEventRatings = {
   affectDuring?: number;
@@ -18,12 +18,15 @@ export type AffectDraft = Record<string, unknown> & {
   day?: string;
   phase?: AffectPhase;
   eventReflections?: Record<string, AffectEventRatings>;
+  messages?: ChatMessage[];
+  chatInput?: string;
 };
 
 export type AffectCheckpoint = {
   day: string;
   phase: AffectPhase;
   eventReflections: Record<string, AffectEventRatings>;
+  messages?: ChatMessage[];
 };
 
 export type AffectResponse = {
@@ -38,6 +41,8 @@ export type AffectResponse = {
     arousalNow: number;
     meaningNote?: string;
   }>;
+  messages: ChatMessage[];
+  chatStatus: 'completed' | 'unavailable';
 };
 
 type Props = {
@@ -100,14 +105,25 @@ function EventHeading({ event, dateKey }: { event: CalendarEvent; dateKey: strin
 export function AffectReflection({ dateKey, dayText, events, draft, update, busy,
   onConfirm, onComplete, recoveryControl }: Props) {
   const [confirming, setConfirming] = useState(false);
+  const [chatBusy, setChatBusy] = useState(false);
+  const [chatFailed, setChatFailed] = useState(false);
   const [saveError, setSaveError] = useState('');
   const [selectedEventId, setSelectedEventId] = useState('');
   const detailRef = useRef<HTMLElement>(null);
+  const chatLogRef = useRef<HTMLDivElement>(null);
   const stored = draft.day && draft.day !== dateKey ? {} : draft.eventReflections;
   const reflections = stored && typeof stored === 'object' && !Array.isArray(stored)
     ? stored as Record<string, AffectEventRatings> : {};
   const rawPhase = draft.phase;
-  const phase: AffectPhase = rawPhase === 'alignment' || rawPhase === 'now' ? rawPhase : 'during';
+  const phase: AffectPhase = rawPhase === 'alignment' || rawPhase === 'now' || rawPhase === 'chat' ? rawPhase : 'during';
+  const messages: ChatMessage[] = (!draft.day || draft.day === dateKey) && Array.isArray(draft.messages)
+    ? draft.messages.filter((message): message is ChatMessage =>
+      !!message && (message.role === 'user' || message.role === 'assistant') && typeof message.content === 'string')
+    : [];
+  const chatInput = (!draft.day || draft.day === dateKey) && typeof draft.chatInput === 'string'
+    ? draft.chatInput : '';
+  const userTurns = messages.filter((message) => message.role === 'user').length;
+  const waitingForEudia = messages.at(-1)?.role === 'user';
   const ratedEvents = events.filter((event) => {
     const item = reflections[event.id];
     return validRating(item?.affectDuring) && validRating(item?.arousalDuring);
@@ -118,23 +134,30 @@ export function AffectReflection({ dateKey, dayText, events, draft, update, busy
     const item = reflections[event.id];
     return validRating(item?.affectNow) && validRating(item?.arousalNow);
   });
-  const currentPhase: AffectPhase = phase === 'now' && !aligned ? 'alignment'
-    : phase !== 'during' && ratedEvents.length < 3 ? 'during' : phase;
-  const controlsDisabled = busy || confirming;
+  const currentPhase: AffectPhase = phase !== 'during' && ratedEvents.length < 3 ? 'during'
+    : (phase === 'now' || phase === 'chat') && !aligned ? 'alignment'
+      : phase === 'chat' && !nowRated ? 'now' : phase;
+  const controlsDisabled = busy || confirming || chatBusy;
+
+  useEffect(() => {
+    if (currentPhase === 'chat' && chatLogRef.current) {
+      chatLogRef.current.scrollTop = chatLogRef.current.scrollHeight;
+    }
+  }, [currentPhase, messages.length, chatBusy]);
 
   const updateEvent = (id: string, patch: Partial<AffectEventRatings>) => {
     setSaveError('');
     update({ day: dateKey, eventReflections: {
       ...reflections,
       [id]: { ...reflections[id], ...patch },
-    } });
+    }, messages: [] });
   };
 
   const clearDuring = (id: string) => {
     const next = { ...reflections };
     delete next[id];
     setSaveError('');
-    update({ day: dateKey, eventReflections: next });
+    update({ day: dateKey, eventReflections: next, messages: [] });
   };
 
   const confirm = async (nextPhase: AffectPhase) => {
@@ -150,13 +173,24 @@ export function AffectReflection({ dateKey, dayText, events, draft, update, busy
     }
   };
 
-  const editPhase = (target: AffectPhase) => {
+  const editPhase = async (target: AffectPhase) => {
     setSaveError('');
-    update({ phase: target });
+    setConfirming(true);
+    try {
+      await onConfirm({ day: dateKey, phase: target, eventReflections: reflections, messages: [] });
+      update({ phase: target, messages: [], chatInput: '' });
+      setChatFailed(false);
+    } catch (cause) {
+      setSaveError(cause instanceof Error ? cause.message : 'Could not reopen these ratings. Try again.');
+    } finally {
+      setConfirming(false);
+    }
   };
 
-  const finish = () => {
+  const finish = (chatStatus: 'completed' | 'unavailable') => {
     if (!nowRated) return;
+    if (chatStatus === 'completed' && (userTurns < 1 || waitingForEudia)) return;
+    if (chatStatus === 'unavailable' && !chatFailed) return;
     onComplete({ day: dateKey, events: ratedEvents.map((event) => {
       const item = reflections[event.id];
       const note = item.meaningNote?.trim();
@@ -170,7 +204,58 @@ export function AffectReflection({ dateKey, dayText, events, draft, update, busy
         arousalNow: item.arousalNow!,
         ...(note ? { meaningNote: note } : {}),
       };
-    }) });
+    }), messages, chatStatus });
+  };
+
+  const requestEudiaReply = async (pending: ChatMessage[], checkpointFirst: boolean) => {
+    setSaveError('');
+    setChatFailed(false);
+    setChatBusy(true);
+    let aiFailed = false;
+    try {
+      if (checkpointFirst) {
+        await onConfirm({ day: dateKey, phase: 'chat', eventReflections: reflections, messages: pending });
+        update({ day: dateKey, phase: 'chat', messages: pending, chatInput: '' });
+      }
+      const startedAt = performance.now();
+      let result: { reply: string; messages: ChatMessage[] };
+      try {
+        result = await runReflectionTurn({ day: dateKey, messages: pending });
+        void trackEvent('ai_request', { operation: 'reflection_turn', outcome: 'success',
+          latencyMs: Math.min(120000, Math.round(performance.now() - startedAt)) }).catch(() => {});
+      } catch (cause) {
+        aiFailed = true;
+        void trackEvent('ai_request', { operation: 'reflection_turn', outcome: 'error',
+          latencyMs: Math.min(120000, Math.round(performance.now() - startedAt)) }).catch(() => {});
+        throw cause;
+      }
+      await onConfirm({ day: dateKey, phase: 'chat', eventReflections: reflections,
+        messages: result.messages });
+      update({ day: dateKey, phase: 'chat', messages: result.messages, chatInput: '' });
+    } catch (cause) {
+      setSaveError(cause instanceof Error ? cause.message : 'Eudia could not respond. Please retry.');
+      setChatFailed(aiFailed);
+    } finally {
+      setChatBusy(false);
+    }
+  };
+
+  const enterChat = () => {
+    if (!nowRated || controlsDisabled) return;
+    void requestEudiaReply([], true);
+  };
+
+  const sendChat = () => {
+    const content = chatInput.trim();
+    if (!content || content.length > 1000 || controlsDisabled || userTurns >= 3 ||
+      messages.at(-1)?.role !== 'assistant') return;
+    const pending: ChatMessage[] = [...messages, { role: 'user', content }];
+    void requestEudiaReply(pending, true);
+  };
+
+  const retryEudia = () => {
+    if (controlsDisabled || (messages.length > 0 && !waitingForEudia)) return;
+    void requestEudiaReply(messages, false);
   };
 
   const wake = events.find((event) => event.id === `system-wake:${dateKey}`);
@@ -261,12 +346,43 @@ export function AffectReflection({ dateKey, dayText, events, draft, update, busy
       </> : <p className="affect-stage-summary">Alignment rated for {ratedEvents.length} events</p>}
     </section>}
 
-    {currentPhase === 'now' && <section className="affect-stage is-current" aria-labelledby="affect-now-title">
+    {(currentPhase === 'now' || currentPhase === 'chat') && <section className={`affect-stage${currentPhase === 'now' ? ' is-current' : ' is-folded'}`} aria-labelledby="affect-now-title">
       <div className="affect-stage-heading"><span className="affect-stage-number">3</span>
         <div><h3 id="affect-now-title">How do those events feel now?</h3><p>Select each rated event on the calendar and rate how it feels after reflecting on its meaning.</p></div>
+        {currentPhase === 'chat' && <button type="button" className="affect-edit" disabled={controlsDisabled} onClick={() => void editPhase('now')}>Edit</button>}
       </div>
-      {renderCalendarQuestions('now')}
-      <div className="affect-stage-actions"><span>{ratedEvents.filter((event) => validRating(reflections[event.id]?.affectNow) && validRating(reflections[event.id]?.arousalNow)).length} of {ratedEvents.length} events rated</span><button type="button" className="btn" disabled={controlsDisabled || !nowRated} onClick={finish}>{busy ? 'Saving…' : 'Finish reflection'}</button></div>
+      {currentPhase === 'now' ? <>
+        {renderCalendarQuestions('now')}
+        <div className="affect-stage-actions"><span>{ratedEvents.filter((event) => validRating(reflections[event.id]?.affectNow) && validRating(reflections[event.id]?.arousalNow)).length} of {ratedEvents.length} events rated</span><button type="button" className="btn" disabled={controlsDisabled || !nowRated} onClick={enterChat}>{chatBusy ? 'Opening Eudia…' : 'Continue to Eudia'}</button></div>
+      </> : <p className="affect-stage-summary">Feelings after reflection rated for {ratedEvents.length} events</p>}
+    </section>}
+
+    {currentPhase === 'chat' && <section className="affect-stage is-current" aria-labelledby="affect-chat-title">
+      <div className="affect-stage-heading"><span className="affect-stage-number">4</span>
+        <div><h3 id="affect-chat-title">Talk it through with Eudia</h3>
+          <p>Explore how your feelings changed as you considered what these moments mean to you.</p></div>
+      </div>
+      <div className="affect-chat-log" ref={chatLogRef} role="log" aria-label="Conversation with Eudia" aria-live="polite">
+        {messages.map((message, index) => <div className={`affect-chat-message is-${message.role}`} key={`${index}-${message.role}`}>
+          <strong>{message.role === 'assistant' ? 'Eudia' : 'You'}</strong><p>{message.content}</p>
+        </div>)}
+        {chatBusy && <p className="affect-chat-pending" role="status">Eudia is reflecting on your ratings…</p>}
+      </div>
+      {chatFailed && <p className="affect-chat-error">Eudia could not respond. You can retry or continue without the chat.</p>}
+      {!chatBusy && (messages.length === 0 || waitingForEudia) && <div className="affect-chat-retry">
+        <button type="button" className="btn secondary" disabled={controlsDisabled} onClick={retryEudia}>{chatFailed ? 'Retry Eudia' : messages.length ? 'Ask Eudia to respond' : 'Start conversation'}</button>
+      </div>}
+      {!chatBusy && messages.at(-1)?.role === 'assistant' && userTurns < 3 && <div className="affect-chat-compose">
+        <label htmlFor="affect-chat-input">Your response to Eudia</label>
+        <textarea id="affect-chat-input" maxLength={1000} value={chatInput} disabled={controlsDisabled}
+          onChange={(event) => update({ chatInput: event.target.value })} placeholder="What do you notice about the difference?" />
+        <button type="button" className="btn secondary" disabled={controlsDisabled || !chatInput.trim()} onClick={sendChat}>Send to Eudia</button>
+      </div>}
+      <div className="affect-stage-actions">
+        <span>{userTurns} of up to 3 replies</span>
+        {userTurns >= 1 && messages.at(-1)?.role === 'assistant' && <button type="button" className="btn" disabled={controlsDisabled} onClick={() => finish('completed')}>Finish reflection</button>}
+        {chatFailed && <button type="button" className="btn ghost" disabled={controlsDisabled} onClick={() => finish('unavailable')}>Continue without chat</button>}
+      </div>
     </section>}
 
     {saveError && <p className="field-error" role="alert">{saveError}</p>}
