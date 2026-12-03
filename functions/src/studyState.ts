@@ -172,6 +172,13 @@ interface Session {
   surveySubmittedAt?: string;
 }
 
+interface CalendarSetupDraft {
+  dateKey: string;
+  wakeTime: string;
+  bedTime: string;
+  savedAt: string;
+}
+
 interface StudyState {
   protocolVersion: 1;
   protocol: StudyProtocol;
@@ -181,6 +188,7 @@ interface StudyState {
   onboarding?: Profile;
   onboardingSavedAt?: string;
   calendarSkippedAt?: string;
+  calendarSetupDraft?: CalendarSetupDraft;
   onboardingDraft?: OnboardingDraft;
   calendarEvents: CalendarEvent[];
   calendarByDate: Record<string, CalendarDay>;
@@ -633,6 +641,7 @@ function stateFrom(data: admin.firestore.DocumentData | undefined): StudyState {
     legacyComparative?.submittedAt;
   const onboardingSavedAt = timestampIso(data['onboardingSavedAt']);
   const calendarSkippedAt = timestampIso(data['calendarSkippedAt']);
+  const calendarSetupDraft = normalizeStoredCalendarSetupDraft(data['calendarSetupDraft']);
   const prolificPid = participant?.prolificPid;
   const launchContext = participant?.source === 'prolific' &&
     typeof prolificPid === 'string'
@@ -652,6 +661,7 @@ function stateFrom(data: admin.firestore.DocumentData | undefined): StudyState {
     onboarding,
     ...(onboardingSavedAt ? { onboardingSavedAt } : {}),
     ...(calendarSkippedAt ? { calendarSkippedAt } : {}),
+    ...(calendarSetupDraft ? { calendarSetupDraft } : {}),
     ...(onboardingDraft ? { onboardingDraft } : {}),
     calendarEvents: Array.isArray(data['calendarEvents'])
       ? data['calendarEvents'] as CalendarEvent[] : [],
@@ -1224,6 +1234,31 @@ export function parseCalendarTiming(value: unknown): { wakeTime: string; bedTime
   return { wakeTime, bedTime };
 }
 
+export function parseCalendarSetup(value: unknown): {
+  dateKey: string; wakeTime: string; bedTime: string;
+} {
+  const raw = asRecord(value);
+  const dateKey = raw['dateKey'];
+  if (!isCalendarDateKey(dateKey)) {
+    throw new HttpsError('invalid-argument', 'Choose a valid calendar date.');
+  }
+  const timing = parseCalendarTiming(raw);
+  if (!timing) {
+    throw new HttpsError('invalid-argument', 'Enter both wake and bed times.');
+  }
+  return { dateKey, ...timing };
+}
+
+export function normalizeStoredCalendarSetupDraft(value: unknown): CalendarSetupDraft | undefined {
+  try {
+    const draft = parseCalendarSetup(value);
+    const savedAt = timestampIso(asRecord(value)['savedAt']);
+    return savedAt ? { ...draft, savedAt } : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 function parseSessionKey(value: unknown): SessionKey {
   if (typeof value !== 'string' || !SESSION_ORDER.includes(value as SessionKey)) {
     throw new HttpsError('invalid-argument', 'Unknown study session.');
@@ -1443,8 +1478,9 @@ export const studyAdminSkipStep = onCall({ region: REGION }, async (request) => 
       }
       const patch = { calendarSkippedAt: now, ...metadata,
         updatedAt: admin.firestore.FieldValue.serverTimestamp() };
-      tx.set(ref, patch, { merge: true });
-      return { ...state, calendarSkippedAt: now };
+      tx.update(ref, { ...patch,
+        calendarSetupDraft: admin.firestore.FieldValue.delete() });
+      return { ...state, calendarSkippedAt: now, calendarSetupDraft: undefined };
     }
     if (step === 'session' && key) {
       if (state.sessions[key]) return state;
@@ -1848,6 +1884,38 @@ export const studySaveCalendarEvents = onCall({ region: REGION }, async (request
   });
 });
 
+export const studySaveCalendarSetup = onCall({ region: REGION }, async (request) => {
+  const uid = uidOrThrow(request);
+  const setup = parseCalendarSetup(request.data);
+  const ref = runRef(uid);
+  return admin.firestore().runTransaction(async (tx) => {
+    const snap = await tx.get(ref);
+    const state = await stateFromSnapshot(tx, uid, snap);
+    rejectAdminPaidRun(request, state);
+    if (!completedOnboarding(state, snap.data())) {
+      throw new HttpsError('failed-precondition', 'Finish onboarding first.');
+    }
+    const existing = state.calendarByDate[setup.dateKey];
+    if (existing && reflectionUsesDate(state.sessions as Record<string, unknown>, setup.dateKey)) {
+      throw new HttpsError('failed-precondition',
+        'This calendar day is locked because a reflection used it.');
+    }
+    if (!existing && Object.keys(state.calendarByDate).length >= MAX_CALENDAR_DAYS) {
+      throw new HttpsError('resource-exhausted', 'Calendar day limit reached.');
+    }
+    if (state.calendarSetupDraft?.dateKey === setup.dateKey &&
+      state.calendarSetupDraft.wakeTime === setup.wakeTime &&
+      state.calendarSetupDraft.bedTime === setup.bedTime) return state;
+    const calendarSetupDraft = { ...setup, savedAt: new Date().toISOString() };
+    const patch = { calendarSetupDraft,
+      ...analysisMetadata(snap.data()).patch,
+      updatedAt: admin.firestore.FieldValue.serverTimestamp() };
+    ensureDocumentCapacity(snap.data(), patch);
+    tx.set(ref, patch, { mergeFields: Object.keys(patch) });
+    return { ...state, calendarSetupDraft };
+  });
+});
+
 export const studySaveCalendarDate = onCall({ region: REGION }, async (request) => {
   const uid = uidOrThrow(request);
   const raw = asRecord(request.data);
@@ -1872,7 +1940,8 @@ export const studySaveCalendarDate = onCall({ region: REGION }, async (request) 
     const dayTiming = timing ?? (existing?.wakeTime && existing?.bedTime
       ? { wakeTime: existing.wakeTime, bedTime: existing.bedTime } : undefined);
     if (existing && JSON.stringify(existing.events) === JSON.stringify(events) &&
-      existing.wakeTime === dayTiming?.wakeTime && existing.bedTime === dayTiming?.bedTime) return state;
+      existing.wakeTime === dayTiming?.wakeTime && existing.bedTime === dayTiming?.bedTime &&
+      !state.calendarSetupDraft) return state;
     if (existing && reflectionUsesDate(state.sessions as Record<string, unknown>, dateKey)) {
       throw new HttpsError('failed-precondition',
         'This calendar day is locked because a reflection used it.');
@@ -1883,14 +1952,16 @@ export const studySaveCalendarDate = onCall({ region: REGION }, async (request) 
     const day: CalendarDay = { events, savedAt: new Date().toISOString(), ...dayTiming };
     const calendarByDate = { ...state.calendarByDate, [dateKey]: day };
     const onboarding = { ...state.onboarding, calendarByDate };
-    const next = { ...state, onboarding, calendarByDate };
+    const next = { ...state, onboarding, calendarByDate,
+      calendarSetupDraft: undefined };
     const patch = {
       onboarding,
       ...analysisMetadata(snap.data()).patch,
       updatedAt: admin.firestore.FieldValue.serverTimestamp(),
     };
     ensureDocumentCapacity(snap.data(), patch);
-    tx.set(ref, patch, { mergeFields: Object.keys(patch) });
+    tx.update(ref, { ...patch,
+      calendarSetupDraft: admin.firestore.FieldValue.delete() });
     return next;
   });
 });

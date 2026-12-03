@@ -160,6 +160,13 @@ test('reflective responses appear only under explicit response option', () => {
   assert.equal('goal' in projected.responses.onboarding, false);
   assert.deepEqual(projected.responses.calendar_by_date,
     paid.onboarding.calendarByDate);
+  const checkpoint = { dateKey: '2026-11-28', wakeTime: '07:30',
+    bedTime: '00:15', savedAt: '2026-11-29T01:00:00Z' };
+  const pending = projectRun(runPath, { ...paid, calendarSetupDraft: checkpoint },
+    events, { includeResponses: true });
+  assert.deepEqual(pending.responses.calendar_setup_draft, checkpoint);
+  assert.equal(projectRun(runPath, { ...paid, calendarSetupDraft: checkpoint },
+    events).responses, undefined);
   assert.equal(JSON.stringify(projected.responses).includes(paid.participant.prolificPid), false);
   const legacyCurrent = projectRun(runPath, { ...paid, onboarding: {
     ...paid.onboarding,

@@ -18,6 +18,7 @@ import {
   recommendPhilosopher,
   runPhilosophy,
   saveCalendarDate,
+  saveCalendarSetup,
   saveComparativeFeedback,
   saveDemographics,
   adminSkipStep,
@@ -964,6 +965,17 @@ export default function App() {
       if (current.isAdmin) setOnboarding((previous) => clearLegacyPreviewAnswers(previous));
       const loaded = await getStudy();
       setStudy(loaded);
+      if (loaded.calendarSetupDraft) {
+        const setup = loaded.calendarSetupDraft;
+        const times = { wakeTime: setup.wakeTime, bedTime: setup.bedTime };
+        setTargetDay(setup.dateKey);
+        setCalendarTimeDrafts((previous) => ({ ...previous, [setup.dateKey]: times }));
+        setCalendarDrafts((previous) => ({ ...previous, [setup.dateKey]:
+          withWakeAndSleepEvents(previous[setup.dateKey] ??
+            loaded.onboarding?.calendarByDate?.[setup.dateKey]?.events ?? [], setup.dateKey, times),
+        }));
+        setCalendarStage('plan');
+      }
       setViewOverride(null);
       setDemographics(loaded.participant?.demographics ?? { birthDate: '', gender: '', country: '', education: '' });
       const savedProgress = loaded.onboardingDraft;
@@ -1432,7 +1444,7 @@ export default function App() {
     setEventError('');
   };
 
-  const continueCalendarSetup = () => {
+  const continueCalendarSetup = async () => {
     if (!study || busy) return;
     const { wakeTime, bedTime } = calendarTimes;
     if (!/^\d{4}-\d{2}-\d{2}$/.test(calendarDay) ||
@@ -1449,11 +1461,20 @@ export default function App() {
       setEventError(`You can save up to ${MAX_CALENDAR_DATES} calendar dates. Choose a saved date for this reflection.`);
       return;
     }
-    setCalendarDraft((previous) => withWakeAndSleepEvents(previous, calendarDay, calendarTimes));
-    setEditingEventId(null);
-    setEventEditorOpen(false);
+    setBusy(true);
     setEventError('');
-    setCalendarStage('plan');
+    try {
+      const next = await saveCalendarSetup(calendarDay, { wakeTime, bedTime });
+      setStudy(next);
+      setCalendarDraft((previous) => withWakeAndSleepEvents(previous, calendarDay, calendarTimes));
+      setEditingEventId(null);
+      setEventEditorOpen(false);
+      setCalendarStage('plan');
+    } catch (cause) {
+      setEventError(errorText(cause));
+    } finally {
+      setBusy(false);
+    }
   };
 
   const handleSaveCalendar = async () => {
@@ -1738,6 +1759,10 @@ export default function App() {
         ...(skipOnboarding ? { onboarding: skipOnboarding } : {}),
       });
       setStudy(next);
+      if (step.kind === 'calendar') {
+        setCalendarStage('setup');
+        setEventEditorOpen(false);
+      }
       trackSafe('admin_skip', {
         screen: step.kind,
         ...(('key' in step) ? { sessionKey: step.key } : {}),
@@ -1942,13 +1967,15 @@ export default function App() {
           {dates.map((day) => <option key={day} value={day}>{dayLabel(day)} · {calendarDates(study)[day].events.length} event{calendarDates(study)[day].events.length === 1 ? '' : 's'}</option>)}
         </select>
       </label> : <p className="body-copy">Add a calendar date to do this reflection.</p>}
-      <button className="btn secondary small" type="button" disabled={busy || (dates.length >= MAX_CALENDAR_DATES && !calendarEditorOpen)} aria-expanded={calendarEditorOpen} aria-controls="inline-calendar-editor" onClick={() => {
+      <button className="btn secondary small" type="button" disabled={busy || (dates.length >= MAX_CALENDAR_DATES && !calendarEditorOpen && !study.calendarSetupDraft)} aria-expanded={calendarEditorOpen} aria-controls="inline-calendar-editor" onClick={() => {
         if (!calendarEditorOpen) {
-          changeCalendarDay(calendarDrafts[targetDay]?.length && !calendarDates(study)[targetDay]?.events.length ? targetDay : firstUnsavedCalendarDate(study));
-          setCalendarStage('setup');
+          const pending = study.calendarSetupDraft;
+          changeCalendarDay(pending?.dateKey ??
+            (calendarDrafts[targetDay]?.length && !calendarDates(study)[targetDay]?.events.length ? targetDay : firstUnsavedCalendarDate(study)));
+          setCalendarStage(pending ? 'plan' : 'setup');
         }
         setCalendarEditorOpen((open) => !open);
-      }}>{calendarEditorOpen ? 'Close calendar editor' : 'Add another calendar date'}</button>
+      }}>{calendarEditorOpen ? 'Close calendar editor' : study.calendarSetupDraft ? 'Continue planning your date' : 'Add another calendar date'}</button>
       {dates.length >= MAX_CALENDAR_DATES && !calendarEditorOpen && <p className="calendar-limit-note">You’ve saved {MAX_CALENDAR_DATES} dates. Choose one of them to continue.</p>}
       <div id="inline-calendar-editor" className="inline-calendar-editor" hidden={!calendarEditorOpen}>{calendarEditorOpen && renderCalendar(true)}</div>
     </div>;
@@ -1971,7 +1998,7 @@ export default function App() {
         {eventError && <p className="field-error" role="alert">{eventError}</p>}
       </>}
       <div className="actions">
-        {!chooseNewDate && <button className="btn" disabled={busy || !calendarDay || !calendarTimes.wakeTime || !calendarTimes.bedTime} onClick={continueCalendarSetup}>Continue to plan your day</button>}
+        {!chooseNewDate && <button className="btn" disabled={busy || !calendarDay || !calendarTimes.wakeTime || !calendarTimes.bedTime} onClick={() => void continueCalendarSetup()}>{busy ? 'Saving…' : 'Continue to plan your day'}</button>}
         <button type="button" className="btn ghost" disabled={busy} onClick={() => inline ? setCalendarEditorOpen(false) : goBack()}>Back</button>
       </div>
     </>;

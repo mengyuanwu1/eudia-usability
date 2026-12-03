@@ -103,6 +103,13 @@ export interface CalendarDay {
   bedTime?: string;
 }
 
+export interface CalendarSetupDraft {
+  dateKey: string;
+  wakeTime: string;
+  bedTime: string;
+  savedAt: string;
+}
+
 export interface Demographics {
   birthDate: string;
   gender: string;
@@ -178,6 +185,7 @@ export interface StudyState {
   onboardingDraft?: OnboardingProgressDraft;
   onboardingSavedAt?: string;
   calendarSkippedAt?: string;
+  calendarSetupDraft?: CalendarSetupDraft;
   participant?: {
     source: 'prolific' | 'preview';
     prolificPid?: string;
@@ -522,6 +530,19 @@ function normalizeProfile(value: unknown): ParticipantProfile | undefined {
   };
 }
 
+function normalizeCalendarSetupDraft(value: unknown): CalendarSetupDraft | undefined {
+  const raw = record(value);
+  const { dateKey, wakeTime, bedTime, savedAt } = raw;
+  if (typeof dateKey !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(dateKey) ||
+    typeof wakeTime !== 'string' || typeof bedTime !== 'string' ||
+    !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(wakeTime) ||
+    !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(bedTime) ||
+    typeof savedAt !== 'string' || !Number.isFinite(Date.parse(savedAt))) return undefined;
+  const date = new Date(`${dateKey}T12:00:00Z`);
+  return Number.isFinite(date.valueOf()) && date.toISOString().slice(0, 10) === dateKey
+    ? { dateKey, wakeTime, bedTime, savedAt } : undefined;
+}
+
 function normalizeProgressDraft(value: unknown): OnboardingProgressDraft | undefined {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
   const raw = record(value);
@@ -561,6 +582,7 @@ function demoState(): StudyState {
       onboardingDraft: normalizeProgressDraft(parsed.onboardingDraft),
       onboardingSavedAt: parsed.onboardingSavedAt,
       calendarSkippedAt: parsed.calendarSkippedAt,
+      calendarSetupDraft: normalizeCalendarSetupDraft(parsed.calendarSetupDraft),
       participant: parsed.participant,
       startedAt: parsed.startedAt,
       completedAt: parsed.completedAt,
@@ -787,6 +809,7 @@ function cleanState(value: StudyState): StudyState {
     onboardingDraft: normalizeProgressDraft(value.onboardingDraft),
     onboardingSavedAt: value.onboardingSavedAt,
     calendarSkippedAt: value.calendarSkippedAt,
+    calendarSetupDraft: normalizeCalendarSetupDraft(value.calendarSetupDraft),
     participant: value.participant,
     startedAt: value.startedAt,
     completedAt: value.completedAt,
@@ -971,7 +994,8 @@ export async function adminSkipStep(input: AdminSkipInput): Promise<StudyState> 
           calendarByDate: state.onboarding?.calendarByDate ?? {},
         } });
     }
-    if (step === 'calendar') return saveDemoState({ ...state, calendarSkippedAt: skippedAt });
+    if (step === 'calendar') return saveDemoState({ ...state,
+      calendarSkippedAt: skippedAt, calendarSetupDraft: undefined });
     if ((step === 'session' || step === 'survey') && !key) {
       throw new Error('Choose an activity to skip.');
     }
@@ -1020,6 +1044,20 @@ export async function saveCalendarEvents(events: CalendarEvent[]): Promise<Study
   return cleanState(await callStudy<StudyState>('studySaveCalendarEvents', { events }));
 }
 
+export async function saveCalendarSetup(
+  dateKey: string, timing: { wakeTime: string; bedTime: string },
+): Promise<StudyState> {
+  if (backendMode === 'demo') {
+    const state = demoState();
+    if (!state.onboarding) throw new Error('Finish onboarding first.');
+    return saveDemoState({ ...state, calendarSetupDraft: {
+      dateKey, ...timing, savedAt: new Date().toISOString(),
+    } });
+  }
+  return cleanState(await callStudy<StudyState>('studySaveCalendarSetup',
+    { dateKey, ...timing }));
+}
+
 export async function saveCalendarDate(
   dateKey: string, events: CalendarEvent[], timing?: { wakeTime: string; bedTime: string },
 ): Promise<StudyState> {
@@ -1029,6 +1067,7 @@ export async function saveCalendarDate(
     const existing = state.onboarding.calendarByDate?.[dateKey];
     return saveDemoState({
       ...state,
+      calendarSetupDraft: undefined,
       onboarding: {
         ...state.onboarding,
         calendarByDate: {

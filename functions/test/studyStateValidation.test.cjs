@@ -2,7 +2,8 @@ const assert = require('node:assert/strict');
 const test = require('node:test');
 const {
   ensureDocumentCapacity, mergeOnboardingProgress, parseBestPossibleSelfDraft,
-  parseCalendarEvents, parseCalendarTiming, parseDemographics, parseOnboardingProgress,
+  parseCalendarEvents, parseCalendarSetup, parseCalendarTiming,
+  normalizeStoredCalendarSetupDraft, parseDemographics, parseOnboardingProgress,
   parseAdminSkipOnboarding, normalizeStoredProfile, normalizeStoredOnboardingDraft,
   mergeSkippedOnboarding, materializeOnboardingProgress, completedOnboarding,
   validateOnboardingProgressStage, parseGapInsights, parseImportanceOrder,
@@ -386,6 +387,26 @@ test('calendar sleep times are paired local clock values, including after midnig
   assert.throws(() => parseCalendarTiming({ wakeTime: '07:15' }), /both wake and bed/);
   assert.throws(() => parseCalendarTiming({ wakeTime: '24:00', bedTime: '22:00' }), /valid local/);
   assert.throws(() => parseCalendarTiming({ wakeTime: '07:15', bedTime: '10:99' }), /valid local/);
+});
+
+test('calendar setup checkpoint requires a real date and both local times', () => {
+  const valid = { dateKey: '2026-11-30', wakeTime: '07:15', bedTime: '00:45' };
+  assert.deepEqual(parseCalendarSetup(valid), valid);
+  assert.throws(() => parseCalendarSetup({ ...valid, dateKey: '2026-11-31' }));
+  assert.throws(() => parseCalendarSetup({ ...valid, wakeTime: undefined }));
+  assert.throws(() => parseCalendarSetup({ ...valid, bedTime: '24:00' }));
+});
+
+test('malformed saved calendar checkpoint is ignored on resume', () => {
+  const valid = { dateKey: '2026-11-30', wakeTime: '07:15',
+    bedTime: '00:45', savedAt: '2026-12-01T02:00:00Z' };
+  const normalized = normalizeStoredCalendarSetupDraft(valid);
+  assert.equal(normalized?.dateKey, valid.dateKey);
+  assert.equal(normalized?.wakeTime, valid.wakeTime);
+  assert.equal(normalized?.bedTime, valid.bedTime);
+  assert.equal(normalizeStoredCalendarSetupDraft({ ...valid, dateKey: '2026-11-31' }), undefined);
+  assert.equal(normalizeStoredCalendarSetupDraft({ ...valid, bedTime: '24:00' }), undefined);
+  assert.equal(normalizeStoredCalendarSetupDraft({ ...valid, savedAt: 'not-a-date' }), undefined);
 });
 
 test('demographics require an adult birth date and a selected ISO country', () => {

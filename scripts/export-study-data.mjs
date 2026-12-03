@@ -556,6 +556,7 @@ export function projectRun(runPath, rawData, eventDocs = [], options = {}) {
       user_input: actions.userInput.map((item) => ({ id: item.id, text: item.text, rank: item.rank })),
     },
     calendar_by_date: withoutLegacyAdminFlags(responseCalendarByDate),
+    calendar_setup_draft: withoutLegacyAdminFlags(data.calendarSetupDraft ?? null),
     calendar_events: withoutLegacyAdminFlags(data.calendarEvents ?? []),
     sessions: withoutLegacyAdminFlags(data.sessions ?? {}),
     surveys: withoutLegacyAdminFlags(data.surveys ?? null),

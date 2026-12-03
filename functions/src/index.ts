@@ -20,6 +20,7 @@ export {
   studySaveBestPossibleSelfDraft,
   studySaveOnboarding,
   studySaveCalendarEvents,
+  studySaveCalendarSetup,
   studySaveCalendarDate,
   studySaveSession,
   studySaveSurvey,
