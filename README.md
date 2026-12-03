@@ -1,6 +1,6 @@
 # Eudia web usability study
 
-Standalone, mobile-style web study. GitHub Pages hosts the interface; a dedicated Firebase project stores responses and runs the server-side study and AI functions. Participants sign in with their Prolific ID alone; admins use one of five assigned usernames. No Google sign-in is used.
+Standalone, mobile-style web study. GitHub Pages hosts the interface; a dedicated Firebase project stores responses and runs the server-side study and AI functions. Participants sign in with their Prolific ID alone; the five study admins and the synthetic `eudio-test` preview account use assigned usernames. No Google sign-in is used.
 
 ## Study path
 
@@ -48,13 +48,13 @@ Participants enter only their 24-character Prolific PID. A server function norma
 
 **Privacy limit:** PID-only sign-in makes the PID a bearer credential. Anyone who knows another participant's PID can open and change that participant's saved responses. The app should not expose PIDs in URLs, logs, or analytics beyond Prolific's initial launch redirect. A future Prolific submission check could validate launch identifiers, but it would not authenticate a later PID-only sign-in from another browser.
 
-The five fixed admin usernames map to existing Firebase Auth records with UIDs under `study-admin-`. The server verifies each record and issues a custom token when its username is entered. Participant custom-token sessions cannot acquire the admin role through participant sign-in. Admin usernames are public and are the sole sign-in input, so anyone who enters one can access its preview run and skip controls. Admin preview data remains separate from participant study records.
+The five study admin usernames and the synthetic `eudio-test` username map to Firebase Auth records with UIDs under `study-admin-`. The server verifies each record and issues a custom token when its username is entered. Participant custom-token sessions cannot acquire the admin role through participant sign-in. Admin usernames are public and are the sole sign-in input, so anyone who enters one can access its preview run and skip controls. Admin preview data remains separate from participant study records.
 
-The five admin usernames are `eudia-millie`, `eudia-ryan`, `eudia-orson`, `eudia-grace`, and `eudia-annie`. Admins have fixed Firebase UIDs and a `studyAdmin: true` custom claim. The server checks the UID, username, claim, and an authentication time within eight hours. The top-right **Admin** button opens their login; after sign-in, **Skip this phase** records completion timestamps while leaving unanswered response fields empty. Admins can use preview runs only.
+The study admin usernames are `eudia-millie`, `eudia-ryan`, `eudia-orson`, `eudia-grace`, and `eudia-annie`; `eudio-test` is a synthetic preview account. They have fixed Firebase UIDs and a `studyAdmin: true` custom claim. The server checks the UID, username, claim, and an authentication time within eight hours. The top-right **Admin** button opens their login; after sign-in, **Skip this phase** records completion timestamps while leaving unanswered response fields empty. These accounts can use preview runs only.
 
 Email/Password and Anonymous are disabled in the dedicated project's Firebase Authentication settings. Both participant and admin sign-in use server-issued custom tokens. Firebase CLI deployment does not apply provider settings from `firebase.json`; configure them in Firebase Console or the Identity Toolkit project configuration API when recreating the project.
 
-The five admin Auth records were seeded before username-only sign-in. If recreating the project, run the read-only collision check before seeding them:
+The five study admin Auth records were seeded before username-only sign-in. If recreating the project, run the read-only collision check before seeding them:
 
 ```bash
 node scripts/seed-admin-accounts.mjs --project eudia-usability-study-2026 --preflight
@@ -67,6 +67,15 @@ chmod 600 .admin-credentials/admin-initial-password.txt
 node scripts/seed-admin-accounts.mjs --project eudia-usability-study-2026 < .admin-credentials/admin-initial-password.txt
 firebase functions:secrets:set STUDY_PID_HMAC_KEY --project eudia-usability-study-2026
 firebase deploy --only firestore:rules,functions:study --project eudia-usability-study-2026
+```
+
+The `eudio-test` account is seeded separately with a random, unlogged Auth password; its custom-token login only asks for the username. Its Firestore record contains fictional Best Possible Self, Current Self, values gap, ranked actions, and a calendar day, matching the onboarding field structure of the study admin preview. Both seed commands create only missing records and leave existing responses untouched:
+
+```bash
+node scripts/seed-eudio-test-auth.mjs --project eudia-usability-study-2026 --preflight
+node scripts/seed-eudio-test-auth.mjs --project eudia-usability-study-2026
+node scripts/seed-eudio-test-firestore.mjs --project eudia-usability-study-2026 --preflight
+node scripts/seed-eudio-test-firestore.mjs --project eudia-usability-study-2026
 ```
 
 `OPENAI_KEY` is needed for live AI and transcription. Functions and Secret Manager require a Blaze billing plan. The retired `studyAdminLogin` callable was deleted during deployment. Its old `STUDY_ADMIN_PASSWORD_HASH` secret remains unused and can be retired separately.
