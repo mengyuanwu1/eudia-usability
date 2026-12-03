@@ -187,15 +187,16 @@ export function CalendarDayGrid({ dateKey, events, wakeTime, bedTime, disabled, 
         }} aria-hidden="true" />}
         {placements.map(({ event, top, height, left, width }) => {
           const fixed = event.id === `system-wake:${dateKey}` || event.id === `system-sleep:${dateKey}`;
+          const short = height < SLOT_HEIGHT * 2;
           const startLabel = labelForMinutes(eventMinutes(event.start, dateKey));
           const endLabel = labelForMinutes(eventMinutes(event.end, dateKey));
           const style = { top: `${top}px`, height: `${height}px`, left: `calc(${left}% + 3px)`,
             width: `calc(${width}% - 6px)` } as CSSProperties;
-          const contents = <><strong>{event.title}</strong><span>{clockLabel(eventMinutes(event.start, dateKey))}–{clockLabel(eventMinutes(event.end, dateKey))}</span></>;
-          return fixed ? <div key={event.id} className="calendar-event-block is-fixed" role="note"
+          const contents = <><strong>{event.title}</strong>{!short && <span>{clockLabel(eventMinutes(event.start, dateKey))}–{clockLabel(eventMinutes(event.end, dateKey))}</span>}</>;
+          return fixed ? <div key={event.id} className={`calendar-event-block is-fixed${short ? ' is-short' : ''}`} role="note"
             onPointerDown={(input) => input.stopPropagation()} style={style}
             title={`${event.title}, ${startLabel} to ${endLabel}`} aria-label={`${event.title}, ${startLabel} to ${endLabel}`}>{contents}</div>
-            : <button key={event.id} type="button" className="calendar-event-block"
+            : <button key={event.id} type="button" className={`calendar-event-block${short ? ' is-short' : ''}`}
               onPointerDown={(input) => input.stopPropagation()}
               onClick={(input) => { input.stopPropagation(); onEdit(event); }} style={style}
               title={`${event.title}, ${startLabel} to ${endLabel}`}

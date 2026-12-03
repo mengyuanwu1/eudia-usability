@@ -14,6 +14,7 @@
 .calendar-hour-rule { position: absolute; left: 0; right: 0; height: 1px; background: #c4dadb; pointer-events: none; }
 .calendar-selection { position: absolute; left: 2px; right: 2px; z-index: 3; border: 2px solid #139e99; border-radius: 7px; background: rgba(70, 196, 187, .22); pointer-events: none; }
 .calendar-event-block { position: absolute; z-index: 4; display: flex; flex-direction: column; gap: 1px; overflow: hidden; padding: 4px 7px; border: 1px solid #66b7b2; border-left: 4px solid #178f8b; border-radius: 6px; color: #164f50; background: #def4f1; text-align: left; cursor: pointer; font-size: 11px; line-height: 1.25; }
+.calendar-event-block.is-short { justify-content: center; padding-top: 0; padding-bottom: 0; }
 .calendar-event-block:hover, .calendar-event-block:focus-visible { background: #c8eee9; border-color: #198f89; outline: 2px solid #129e9a; outline-offset: 1px; }
 .calendar-event-block.is-fixed { border-color: #b5b0d4; border-left-color: #786ba6; background: #f0eef8; color: #514577; cursor: default; }
 .calendar-event-block.is-fixed:hover { border-color: #b5b0d4; background: #f0eef8; outline: none; }
