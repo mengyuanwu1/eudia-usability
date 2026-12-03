@@ -52,6 +52,9 @@
 .affect-stage-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin-top: 19px; }
 .affect-stage-actions > span { color: #5b787c; font-size: 13px; font-weight: 700; }
 .affect-stage-actions .btn { margin-left: auto; }
+.affect-skip-row { display: flex; flex-wrap: wrap; align-items: center; gap: 9px 13px; margin-top: 16px; }
+.affect-skip-row .btn { min-height: 35px; }
+.affect-skip-row span { color: #617d80; font-size: 12px; line-height: 1.45; }
 .affect-meaning { display: block; margin-bottom: 16px; }
 .affect-meaning span { display: block; margin-bottom: 7px; color: #325b5e; font-size: 13px; font-weight: 800; }
 .affect-meaning small { color: #779093; font-size: 11px; font-weight: 600; }

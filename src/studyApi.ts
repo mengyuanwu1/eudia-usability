@@ -132,6 +132,7 @@ export type ReflectionActivePhase = 'during' | 'alignment' | 'now' | 'chat';
 export interface ReflectionActiveDraft {
   day: string;
   phase: ReflectionActivePhase;
+  affectSkipped?: boolean;
   eventReflections: Record<string, {
     affectDuring?: number;
     arousalDuring?: number;
@@ -1540,7 +1541,7 @@ export async function runReflectionTurn(input: {
     const state = demoState();
     const draft = state.reflectionActiveDraft;
     if (!draft || draft.day !== input.day || draft.phase !== 'chat') {
-      throw new Error('Finish your event ratings before talking with Eudia.');
+      throw new Error('Finish your event reflection before talking with Eudia.');
     }
     const saved = draft.messages ?? [];
     if (saved.length === input.messages.length + 1 &&
@@ -1550,6 +1551,22 @@ export async function runReflectionTurn(input: {
     }
     const lastUser = input.messages.at(-1)?.role === 'user'
       ? input.messages.at(-1)!.content : '';
+    if (draft.affectSkipped) {
+      const chosen = Object.entries(draft.eventReflections).find(([, item]) =>
+        typeof item.alignment === 'number' && item.alignment >= 1 && item.alignment <= 5);
+      const event = state.onboarding?.calendarByDate?.[input.day]?.events.find((item) =>
+        item.id === chosen?.[0]);
+      const reply = lastUser
+        ? 'What does that tell you about what you want to carry forward from this day?'
+        : event
+          ? `You reflected on how “${event.title}” fits with what matters to you. What stands out about that moment?`
+          : 'Which moment from this day says the most about what matters to you?';
+      const messages: ChatMessage[] = [...input.messages, { role: 'assistant', content: reply }];
+      saveDemoState({ ...state, reflectionActiveDraft: {
+        ...draft, messages, updatedAt: new Date().toISOString(),
+      } });
+      return { reply, messages };
+    }
     const ratings = Object.entries(draft.eventReflections).map(([id, item]) => ({
       event: state.onboarding?.calendarByDate?.[input.day]?.events.find((entry) => entry.id === id),
       change: (item.affectNow ?? 0) - (item.affectDuring ?? 0),

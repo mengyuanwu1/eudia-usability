@@ -75,7 +75,7 @@ const RUN_COLUMNS = [
 const SESSION_COLUMNS = [
   'analysis_run_id', 'protocol_version', 'session_key', 'intervention',
   'condition', 'order_index', 'reflection_day', 'completed_at', 'response_edited_at',
-  'reflection_chat_status', 'reflection_chat_user_turns',
+  'reflection_affect_skipped', 'reflection_chat_status', 'reflection_chat_user_turns',
   'survey_expected', 'survey_submitted_at',
   'helpful', 'relevant', 'clarity', 'motivation',
 ];
@@ -391,6 +391,11 @@ function sessionRows(analysisRunId, data, sessionOrder) {
       object(Object.keys(object(summary.survey)).length ? summary.survey : session.survey);
     const [intervention, condition] = key.split('_');
     const raw = object(session.data);
+    const affectRatingsPresent = Array.isArray(raw.events) && raw.events.filter((entry) =>
+      ['affectDuring', 'arousalDuring', 'affectNow', 'arousalNow'].every((field) =>
+        alignmentRating(object(entry)[field]) !== '')).length >= 3;
+    const affectSkipped = key !== 'reflection_active' ? '' : raw.affectSkipped === true
+      ? true : affectRatingsPresent ? false : '';
     return [{
       analysis_run_id: analysisRunId,
       protocol_version: 1,
@@ -401,6 +406,7 @@ function sessionRows(analysisRunId, data, sessionOrder) {
       reflection_day: intervention === 'reflection' ? calendarDate(raw.day) : '',
       completed_at: iso(summary.completedAt || session.completedAt),
       response_edited_at: iso(session.editedAt),
+      reflection_affect_skipped: affectSkipped,
       reflection_chat_status: key === 'reflection_active' &&
         ['completed', 'unavailable'].includes(raw.chatStatus) ? raw.chatStatus : '',
       reflection_chat_user_turns: key === 'reflection_active' &&

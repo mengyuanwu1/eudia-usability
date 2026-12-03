@@ -139,12 +139,41 @@ test('reflection conversation exports status and turn count without text by defa
   const active = projected.sessions.find((session) => session.session_key === 'reflection_active');
   assert.equal(active.reflection_chat_status, 'completed');
   assert.equal(active.reflection_chat_user_turns, 1);
+  assert.equal(active.reflection_affect_skipped, '');
   assert.equal(projected.sessions[0].reflection_chat_status, '');
   assert.equal(JSON.stringify(projected).includes('PRIVATE EUDIA'), false);
   assert.equal(JSON.stringify(projected).includes('PRIVATE PARTICIPANT'), false);
   const full = projectRun(runPath, run, [], { includeResponses: true });
   assert.equal(full.responses.sessions.reflection_active.data.messages[1].content,
     'PRIVATE PARTICIPANT REPLY');
+});
+
+test('active reflection export distinguishes skipped feeling ratings from answered ratings', () => {
+  const run = structuredClone(paid);
+  run.sessions.reflection_active = { completedAt: '2026-11-28T12:30:00Z', data: {
+    day: '2026-11-27', affectSkipped: true, chatStatus: 'completed',
+    events: ['first', 'second', 'third'].map((eventId) => ({
+      eventId, eventTitle: 'PRIVATE EVENT TITLE', alignment: 4,
+      meaningNote: 'PRIVATE MEANING NOTE',
+    })),
+    messages: [],
+  } };
+  const skipped = projectRun(runPath, run, []);
+  const skippedSession = skipped.sessions.find((session) =>
+    session.session_key === 'reflection_active');
+  assert.equal(skippedSession.reflection_affect_skipped, true);
+  assert.equal(JSON.stringify(skipped).includes('PRIVATE'), false);
+
+  run.sessions.reflection_active.data = {
+    ...run.sessions.reflection_active.data,
+    events: run.sessions.reflection_active.data.events.map((event) => ({
+      ...event, affectDuring: 2, arousalDuring: 3, affectNow: 4, arousalNow: 3,
+    })),
+  };
+  delete run.sessions.reflection_active.data.affectSkipped; // Older completed responses.
+  const answered = projectRun(runPath, run, []);
+  assert.equal(answered.sessions.find((session) =>
+    session.session_key === 'reflection_active').reflection_affect_skipped, false);
 });
 
 test('dated calendar export separates automatic sleep markers from participant events', () => {

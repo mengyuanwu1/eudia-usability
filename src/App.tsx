@@ -861,16 +861,19 @@ function draftFromSavedTestSession(key: SessionKey, data: unknown): Record<strin
   };
   if (key === 'reflection_active') {
     const eventReflections: Record<string, Record<string, unknown>> = {};
+    const affectSkipped = saved.affectSkipped === true;
     for (const item of Array.isArray(saved.events) ? saved.events : []) {
       const event = asRecord(item);
       if (typeof event.eventId !== 'string') continue;
       eventReflections[event.eventId] = {
-        affectDuring: event.affectDuring, arousalDuring: event.arousalDuring,
-        alignment: event.alignment, affectNow: event.affectNow,
-        arousalNow: event.arousalNow, meaningNote: event.meaningNote,
+        ...(affectSkipped ? {} : { affectDuring: event.affectDuring,
+          arousalDuring: event.arousalDuring, affectNow: event.affectNow,
+          arousalNow: event.arousalNow }),
+        alignment: event.alignment, meaningNote: event.meaningNote,
       };
     }
-    return { day: saved.day, phase: 'during', eventReflections, messages: [] };
+    return { day: saved.day, phase: affectSkipped ? 'alignment' : 'during',
+      affectSkipped, eventReflections, messages: [] };
   }
   if (key === 'philosophy_baseline') return { answers: saved.answers };
   if (key === 'philosophy_active') return {
@@ -961,6 +964,7 @@ function SavedStepReview({ step, state, onEditBaseline, baselineEditSaved }: {
       rows.push({ label: 'Date', value: data.day });
       if (typeof data.reflection === 'string') rows.push({ label: 'Your day reflection', value: data.reflection });
     }
+    if (step.key === 'reflection_active' && data.affectSkipped === true) rows.push({ label: 'Feeling questions', value: 'Skipped' });
     if (step.key === 'reflection_active' && data.chatStatus === 'unavailable') rows.push({ label: 'Eudia conversation', value: 'Unavailable during this reflection' });
     if (step.key === 'philosophy_active') rows.push(
       { label: 'Philosopher', value: data.philosopherName },
@@ -999,7 +1003,9 @@ function SavedStepReview({ step, state, onEditBaseline, baselineEditSaved }: {
             })}
           </div>}
         {events.map((event, index) => <div className="panel review-panel" key={index}><h3>{savedText(event.eventTitle) || `Event ${index + 1}`}</h3>
-          <ReviewItem label="Life area" value={event.domain} /><ReviewItem label="Alignment" value={event.alignment} /><ReviewItem label="Pleasantness during" value={event.affectDuring} /><ReviewItem label="Pleasantness looking back" value={event.affectNow} /><ReviewItem label="Activation during" value={event.arousalDuring} /><ReviewItem label="Activation looking back" value={event.arousalNow} /><ReviewItem label="Meaning" value={event.meaning} /><ReviewItem label="What made it meaningful" value={event.meaningNote} />
+          <ReviewItem label="Life area" value={event.domain} /><ReviewItem label="Alignment" value={event.alignment} />
+          {!(step.key === 'reflection_active' && data.affectSkipped === true) && <><ReviewItem label="Pleasantness during" value={event.affectDuring} /><ReviewItem label="Pleasantness looking back" value={event.affectNow} /><ReviewItem label="Activation during" value={event.arousalDuring} /><ReviewItem label="Activation looking back" value={event.arousalNow} /></>}
+          <ReviewItem label="Meaning" value={event.meaning} /><ReviewItem label="What made it meaningful" value={event.meaningNote} />
         </div>)}
         {answers.map((answer, index) => <div className="panel review-panel" key={index}><h3>{savedText(questions[index]) || `Question ${index + 1}`}</h3><p className="body-copy">{savedText(answer)}</p></div>)}
         {messages.map((message, index) => <div className="panel review-panel" key={index}><ReviewItem label={message.role === 'user' ? 'You' : 'Eudia'} value={message.content} /></div>)}
