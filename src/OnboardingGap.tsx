@@ -140,17 +140,6 @@ export function QuadrantGapScreen({ value, onChange, busy, onBack, onNext, sugge
         </fieldset>)}
       </div>
     </div>
-    <section className="gap-ranking" aria-labelledby="gap-ranking-title">
-      <h3 id="gap-ranking-title">Your areas, ranked by gap</h3>
-      <p>Areas farther from your chosen direction appear first. Adjusting a rating updates this order.</p>
-      {ranking.length ? <ol className="gap-ranking-list" aria-live="polite">
-        {ranking.map((domain, index) => <li key={domain} className="gap-ranking-row">
-          <span className="gap-ranking-number">{index + 1}</span>
-          <span className="gap-ranking-domain"><span className="gap-domain-dot" style={{ background: DOMAIN_DETAILS[domain].color }} />{domain}</span>
-          <span className="gap-ranking-rating">{value.alignment[domain]} / 5 aligned</span>
-        </li>)}
-      </ol> : <p className="gap-ranking-empty">The ranking will appear after the suggested ratings arrive or you choose them.</p>}
-    </section>
     <div className="actions">
       <button className="btn" disabled={!complete || busy} onClick={onNext}>{busy ? 'Saving…' : 'Save and continue to calendar'}</button>
       <button className="btn ghost" disabled={busy} onClick={onBack}>Back</button>
