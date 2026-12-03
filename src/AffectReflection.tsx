@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { CalendarDayGrid } from './CalendarDayGrid';
 import { runReflectionTurn, trackEvent, type CalendarEvent, type ChatMessage } from './studyApi';
 import './AffectReflection.css';
 
@@ -65,11 +64,6 @@ function clockTime(iso: string): string {
   return new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' }).format(new Date(iso));
 }
 
-function localTime(iso: string): string {
-  const date = new Date(iso);
-  return `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
-}
-
 function eventTime(event: CalendarEvent, dateKey: string): string {
   const end = new Date(event.end);
   const endDate = [end.getFullYear(), String(end.getMonth() + 1).padStart(2, '0'),
@@ -98,18 +92,13 @@ function Scale({ name, title, low, high, value, onChange, disabled }: {
   </fieldset>;
 }
 
-function EventHeading({ event, dateKey }: { event: CalendarEvent; dateKey: string }) {
-  return <div className="affect-event-heading"><strong>{event.title}</strong><span>{eventTime(event, dateKey)}</span></div>;
-}
-
 export function AffectReflection({ dateKey, dayText, events, draft, update, busy,
   onConfirm, onComplete, recoveryControl }: Props) {
   const [confirming, setConfirming] = useState(false);
   const [chatBusy, setChatBusy] = useState(false);
   const [chatFailed, setChatFailed] = useState(false);
   const [saveError, setSaveError] = useState('');
-  const [selectedEventId, setSelectedEventId] = useState('');
-  const detailRef = useRef<HTMLElement>(null);
+  const timelineRef = useRef<HTMLDivElement>(null);
   const chatLogRef = useRef<HTMLDivElement>(null);
   const stored = draft.day && draft.day !== dateKey ? {} : draft.eventReflections;
   const reflections = stored && typeof stored === 'object' && !Array.isArray(stored)
@@ -144,6 +133,10 @@ export function AffectReflection({ dateKey, dayText, events, draft, update, busy
       chatLogRef.current.scrollTop = chatLogRef.current.scrollHeight;
     }
   }, [currentPhase, messages.length, chatBusy]);
+
+  useEffect(() => {
+    if (timelineRef.current) timelineRef.current.scrollTop = 0;
+  }, [dateKey, currentPhase]);
 
   const updateEvent = (id: string, patch: Partial<AffectEventRatings>) => {
     setSaveError('');
@@ -258,64 +251,58 @@ export function AffectReflection({ dateKey, dayText, events, draft, update, busy
     void requestEudiaReply(messages, false);
   };
 
-  const wake = events.find((event) => event.id === `system-wake:${dateKey}`);
-  const sleep = events.find((event) => event.id === `system-sleep:${dateKey}`);
-  const wakeTime = wake ? localTime(wake.start) : undefined;
-  const bedTime = sleep ? localTime(sleep.start) : undefined;
-
   const renderCalendarQuestions = (view: AffectPhase) => {
-    const selectable = view === 'during' ? events : ratedEvents;
-    const selectableIds = new Set(selectable.map((event) => event.id));
-    const selected = selectable.find((event) => event.id === selectedEventId) ?? selectable[0];
-    const selectedIndex = selected ? selectable.findIndex((event) => event.id === selected.id) : -1;
-    const item = selected ? reflections[selected.id] ?? {} : {};
-    const completedIds = new Set(selectable.filter((event) => {
-      const ratings = reflections[event.id];
-      if (view === 'during') return validRating(ratings?.affectDuring) && validRating(ratings?.arousalDuring);
-      if (view === 'alignment') return validRating(ratings?.alignment);
-      return validRating(ratings?.affectNow) && validRating(ratings?.arousalNow);
-    }).map((event) => event.id));
-    const choose = (event: CalendarEvent) => {
-      setSelectedEventId(event.id);
-      if (window.matchMedia('(max-width: 700px)').matches) {
-        requestAnimationFrame(() => detailRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
-      }
-    };
-    return <div className="affect-calendar-layout">
-      <CalendarDayGrid dateKey={dateKey} events={events} wakeTime={wakeTime} bedTime={bedTime}
-        readOnly heading="Your calendar" disabled={controlsDisabled}
-        onSelectRange={() => {}} onEdit={() => {}} onSelectEvent={choose}
-        selectedEventId={selected?.id} selectableEventIds={selectableIds} completedEventIds={completedIds} />
-      <section className="affect-detail-panel" ref={detailRef} aria-label="Questions for selected calendar event">
-        {selected ? <>
-          <p className="affect-detail-kicker">Event {selectedIndex + 1} of {selectable.length}</p>
-          <EventHeading event={selected} dateKey={dateKey} />
-          {view === 'during' && <>
-            <p className="affect-detail-instruction">How did this event feel at the time?</p>
-            <div className="affect-rating-pair">
-              <Scale name={`during-valence-${selected.id}`} title="Valence during the event" low="Unpleasant" high="Pleasant" value={item.affectDuring} disabled={controlsDisabled} onChange={(value) => updateEvent(selected.id, { affectDuring: value })} />
-              <Scale name={`during-arousal-${selected.id}`} title="Arousal during the event" low="Low energy" high="High energy" value={item.arousalDuring} disabled={controlsDisabled} onChange={(value) => updateEvent(selected.id, { arousalDuring: value })} />
+    const selectable = [...(view === 'during' ? events : ratedEvents)].sort((a, b) =>
+      a.start.localeCompare(b.start) || a.end.localeCompare(b.end));
+    const completed = (item: AffectEventRatings) => view === 'during'
+      ? validRating(item.affectDuring) && validRating(item.arousalDuring)
+      : view === 'alignment' ? validRating(item.alignment)
+        : validRating(item.affectNow) && validRating(item.arousalNow);
+    return <div className="affect-event-timeline">
+      <div className="affect-timeline-heading">
+        <h4>Your calendar</h4>
+        <div className="affect-timeline-nav">
+          <button type="button" className="btn ghost small" onClick={() => timelineRef.current?.scrollBy({ top: -400, behavior: 'smooth' })}>Earlier</button>
+          <button type="button" className="btn ghost small" onClick={() => timelineRef.current?.scrollBy({ top: 400, behavior: 'smooth' })}>Later</button>
+        </div>
+      </div>
+      <div className="affect-timeline-scroll" ref={timelineRef} role="region" tabIndex={0}
+        aria-label={`Calendar and reflection questions for ${dayText}`}>
+        {selectable.map((event) => {
+          const item = reflections[event.id] ?? {};
+          const done = completed(item);
+          const fixed = event.id === `system-wake:${dateKey}` || event.id === `system-sleep:${dateKey}`;
+          return <div key={event.id} className="affect-timeline-row">
+            <span className="affect-timeline-time" aria-hidden="true">{clockTime(event.start)}</span>
+            <div className={`affect-timeline-event${fixed ? ' is-fixed' : ''}`}>
+              <strong>{event.title}</strong><span>{eventTime(event, dateKey)}</span>
             </div>
-            {(validRating(item.affectDuring) || validRating(item.arousalDuring)) && <button type="button" className="affect-clear" disabled={controlsDisabled} onClick={() => clearDuring(selected.id)}>Clear ratings for this event</button>}
-          </>}
-          {view === 'alignment' && <>
-            <label className="affect-meaning"><span>What does this moment mean to you? <small>Optional</small></span>
-              <textarea value={item.meaningNote ?? ''} maxLength={1000} disabled={controlsDisabled} onChange={(change) => updateEvent(selected.id, { meaningNote: change.target.value })} placeholder="Looking back, this moment…" /></label>
-            <Scale name={`alignment-${selected.id}`} title="How aligned was this with what matters to you?" low="Far away" high="Very aligned" value={item.alignment} disabled={controlsDisabled} onChange={(value) => updateEvent(selected.id, { alignment: value })} />
-          </>}
-          {view === 'now' && <>
-            <p className="affect-detail-instruction">Now that you have reflected on its meaning, how does this event feel?</p>
-            <div className="affect-rating-pair">
-              <Scale name={`now-valence-${selected.id}`} title="Valence now" low="Unpleasant" high="Pleasant" value={item.affectNow} disabled={controlsDisabled} onChange={(value) => updateEvent(selected.id, { affectNow: value })} />
-              <Scale name={`now-arousal-${selected.id}`} title="Arousal now" low="Low energy" high="High energy" value={item.arousalNow} disabled={controlsDisabled} onChange={(value) => updateEvent(selected.id, { arousalNow: value })} />
-            </div>
-          </>}
-          {selectable.length > 1 && <div className="affect-event-nav">
-            <button type="button" className="btn ghost small" disabled={controlsDisabled || selectedIndex <= 0} onClick={() => setSelectedEventId(selectable[selectedIndex - 1].id)}>Previous event</button>
-            <button type="button" className="btn ghost small" disabled={controlsDisabled || selectedIndex >= selectable.length - 1} onClick={() => setSelectedEventId(selectable[selectedIndex + 1].id)}>Next event</button>
-          </div>}
-        </> : <p className="affect-detail-instruction">Rate events in the first step to continue.</p>}
-      </section>
+            <section className={`affect-detail-panel${done ? ' is-complete' : ''}`} aria-label={`${event.title} reflection questions`}>
+              <div className="affect-detail-heading"><h4>Reflection</h4><span className="affect-detail-status">{done ? 'Rated' : 'To do'}</span></div>
+              {view === 'during' && <>
+                <p className="affect-detail-instruction">How did this event feel at the time?</p>
+                <div className="affect-rating-pair">
+                  <Scale name={`during-valence-${event.id}`} title="Valence during the event" low="Unpleasant" high="Pleasant" value={item.affectDuring} disabled={controlsDisabled} onChange={(value) => updateEvent(event.id, { affectDuring: value })} />
+                  <Scale name={`during-arousal-${event.id}`} title="Arousal during the event" low="Low energy" high="High energy" value={item.arousalDuring} disabled={controlsDisabled} onChange={(value) => updateEvent(event.id, { arousalDuring: value })} />
+                </div>
+                {(validRating(item.affectDuring) || validRating(item.arousalDuring)) && <button type="button" className="affect-clear" disabled={controlsDisabled} onClick={() => clearDuring(event.id)}>Clear ratings for {event.title}</button>}
+              </>}
+              {view === 'alignment' && <>
+                <label className="affect-meaning"><span>What does this moment mean to you? <small>Optional</small></span>
+                  <textarea value={item.meaningNote ?? ''} maxLength={1000} disabled={controlsDisabled} onChange={(change) => updateEvent(event.id, { meaningNote: change.target.value })} placeholder="Looking back, this moment…" /></label>
+                <Scale name={`alignment-${event.id}`} title="How aligned was this with what matters to you?" low="Far away" high="Very aligned" value={item.alignment} disabled={controlsDisabled} onChange={(value) => updateEvent(event.id, { alignment: value })} />
+              </>}
+              {view === 'now' && <>
+                <p className="affect-detail-instruction">Now that you have reflected on its meaning, how does this event feel?</p>
+                <div className="affect-rating-pair">
+                  <Scale name={`now-valence-${event.id}`} title="Valence now" low="Unpleasant" high="Pleasant" value={item.affectNow} disabled={controlsDisabled} onChange={(value) => updateEvent(event.id, { affectNow: value })} />
+                  <Scale name={`now-arousal-${event.id}`} title="Arousal now" low="Low energy" high="High energy" value={item.arousalNow} disabled={controlsDisabled} onChange={(value) => updateEvent(event.id, { arousalNow: value })} />
+                </div>
+              </>}
+            </section>
+          </div>;
+        })}
+      </div>
     </div>;
   };
 
@@ -325,7 +312,7 @@ export function AffectReflection({ dateKey, dayText, events, draft, update, busy
       <div className="affect-stage-heading">
         <span className="affect-stage-number">1</span>
         <div><h3 id="affect-during-title">How did each event feel then?</h3>
-          <p>Select events on your calendar and rate valence and arousal for at least three. You can leave other events unrated.</p></div>
+          <p>Rate valence and arousal for at least three events as you move down your calendar. You can leave other events unrated.</p></div>
         {currentPhase !== 'during' && <button type="button" className="affect-edit" disabled={controlsDisabled} onClick={() => editPhase('during')}>Edit</button>}
       </div>
       {currentPhase === 'during' ? <>
@@ -337,7 +324,7 @@ export function AffectReflection({ dateKey, dayText, events, draft, update, busy
 
     {currentPhase !== 'during' && <section className={`affect-stage${currentPhase === 'alignment' ? ' is-current' : ' is-folded'}`} aria-labelledby="affect-alignment-title">
       <div className="affect-stage-heading"><span className="affect-stage-number">2</span>
-        <div><h3 id="affect-alignment-title">What did those events mean to you?</h3><p>Select each rated event on the calendar to reflect on its meaning and value alignment.</p></div>
+        <div><h3 id="affect-alignment-title">What did those events mean to you?</h3><p>Reflect on the meaning and value alignment of each event you rated.</p></div>
         {currentPhase === 'now' && <button type="button" className="affect-edit" disabled={controlsDisabled} onClick={() => editPhase('alignment')}>Edit</button>}
       </div>
       {currentPhase === 'alignment' ? <>
@@ -348,7 +335,7 @@ export function AffectReflection({ dateKey, dayText, events, draft, update, busy
 
     {(currentPhase === 'now' || currentPhase === 'chat') && <section className={`affect-stage${currentPhase === 'now' ? ' is-current' : ' is-folded'}`} aria-labelledby="affect-now-title">
       <div className="affect-stage-heading"><span className="affect-stage-number">3</span>
-        <div><h3 id="affect-now-title">How do those events feel now?</h3><p>Select each rated event on the calendar and rate how it feels after reflecting on its meaning.</p></div>
+        <div><h3 id="affect-now-title">How do those events feel now?</h3><p>Rate how each event feels after reflecting on its meaning.</p></div>
         {currentPhase === 'chat' && <button type="button" className="affect-edit" disabled={controlsDisabled} onClick={() => void editPhase('now')}>Edit</button>}
       </div>
       {currentPhase === 'now' ? <>
