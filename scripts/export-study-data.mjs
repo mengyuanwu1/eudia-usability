@@ -15,6 +15,7 @@ const EXERCISES = ['reflection', 'philosophy', 'challenge'];
 const GAP_DOMAINS = [
   'Work & Learning', 'Leisure & Enjoyment', 'Relationships', 'Growth & Well-being',
 ];
+const ACTION_IDS = Array.from({ length: 5 }, (_, index) => `action-${index + 1}`);
 const AGE_RANGES = new Set([
   '18-24', '25-34', '35-44', '45-54', '55-64', '65+', 'prefer_not_to_say',
 ]);
@@ -36,11 +37,11 @@ const SCREENS = new Set([
   'signin', 'onboarding', 'onboarding_intro', 'onboarding_imagery',
   'onboarding_essay', 'onboarding_domains', 'onboarding_current_self',
   'onboarding_current_self_domains', 'details',
-  'onboarding_quadrant_gap', 'calendar', 'session', 'survey', 'comparative', 'complete',
+  'onboarding_quadrant_gap', 'onboarding_actions', 'calendar', 'session', 'survey', 'comparative', 'complete',
 ]);
 const OPERATIONS = new Set([
   'categorize_bps', 'categorize_current_self', 'recommend_philosopher', 'philosophy_turn',
-  'generate_challenge', 'transcribe_bps', 'suggest_quadrant_gap',
+  'generate_challenge', 'transcribe_bps', 'suggest_quadrant_gap', 'suggest_quadrant_actions',
 ]);
 const OUTCOMES = new Set(['success', 'error', 'done', 'partly', 'not_today']);
 const VISIBILITY = new Set(['visible', 'hidden']);
@@ -65,6 +66,9 @@ const RUN_COLUMNS = [
   'importance_rank_relationships', 'importance_rank_growth_well_being',
   'gap_edited_work_learning', 'gap_edited_leisure_enjoyment',
   'gap_edited_relationships', 'gap_edited_growth_well_being',
+  'actions_present', 'actions_ranked',
+  'action_rank_1', 'action_rank_2', 'action_rank_3', 'action_rank_4', 'action_rank_5',
+  'action_edited_1', 'action_edited_2', 'action_edited_3', 'action_edited_4', 'action_edited_5',
 ];
 const SESSION_COLUMNS = [
   'analysis_run_id', 'protocol_version', 'session_key', 'intervention',
@@ -151,19 +155,73 @@ function hasEditedGap(editedGaps, domain) {
   return Object.hasOwn(editedGaps, domain) && typeof editedGaps[domain] === 'string';
 }
 
-function quadrantGapTextByDomain(gap) {
-  const editedGaps = object(gap.editedGaps);
+function domainGap(gap, domain) {
+  const alignment = object(gap.alignment);
+  const section = object(alignment[domain]);
+  const gapRating = object(section.gapRating);
+  const gapExisting = object(section.gapExisting);
+  if (Object.keys(section).length) {
+    const original = typeof gapExisting.modelPredict === 'string' ? gapExisting.modelPredict : '';
+    const hasUserText = typeof gapExisting.userInput === 'string';
+    const final = hasUserText ? gapExisting.userInput : original;
+    return {
+      userRating: alignmentRating(gapRating.userInput),
+      modelRating: alignmentRating(gapRating.modelPredict),
+      original,
+      final,
+      edited: hasUserText && final !== original,
+    };
+  }
   const insights = object(gap.insights);
+  const editedGaps = object(gap.editedGaps);
+  const original = object(insights[domain]).gap;
+  const aiDraftGap = typeof original === 'string' ? original : '';
+  const edited = hasEditedGap(editedGaps, domain);
+  return {
+    userRating: alignmentRating(alignment[domain]),
+    modelRating: alignmentRating(object(gap.suggestedAlignment)[domain]),
+    original: aiDraftGap,
+    final: edited ? editedGaps[domain] : aiDraftGap,
+    edited,
+  };
+}
+
+function quadrantGapTextByDomain(gap) {
   return Object.fromEntries(GAP_DOMAINS.map((domain) => {
-    const original = object(insights[domain]).gap;
-    const aiDraftGap = typeof original === 'string' ? original : '';
-    const participantEdited = hasEditedGap(editedGaps, domain);
+    const details = domainGap(gap, domain);
     return [domain, {
-      ai_draft_gap: aiDraftGap,
-      final_gap: participantEdited ? editedGaps[domain] : aiDraftGap,
-      participant_edited: participantEdited,
+      ai_draft_gap: details.original,
+      final_gap: details.final,
+      participant_edited: details.edited,
     }];
   }));
+}
+
+function quadrantActions(gap) {
+  const actions = object(gap.actions);
+  const predicted = Array.isArray(actions.modelPredict) ? actions.modelPredict.map(object) : [];
+  const submitted = Array.isArray(actions.userInput) ? actions.userInput.map(object) : [];
+  const byPredictedId = new Map(predicted.filter((item) => ACTION_IDS.includes(item.id))
+    .map((item) => [item.id, item]));
+  const bySubmittedId = new Map(submitted.filter((item) => ACTION_IDS.includes(item.id))
+    .map((item) => [item.id, item]));
+  const ranks = Object.fromEntries(ACTION_IDS.map((id) => {
+    const value = bySubmittedId.get(id)?.rank;
+    return [id, Number.isInteger(value) && value >= 1 && value <= 5 ? value : ''];
+  }));
+  const validRanks = Object.values(ranks).filter((value) => value !== '');
+  return {
+    present: byPredictedId.size === 5 || bySubmittedId.size === 5,
+    ranked: validRanks.length === 5 && new Set(validRanks).size === 5,
+    ranks,
+    edited: Object.fromEntries(ACTION_IDS.map((id) => {
+      const final = bySubmittedId.get(id)?.text;
+      const original = byPredictedId.get(id)?.text;
+      return [id, typeof final === 'string' && final !== original];
+    })),
+    modelPredict: predicted,
+    userInput: submitted,
+  };
 }
 
 function importanceRanks(value) {
@@ -380,10 +438,10 @@ export function projectRun(runPath, rawData, eventDocs = [], options = {}) {
   }
   const protocol = object(data.protocol);
   const gap = object(object(data.onboarding).quadrantGap);
-  const alignment = object(gap.alignment);
-  const suggestedAlignment = object(gap.suggestedAlignment);
-  const editedGaps = object(gap.editedGaps);
+  const gapDetails = Object.fromEntries(GAP_DOMAINS.map((domain) =>
+    [domain, domainGap(gap, domain)]));
   const importance = importanceRanks(gap.importanceOrder);
+  const actions = quadrantActions(gap);
   const startedAt = iso(data.startedAt || data.createdAt);
   const participantAgeYears = ageYearsAtStart(demographics.birthDate, startedAt);
   const run = {
@@ -422,22 +480,28 @@ export function projectRun(runPath, rawData, eventDocs = [], options = {}) {
     comparative_feedback_submitted: Boolean(comparativeSubmittedAt),
     current_self_present: Boolean(object(data.onboarding).currentSelf),
     quadrant_gap_present: Boolean(object(data.onboarding).quadrantGap),
-    alignment_work_learning: alignmentRating(alignment['Work & Learning']),
-    alignment_leisure_enjoyment: alignmentRating(alignment['Leisure & Enjoyment']),
-    alignment_relationships: alignmentRating(alignment.Relationships),
-    alignment_growth_well_being: alignmentRating(alignment['Growth & Well-being']),
-    suggested_alignment_work_learning: alignmentRating(suggestedAlignment['Work & Learning']),
-    suggested_alignment_leisure_enjoyment: alignmentRating(suggestedAlignment['Leisure & Enjoyment']),
-    suggested_alignment_relationships: alignmentRating(suggestedAlignment.Relationships),
-    suggested_alignment_growth_well_being: alignmentRating(suggestedAlignment['Growth & Well-being']),
+    alignment_work_learning: gapDetails['Work & Learning'].userRating,
+    alignment_leisure_enjoyment: gapDetails['Leisure & Enjoyment'].userRating,
+    alignment_relationships: gapDetails.Relationships.userRating,
+    alignment_growth_well_being: gapDetails['Growth & Well-being'].userRating,
+    suggested_alignment_work_learning: gapDetails['Work & Learning'].modelRating,
+    suggested_alignment_leisure_enjoyment: gapDetails['Leisure & Enjoyment'].modelRating,
+    suggested_alignment_relationships: gapDetails.Relationships.modelRating,
+    suggested_alignment_growth_well_being: gapDetails['Growth & Well-being'].modelRating,
     importance_rank_work_learning: importance['Work & Learning'] ?? '',
     importance_rank_leisure_enjoyment: importance['Leisure & Enjoyment'] ?? '',
     importance_rank_relationships: importance.Relationships ?? '',
     importance_rank_growth_well_being: importance['Growth & Well-being'] ?? '',
-    gap_edited_work_learning: hasEditedGap(editedGaps, 'Work & Learning'),
-    gap_edited_leisure_enjoyment: hasEditedGap(editedGaps, 'Leisure & Enjoyment'),
-    gap_edited_relationships: hasEditedGap(editedGaps, 'Relationships'),
-    gap_edited_growth_well_being: hasEditedGap(editedGaps, 'Growth & Well-being'),
+    gap_edited_work_learning: gapDetails['Work & Learning'].edited,
+    gap_edited_leisure_enjoyment: gapDetails['Leisure & Enjoyment'].edited,
+    gap_edited_relationships: gapDetails.Relationships.edited,
+    gap_edited_growth_well_being: gapDetails['Growth & Well-being'].edited,
+    actions_present: actions.present,
+    actions_ranked: actions.ranked,
+    ...Object.fromEntries(ACTION_IDS.flatMap((id, index) => [
+      [`action_rank_${index + 1}`, actions.ranks[id]],
+      [`action_edited_${index + 1}`, actions.edited[id]],
+    ])),
   };
   const choices = object(rawFeedback.preferredConditionByExercise);
   const fallbackChoices = object(feedback.preferredConditionByExercise);
@@ -461,6 +525,10 @@ export function projectRun(runPath, rawData, eventDocs = [], options = {}) {
     protocol_version: run.protocol_version,
     onboarding: withoutLegacyAdminFlags(canonicalOnboarding(data.onboarding)),
     quadrant_gap_text_by_domain: quadrantGapTextByDomain(gap),
+    quadrant_actions: {
+      model_predict: actions.modelPredict.map((item) => ({ id: item.id, text: item.text })),
+      user_input: actions.userInput.map((item) => ({ id: item.id, text: item.text, rank: item.rank })),
+    },
     calendar_by_date: withoutLegacyAdminFlags(responseCalendarByDate),
     calendar_events: withoutLegacyAdminFlags(data.calendarEvents ?? []),
     sessions: withoutLegacyAdminFlags(data.sessions ?? {}),
@@ -540,7 +608,7 @@ async function main() {
   const responses = [];
   const links = [];
   const excluded = { preview: 0, admin_skip: 0 };
-  for (const schemaVersion of [2, 3, 4]) {
+  for (const schemaVersion of [2, 3, 4, 5]) {
     for await (const snapshot of db.collection('users')
       .where('schemaVersion', '==', schemaVersion).stream()) {
       const eventSnapshot = await snapshot.ref.collection('events').get();

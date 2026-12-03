@@ -6,6 +6,7 @@ export {
   studyCategorizeBps,
   studyCategorizeCurrentSelf,
   studySuggestQuadrantGap,
+  studySuggestAlignedActions,
   studyTranscribeBps,
   studyRecommendPhilosopher,
   studyPhilosophyTurn,

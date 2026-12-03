@@ -1,5 +1,5 @@
 import { useState, type DragEvent } from 'react';
-import { DOMAINS, type Domain, type DomainSummaries } from './studyApi';
+import { DOMAINS, type Domain, type DomainSummaries, type QuadrantGapActions } from './studyApi';
 import './OnboardingGap.css';
 
 export type CurrentSelfDraft = {
@@ -14,6 +14,7 @@ export type QuadrantGapDraft = {
   insights?: Partial<Record<Domain, { gap: string; actionDirection?: string }>>;
   editedGaps?: Partial<Record<Domain, string>>;
   importanceOrder?: Domain[];
+  actions?: QuadrantGapActions;
 };
 
 type SharedProps = {
@@ -110,7 +111,7 @@ export function QuadrantGapScreen({ value, onChange, busy, onBack, onNext, sugge
   const importanceOrder = orderedByImportance(value.importanceOrder);
   const changeRating = (domain: Domain, rating: number) => {
     const alignment = { ...value.alignment, [domain]: rating };
-    onChange({ ...value, alignment, largestGap: rankedDomains(alignment)[0] ?? '' });
+    onChange({ ...value, alignment, largestGap: rankedDomains(alignment)[0] ?? '', actions: undefined });
   };
   const moveDomain = (source: Domain, target: Domain) => {
     const oldIndex = importanceOrder.indexOf(source);
@@ -119,7 +120,7 @@ export function QuadrantGapScreen({ value, onChange, busy, onBack, onNext, sugge
     const nextOrder = [...importanceOrder];
     nextOrder.splice(oldIndex, 1);
     nextOrder.splice(newIndex, 0, source);
-    onChange({ ...value, importanceOrder: nextOrder });
+    onChange({ ...value, importanceOrder: nextOrder, actions: undefined });
     setMoveAnnouncement(`${source} is now importance priority ${newIndex + 1} of ${DOMAINS.length}.`);
   };
   const startDrag = (event: DragEvent<HTMLButtonElement>, domain: Domain) => {
@@ -133,11 +134,15 @@ export function QuadrantGapScreen({ value, onChange, busy, onBack, onNext, sugge
     setDropTarget(null);
   };
   const changeGap = (domain: Domain, gap: string) => {
-    onChange({ ...value, editedGaps: { ...value.editedGaps, [domain]: gap } });
+    onChange({ ...value, editedGaps: { ...value.editedGaps, [domain]: gap }, actions: undefined });
   };
   return <>
     <p className="eyebrow">Onboarding · ACT values bullseye</p>
     <h2>See the space between now and your best possible self.</h2>
+    <div className="gap-importance-heading">
+      <strong>What matters most to you?</strong>
+      <span>Drag the areas or use the arrows. Top means most important; the 1–5 ratings show alignment.</span>
+    </div>
     {suggesting && <p className="gap-suggestion-status" role="status">Eudia is preparing your values map…</p>}
     {suggestionError && <p className="gap-suggestion-error" role="alert">Eudia could not prepare the values map. You can fill it yourself. {suggestionError}{onRefreshSuggestions && <button type="button" className="gap-retry-button" disabled={busy || suggesting} onClick={onRefreshSuggestions}>Try again</button>}</p>}
     <div className="gap-panel">
@@ -171,10 +176,6 @@ export function QuadrantGapScreen({ value, onChange, busy, onBack, onNext, sugge
         <p className="gap-chart-hint">Closer to center = closer to your chosen direction</p>
       </div>
       <div className="gap-ratings">
-        <div className="gap-importance-heading">
-          <strong>What matters most to you?</strong>
-          <span>Drag the areas or use the arrows. Top means most important; the 1–5 ratings show alignment.</span>
-        </div>
         <div className="gap-importance-list" role="list" aria-label="Life areas in importance order">
         {importanceOrder.map((domain, index) => <div
           className={`gap-rating-card${draggingDomain === domain ? ' is-dragging' : ''}${dropTarget === domain ? ' is-drop-target' : ''}`}
@@ -207,6 +208,18 @@ export function QuadrantGapScreen({ value, onChange, busy, onBack, onNext, sugge
                 onClick={() => moveDomain(domain, importanceOrder[index + 1])}
                 aria-label={`Move ${domain} lower in importance`} title="Move down">↓</button>
             </div>
+            <details className="gap-details">
+              <summary>
+                <strong>Most important gap in this area<span className="sr-only"> for {domain}</span></strong>
+                <span className="gap-details-preview">{value.editedGaps?.[domain] ?? value.insights?.[domain]?.gap ?? (suggesting ? 'Preparing a draft…' : 'Add your own description')}</span>
+              </summary>
+              <label className="gap-details-edit">
+                <span className="sr-only">Most important gap in {domain}</span>
+                <textarea className="textarea" value={value.editedGaps?.[domain] ?? value.insights?.[domain]?.gap ?? ''}
+                  onChange={(event) => changeGap(domain, event.target.value)} disabled={busy}
+                  placeholder={`What is the most important gap in ${domain.toLowerCase()}?`} maxLength={500} />
+              </label>
+            </details>
           </div>
           <fieldset className="gap-rating">
           <legend>How aligned does this area feel?</legend>
@@ -218,25 +231,13 @@ export function QuadrantGapScreen({ value, onChange, busy, onBack, onNext, sugge
           </div>
           <div className="gap-scale-ends"><span>Far away</span><span>Very close</span></div>
           </fieldset>
-          <details className="gap-details">
-            <summary>
-              <strong>Most important gap in this area</strong>
-              <span className="gap-details-preview">{value.editedGaps?.[domain] ?? value.insights?.[domain]?.gap ?? (suggesting ? 'Preparing a draft…' : 'Add your own description')}</span>
-            </summary>
-            <label className="gap-details-edit">
-              <span className="sr-only">Most important gap in {domain}</span>
-              <textarea className="textarea" value={value.editedGaps?.[domain] ?? value.insights?.[domain]?.gap ?? ''}
-                onChange={(event) => changeGap(domain, event.target.value)} disabled={busy}
-                placeholder={`What is the most important gap in ${domain.toLowerCase()}?`} maxLength={500} />
-            </label>
-          </details>
         </div>)}
         </div>
         <p className="sr-only" role="status" aria-live="polite">{moveAnnouncement}</p>
       </div>
     </div>
     <div className="actions">
-      <button className="btn" disabled={!complete || busy} onClick={onNext}>{busy ? 'Saving…' : 'Save and continue to calendar'}</button>
+      <button className="btn" disabled={!complete || busy} onClick={onNext}>{busy ? 'Saving…' : 'Save and continue to actions'}</button>
       <button className="btn ghost" disabled={busy} onClick={onBack}>Back</button>
     </div>
   </>;

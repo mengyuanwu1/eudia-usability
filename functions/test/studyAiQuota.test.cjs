@@ -2,6 +2,7 @@ const assert = require('node:assert/strict');
 const test = require('node:test');
 const {
   aiLimit, nextQuotaCounts, parseSuggestedAlignment, parseSuggestedInsights,
+  parseActionContext, parseProposedActions, parseSavedProfileDocument,
 } = require('../lib/studyAi.js');
 
 const DAY = '2026-12-03';
@@ -58,6 +59,85 @@ test('gap suggestions use a bounded daily quota', () => {
     'suggestGap', false), { code: 'resource-exhausted' });
   assert.deepEqual(nextQuotaCounts({ day: '2026-12-02', counts }, DAY,
     'suggestGap', false), { suggestGap: 1 });
+});
+
+test('aligned action suggestions have a separate bounded daily quota', () => {
+  assert.equal(aiLimit('suggestActions', false), 4);
+  assert.equal(aiLimit('suggestActions', true), 20);
+  let counts = {};
+  for (let index = 0; index < 4; index += 1) {
+    counts = nextQuotaCounts({ day: DAY, counts }, DAY, 'suggestActions', false);
+  }
+  assert.throws(() => nextQuotaCounts({ day: DAY, counts }, DAY,
+    'suggestActions', false), { code: 'resource-exhausted' });
+});
+
+test('aligned action parser assigns stable IDs and rejects incomplete or duplicate lists', () => {
+  const proposed = ['Write one note', 'Plan one study hour', 'Practice a song',
+    'Ask one question', 'List one obstacle'];
+  assert.deepEqual(parseProposedActions(proposed), proposed.map((text, index) =>
+    ({ id: `action-${index + 1}`, text })));
+  assert.throws(() => parseProposedActions(proposed.slice(0, 4)), /Five aligned actions/);
+  assert.throws(() => parseProposedActions([...proposed.slice(0, 4), ' write one note ']),
+    /Duplicate aligned action/);
+  assert.throws(() => parseProposedActions([...proposed.slice(0, 4), 'x'.repeat(301)]),
+    /Invalid aligned action/);
+});
+
+test('aligned action context uses participant edits and saved importance order', () => {
+  const domains = ['Work & Learning', 'Leisure & Enjoyment',
+    'Relationships', 'Growth & Well-being'];
+  const notes = Object.fromEntries(domains.map((domain) => [domain, `${domain} note`]));
+  const alignment = Object.fromEntries(domains.map((domain) => [domain, {
+    gapRating: { userInput: 2, modelPredict: 4 },
+    gapExisting: { userInput: `Participant gap in ${domain}`,
+      modelPredict: `Model gap in ${domain}` },
+  }]));
+  const order = [...domains].reverse();
+  const context = parseActionContext({ onboardingDraft: {
+    bestPossibleSelf: { writeup: 'Desired life', domains: notes },
+    currentSelf: { writeup: 'Present life', domains: notes },
+    quadrantGap: { alignment, importanceOrder: order },
+  } });
+  assert.equal(context.valuesMap.areas['Work & Learning'].participantRating, 2);
+  assert.equal(context.valuesMap.areas['Work & Learning'].modelRating, 4);
+  assert.equal(context.valuesMap.areas['Work & Learning'].participantGap,
+    'Participant gap in Work & Learning');
+  assert.deepEqual(context.valuesMap.importanceOrder, order);
+});
+
+test('first-time gap AI reads reflections saved in onboarding draft', () => {
+  const profile = parseSavedProfileDocument({ onboardingDraft: {
+    bestPossibleSelf: { writeup: 'Future direction', domains: {} },
+    currentSelf: { writeup: 'Current actions', domains: {} },
+  } });
+  assert.equal(profile.bestPossibleSelf.writeup, 'Future direction');
+  assert.equal(profile.currentSelf.writeup, 'Current actions');
+});
+
+test('aligned action context can read older saved values maps', () => {
+  const domains = ['Work & Learning', 'Leisure & Enjoyment',
+    'Relationships', 'Growth & Well-being'];
+  const notes = Object.fromEntries(domains.map((domain) => [domain, `${domain} note`]));
+  const alignment = Object.fromEntries(domains.map((domain) => [domain, 3]));
+  const suggestedAlignment = Object.fromEntries(domains.map((domain) => [domain, 4]));
+  const insights = Object.fromEntries(domains.map((domain) => [domain, {
+    gap: `Model gap in ${domain}`,
+  }]));
+  const context = parseActionContext({ onboarding: {
+    bestPossibleSelf: { writeup: 'Desired life', domains: notes },
+    currentSelf: { writeup: 'Present life', domains: notes },
+    quadrantGap: {
+      alignment, suggestedAlignment, insights,
+      editedGaps: { Relationships: 'My relationship gap' },
+    },
+  } });
+  assert.equal(context.valuesMap.areas.Relationships.participantGap,
+    'My relationship gap');
+  assert.equal(context.valuesMap.areas.Relationships.modelGap,
+    'Model gap in Relationships');
+  assert.equal(context.valuesMap.areas.Relationships.modelRating, 4);
+  assert.deepEqual(context.valuesMap.importanceOrder, domains);
 });
 
 test('gap suggestions require four bounded numeric ratings', () => {

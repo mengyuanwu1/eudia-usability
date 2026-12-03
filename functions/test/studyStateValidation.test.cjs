@@ -6,7 +6,7 @@ const {
   parseAdminSkipOnboarding, normalizeStoredProfile, normalizeStoredOnboardingDraft,
   mergeSkippedOnboarding, materializeOnboardingProgress, completedOnboarding,
   validateOnboardingProgressStage, parseGapInsights, parseImportanceOrder,
-  parseEditedGaps,
+  parseEditedGaps, parseValuesAlignment, parseQuadrantActions,
 } = require('../lib/studyState.js');
 
 const domains = {
@@ -21,43 +21,92 @@ const importanceOrder = [
 const gapInsights = Object.fromEntries(Object.keys(domains).map((domain) =>
   [domain, { gap: `${domain} is still developing.`,
     actionDirection: `Try an action toward ${domain}.` }]));
+const alignmentSections = Object.fromEntries(Object.keys(domains).map((domain) => [domain, {
+  gapRating: { userInput: 3, modelPredict: domain === 'Relationships' ? 2 : 3 },
+  gapExisting: { userInput: `My current ${domain} gap.`,
+    modelPredict: `${domain} is still developing.` },
+}]));
+const modelActions = Array.from({ length: 5 }, (_, index) => ({
+  id: `action-${index + 1}`, text: `Potential action ${index + 1}`,
+}));
+const userActions = modelActions.map((action, index) => ({
+  ...action, text: `My action ${index + 1}`, rank: 5 - index,
+}));
 
-test('onboarding saves four gap explanations and a distinct importance order', () => {
-  const alignment = Object.fromEntries(Object.keys(domains).map((domain) => [domain, 3]));
-  const suggestedAlignment = { ...alignment, Relationships: 2 };
-  const editedGaps = { Relationships: 'The gap I see.', 'Work & Learning': '' };
-  const input = parseOnboardingProgress({ stage: 'quadrant_gap', quadrantGap: {
-    alignment, largestGap: 'Relationships', suggestedAlignment,
-    insights: gapInsights, editedGaps, importanceOrder,
+test('onboarding stores user and model ratings and gaps without duplicate insight fields', () => {
+  const input = parseOnboardingProgress({ stage: 'quadrant_actions', quadrantGap: {
+    alignment: alignmentSections, importanceOrder,
   } });
   const draft = mergeOnboardingProgress({ onboardingDraft: {
     stage: 'current_self_domains',
     bestPossibleSelf: { writeup: 'Future', domains, updatedAt: 'prior' },
     currentSelf: { writeup: 'Now', domains, updatedAt: 'prior' },
   } }, input, 'now');
-  assert.deepEqual(draft.quadrantGap.insights, gapInsights);
-  assert.deepEqual(draft.quadrantGap.editedGaps, editedGaps);
+  assert.deepEqual(draft.quadrantGap.alignment, alignmentSections);
   assert.deepEqual(draft.quadrantGap.importanceOrder, importanceOrder);
-  assert.deepEqual(draft.quadrantGap.suggestedAlignment, suggestedAlignment);
+  assert.doesNotThrow(() => validateOnboardingProgressStage({}, draft));
   const profile = materializeOnboardingProgress({ calendarByDate: {} }, input, draft);
-  assert.deepEqual(profile.quadrantGap.insights, gapInsights);
-  assert.deepEqual(profile.quadrantGap.editedGaps, editedGaps);
+  assert.deepEqual(profile.quadrantGap.alignment, alignmentSections);
   assert.deepEqual(profile.quadrantGap.importanceOrder, importanceOrder);
-  assert.deepEqual(profile.quadrantGap.suggestedAlignment, suggestedAlignment);
-  assert.deepEqual(normalizeStoredProfile(profile).quadrantGap.insights, gapInsights);
-  assert.deepEqual(normalizeStoredProfile(profile).quadrantGap.editedGaps, editedGaps);
+  assert.equal('insights' in profile.quadrantGap, false);
+  assert.equal('suggestedAlignment' in profile.quadrantGap, false);
+  assert.deepEqual(normalizeStoredProfile(profile).quadrantGap.alignment, alignmentSections);
   assert.deepEqual(normalizeStoredProfile(profile).quadrantGap.importanceOrder,
     importanceOrder);
-  assert.deepEqual(normalizeStoredProfile(profile).quadrantGap.suggestedAlignment,
-    suggestedAlignment);
-  assert.deepEqual(normalizeStoredOnboardingDraft(draft).quadrantGap.insights, gapInsights);
-  assert.deepEqual(normalizeStoredOnboardingDraft(draft).quadrantGap.editedGaps,
-    editedGaps);
-  assert.deepEqual(normalizeStoredOnboardingDraft(draft).quadrantGap.suggestedAlignment,
-    suggestedAlignment);
+  assert.deepEqual(normalizeStoredOnboardingDraft(draft).quadrantGap.alignment,
+    alignmentSections);
 });
 
-test('gap details reject oversized text and invalid importance orders', () => {
+test('legacy gap fields convert to nested user and model pairs', () => {
+  const oldAlignment = Object.fromEntries(Object.keys(domains).map((domain) => [domain, 3]));
+  const converted = parseValuesAlignment({ alignment: oldAlignment,
+    suggestedAlignment: { ...oldAlignment, Relationships: 2 },
+    insights: gapInsights, editedGaps: { Relationships: 'My gap.' },
+  }, true);
+  assert.equal(converted.Relationships.gapRating.userInput, 3);
+  assert.equal(converted.Relationships.gapRating.modelPredict, 2);
+  assert.equal(converted.Relationships.gapExisting.userInput, 'My gap.');
+  assert.equal(converted.Relationships.gapExisting.modelPredict,
+    gapInsights.Relationships.gap);
+  assert.equal('insights' in converted, false);
+});
+
+test('action ranking checkpoint preserves original model items and participant edits', () => {
+  const saved = {
+    bestPossibleSelf: { writeup: 'Future', domains },
+    currentSelf: { writeup: 'Now', domains },
+    quadrantGap: { alignment: alignmentSections, importanceOrder },
+  };
+  const first = mergeOnboardingProgress({ onboarding: saved },
+    parseOnboardingProgress({ stage: 'quadrant_actions', quadrantGap: {
+      actions: { modelPredict: modelActions },
+    } }), 'first');
+  assert.doesNotThrow(() => validateOnboardingProgressStage({ onboarding: saved }, first));
+  const userInput = parseOnboardingProgress({ stage: 'quadrant_actions', quadrantGap: {
+    actions: { userInput: userActions },
+  } });
+  const second = mergeOnboardingProgress({ onboarding: saved, onboardingDraft: first },
+    userInput, 'second');
+  assert.deepEqual(second.quadrantGap.actions.modelPredict, modelActions);
+  assert.equal(second.quadrantGap.actions.userInput[0].rank, 1);
+  assert.equal(second.quadrantGap.actions.userInput[0].id, 'action-5');
+  const profile = materializeOnboardingProgress({ onboarding: saved,
+    calendarByDate: {} }, userInput, second);
+  assert.deepEqual(profile.quadrantGap.actions.modelPredict, modelActions);
+  assert.deepEqual(normalizeStoredProfile(profile).quadrantGap.actions.userInput,
+    second.quadrantGap.actions.userInput);
+  const reset = parseOnboardingProgress({ stage: 'quadrant_actions', quadrantGap: {
+    alignment: alignmentSections, actions: { modelPredict: [], userInput: [] },
+  } });
+  const cleared = mergeOnboardingProgress({ onboarding: profile, onboardingDraft: second },
+    reset, 'changed-gap');
+  assert.deepEqual(cleared.quadrantGap.actions, { modelPredict: [], userInput: [] });
+  assert.doesNotThrow(() => validateOnboardingProgressStage({ onboarding: profile }, cleared));
+  assert.throws(() => parseQuadrantActions(cleared.quadrantGap.actions, true),
+    /exactly five/);
+});
+
+test('gap details and ranked actions reject malformed values', () => {
   assert.deepEqual(parseGapInsights(gapInsights), gapInsights);
   assert.deepEqual(parseGapInsights(Object.fromEntries(Object.keys(domains).map((domain) =>
     [domain, { gap: `Current gap in ${domain}.` }]))),
@@ -65,6 +114,15 @@ test('gap details reject oversized text and invalid importance orders', () => {
     [domain, { gap: `Current gap in ${domain}.` }])));
   assert.deepEqual(parseEditedGaps({ Relationships: '' }), { Relationships: '' });
   assert.deepEqual(parseImportanceOrder(importanceOrder), importanceOrder);
+  assert.deepEqual(parseQuadrantActions({ modelPredict: modelActions,
+    userInput: userActions }, true).userInput.map((action) => action.rank), [1, 2, 3, 4, 5]);
+  assert.deepEqual(parseQuadrantActions({ modelPredict: [], userInput: userActions }, true)
+    .modelPredict, []);
+  assert.throws(() => parseQuadrantActions({ userInput: userActions.slice(0, 4) }, true),
+    /exactly five/);
+  assert.throws(() => parseQuadrantActions({ userInput: userActions.map((item) => ({
+    ...item, rank: 1,
+  })) }, true), /Rank each action/);
   assert.throws(() => parseGapInsights({ ...gapInsights,
     Relationships: { gap: 'x'.repeat(501), actionDirection: 'Next action' },
   }), /too long/);
@@ -85,6 +143,10 @@ test('gap details reject oversized text and invalid importance orders', () => {
       Relationships: 6, 'Growth & Well-being': 4,
     } },
   }), /suggested alignment must be 1–5/);
+  assert.throws(() => parseValuesAlignment({ alignment: { ...alignmentSections,
+    Relationships: { ...alignmentSections.Relationships,
+      gapExisting: { userInput: 'x'.repeat(501) } },
+  } }), /too long/);
 });
 
 test('each onboarding Continue stores its next stage and explicit empty notes', () => {
@@ -204,7 +266,7 @@ test('onboarding progress rejects invalid stages and unbounded or invalid fields
   }), /Current Realistic Self is too long/);
   assert.throws(() => parseOnboardingProgress({
     stage: 'quadrant_gap', quadrantGap: { alignment: { ...domains } },
-  }), /alignment must be 1–5/);
+  }), /section must be an object/);
   assert.throws(() => parseOnboardingProgress({ stage: 'domains', domains: [] }),
     /domains must be an object/);
 });
@@ -268,8 +330,9 @@ test('admin onboarding skip accepts only bounded partial answers and ratings', (
   });
   assert.equal(input.bestPossibleSelf.writeup, 'Real reflection');
   assert.equal(input.bestPossibleSelf.domains.Relationships, 'Family');
-  assert.deepEqual(input.quadrantGap.alignment, { Relationships: 4 });
-  assert.deepEqual(input.quadrantGap.suggestedAlignment, suggestedAlignment);
+  assert.equal(input.quadrantGap.alignment.Relationships.gapRating.userInput, 4);
+  assert.equal(input.quadrantGap.alignment.Relationships.gapRating.modelPredict, 3);
+  assert.equal('suggestedAlignment' in input.quadrantGap, false);
   assert.throws(() => parseAdminSkipOnboarding({
     quadrantGap: { alignment: { Relationships: 0 } },
   }), /1–5/);
@@ -284,17 +347,21 @@ test('admin skip preserves real saved answers despite empty local inputs', () =>
     quadrantGap: { alignment: Object.fromEntries(Object.keys(domains).map((name) =>
       [name, 3])), largestGap: 'Synthetic preview values gap.' },
   };
-  const result = mergeSkippedOnboarding({ onboarding: saved, onboardingDraft: undefined,
+  const result = mergeSkippedOnboarding({ onboarding: normalizeStoredProfile(saved), onboardingDraft: undefined,
     calendarByDate: {} }, {
     bestPossibleSelf: { writeup: '', domains: Object.fromEntries(Object.keys(domains)
       .map((name) => [name, ''])) },
-    quadrantGap: { alignment: { Relationships: 5 } },
+    quadrantGap: { alignment: { Relationships: {
+      gapRating: { userInput: 5 }, gapExisting: {},
+    } } },
   }, true);
   assert.equal(result.bestPossibleSelf.writeup, 'Real BPS essay');
   assert.deepEqual(result.bestPossibleSelf.domains, domains);
   assert.equal(result.currentSelf.writeup, '');
-  assert.deepEqual(result.quadrantGap.alignment, { Relationships: 5 });
-  assert.equal(result.quadrantGap.largestGap, '');
+  assert.deepEqual(result.quadrantGap.alignment, { Relationships: {
+    gapRating: { userInput: 5 }, gapExisting: {},
+  } });
+  assert.equal('largestGap' in result.quadrantGap, false);
 });
 
 test('dated calendar events carry the selected local date despite UTC rollover', () => {

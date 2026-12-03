@@ -168,6 +168,87 @@ test('nested onboarding responses retain writeups and domains without a goal fie
   assert.equal(JSON.stringify(defaultExport).includes('PRIVATE CURRENT'), false);
 });
 
+test('schema 5 exports nested quadrant ratings and action ranks without private text', () => {
+  const domains = [
+    'Work & Learning', 'Leisure & Enjoyment', 'Relationships', 'Growth & Well-being',
+  ];
+  const alignment = Object.fromEntries(domains.map((domain, index) => [domain, {
+    gapRating: { userInput: index + 1, modelPredict: index + 2 },
+    gapExisting: {
+      userInput: index === 0 ? 'PRIVATE EDITED GAP' : `PRIVATE AI GAP ${index}`,
+      modelPredict: `PRIVATE AI GAP ${index}`,
+    },
+  }]));
+  const modelPredict = Array.from({ length: 5 }, (_, index) => ({
+    id: `action-${index + 1}`, text: `PRIVATE AI ACTION ${index + 1}`,
+  }));
+  const userInput = modelPredict.map((item, index) => ({
+    id: item.id,
+    text: index === 0 ? 'PRIVATE EDITED ACTION' : item.text,
+    rank: [3, 1, 5, 2, 4][index],
+  }));
+  const canonical = { ...paid, schemaVersion: 5, analysisSchemaVersion: 5,
+    participant: { ...paid.participant, demographics: {
+      birthDate: '1990-11-29', gender: 'woman', country: 'US', education: 'bachelors',
+    } },
+    onboarding: { bestPossibleSelf: { writeup: 'PRIVATE FUTURE', domains: {} },
+      quadrantGap: { alignment, importanceOrder: domains,
+        actions: { modelPredict, userInput } } },
+  };
+  const result = projectRun(runPath, canonical, events);
+  assert.equal(result.run.schema_version, 5);
+  assert.equal(result.run.participant_age_years, 35);
+  assert.equal(result.run.participant_country, 'US');
+  assert.equal(result.run.alignment_work_learning, 1);
+  assert.equal(result.run.suggested_alignment_work_learning, 2);
+  assert.equal(result.run.alignment_growth_well_being, 4);
+  assert.equal(result.run.suggested_alignment_growth_well_being, 5);
+  assert.equal(result.run.gap_edited_work_learning, true);
+  assert.equal(result.run.gap_edited_leisure_enjoyment, false);
+  assert.equal(result.run.actions_present, true);
+  assert.equal(result.run.actions_ranked, true);
+  assert.equal(result.run.action_rank_1, 3);
+  assert.equal(result.run.action_rank_2, 1);
+  assert.equal(result.run.action_rank_5, 4);
+  assert.equal(result.run.action_edited_1, true);
+  assert.equal(result.run.action_edited_2, false);
+  assert.equal(JSON.stringify(result).includes('PRIVATE'), false);
+  const sensitive = projectRun(runPath, canonical, events, { includeResponses: true });
+  assert.deepEqual(sensitive.responses.quadrant_gap_text_by_domain['Work & Learning'], {
+    ai_draft_gap: 'PRIVATE AI GAP 0',
+    final_gap: 'PRIVATE EDITED GAP',
+    participant_edited: true,
+  });
+  assert.deepEqual(sensitive.responses.quadrant_actions.model_predict, modelPredict);
+  assert.deepEqual(sensitive.responses.quadrant_actions.user_input, userInput);
+  assert.equal('insights' in sensitive.responses.onboarding.quadrantGap, false);
+});
+
+test('manual action fallback stays exportable when model predictions are absent', () => {
+  const userInput = Array.from({ length: 5 }, (_, index) => ({
+    id: `action-${index + 1}`, text: `PRIVATE MANUAL ACTION ${index + 1}`,
+    rank: index + 1,
+  }));
+  const manual = { ...paid, schemaVersion: 5, onboarding: {
+    quadrantGap: { alignment: { 'Work & Learning': {
+      gapRating: { userInput: 3 },
+      gapExisting: { userInput: 'PRIVATE MANUAL GAP' },
+    } }, actions: { userInput } },
+  } };
+  const result = projectRun(runPath, manual, events);
+  assert.equal(result.run.alignment_work_learning, 3);
+  assert.equal(result.run.suggested_alignment_work_learning, '');
+  assert.equal(result.run.gap_edited_work_learning, true);
+  assert.equal(result.run.actions_present, true);
+  assert.equal(result.run.actions_ranked, true);
+  assert.equal(result.run.action_edited_1, true);
+  assert.equal(JSON.stringify(result).includes('PRIVATE'), false);
+  const sensitive = projectRun(runPath, manual, events, { includeResponses: true });
+  assert.equal(sensitive.responses.quadrant_gap_text_by_domain['Work & Learning'].final_gap,
+    'PRIVATE MANUAL GAP');
+  assert.deepEqual(sensitive.responses.quadrant_actions.user_input, userInput);
+});
+
 test('demographic fields reject unapproved values and CSV formula text', () => {
   const malformed = { ...paid, participant: { ...paid.participant,
     demographics: {
