@@ -739,6 +739,76 @@ function completeDomainMap(domains: DomainSummaries | undefined): domains is Dom
   return !!domains && DOMAINS.every((domain) => !!domains[domain]?.trim());
 }
 
+/** Mirror a Current Self checkpoint into the analysis-facing onboarding map.
+ * The draft still tracks which onboarding screen is next; only onboardingSavedAt
+ * means the full onboarding has been submitted. */
+export function materializeOnboardingProgress(
+  state: Pick<StudyState, 'onboarding' | 'calendarByDate'>,
+  input: OnboardingProgressInput,
+  draft: OnboardingDraft,
+): Profile | undefined {
+  let onboarding = state.onboarding;
+  let changed = false;
+  if (!onboarding && draft.currentSelf?.writeup) {
+    const best = draft.bestPossibleSelf;
+    if (!best?.writeup || !completeDomainMap(best.domains)) {
+      throw new HttpsError('failed-precondition', 'Complete Best Possible Self first.');
+    }
+    onboarding = {
+      bestPossibleSelf: { writeup: best.writeup, domains: best.domains },
+      calendarByDate: state.calendarByDate,
+    };
+    changed = true;
+  }
+  if (!onboarding) return undefined;
+  const next: Profile = { ...onboarding };
+  if (input.bestPossibleSelf?.writeup !== undefined ||
+    completeDomainMap(input.bestPossibleSelf?.domains)) {
+    next.bestPossibleSelf = {
+      writeup: input.bestPossibleSelf?.writeup ?? onboarding.bestPossibleSelf.writeup,
+      domains: completeDomainMap(input.bestPossibleSelf?.domains)
+        ? input.bestPossibleSelf.domains : onboarding.bestPossibleSelf.domains,
+    };
+    changed = true;
+  }
+  if (input.currentSelf || (changed && draft.currentSelf?.writeup)) {
+    const writeup = input.currentSelf?.writeup ?? draft.currentSelf?.writeup ??
+      onboarding.currentSelf?.writeup;
+    const savedDomains = onboarding.currentSelf?.domains
+      ? Object.fromEntries(DOMAINS.map((domain) => [domain,
+        onboarding.currentSelf?.domains[domain] === `Synthetic current situation for ${domain}.`
+          ? '' : onboarding.currentSelf?.domains[domain] ?? '',
+      ])) as DomainSummaries : undefined;
+    const domains = Object.fromEntries(DOMAINS.map((domain) => [domain,
+      input.currentSelf?.domains?.[domain] ?? draft.currentSelf?.domains?.[domain] ??
+        savedDomains?.[domain] ?? '',
+    ])) as DomainSummaries;
+    if (writeup?.trim()) {
+      next.currentSelf = { writeup, domains };
+      changed = true;
+    }
+  }
+  if (input.quadrantGap) {
+    const alignment = input.quadrantGap.alignment ?? onboarding.quadrantGap?.alignment;
+    const largestGap = input.quadrantGap.largestGap ?? onboarding.quadrantGap?.largestGap;
+    if (alignment && largestGap) {
+      next.quadrantGap = { alignment, largestGap };
+      changed = true;
+    }
+  }
+  return changed ? { ...next, calendarByDate: state.calendarByDate } : undefined;
+}
+
+export function completedOnboarding(
+  state: StudyState, data: admin.firestore.DocumentData | undefined,
+): boolean {
+  if (state.onboardingSavedAt) return true;
+  // Schema 2/3 completed profiles predate onboardingSavedAt. New schema 4
+  // checkpoints must always wait for the final onboarding submission.
+  return Number(data?.['schemaVersion'] ?? 0) < 4 &&
+    !!state.onboarding && !state.onboardingDraft;
+}
+
 export function parseDemographics(value: unknown): Demographics {
   const raw = asRecord(value);
   const selected = (field: 'gender' | 'education',
@@ -1094,8 +1164,7 @@ export const studyAdminSkipStep = onCall({ region: REGION }, async (request) => 
         onboardingDraft: admin.firestore.FieldValue.delete() });
       return { ...state, onboarding, onboardingSavedAt: now, onboardingDraft: undefined };
     }
-    if (!state.onboarding || (!state.onboardingSavedAt &&
-      !state.onboarding.bestPossibleSelf.writeup)) {
+    if (!completedOnboarding(state, snap.data())) {
       throw new HttpsError('failed-precondition', 'Finish onboarding first.');
     }
     if (step === 'calendar') {
@@ -1370,42 +1439,10 @@ export const studySaveOnboardingProgress = onCall({ region: REGION }, async (req
     }
     const onboardingDraft = mergeOnboardingProgress(state, input, new Date().toISOString());
     validateOnboardingProgressStage(state, onboardingDraft);
-    let onboarding = state.onboarding;
-    let profileChanged = false;
-    if (onboarding) {
-      let next = { ...onboarding };
-      if (input.bestPossibleSelf?.writeup !== undefined ||
-        completeDomainMap(input.bestPossibleSelf?.domains)) {
-        next = { ...next, bestPossibleSelf: {
-          writeup: input.bestPossibleSelf?.writeup ?? onboarding.bestPossibleSelf.writeup,
-          domains: completeDomainMap(input.bestPossibleSelf?.domains)
-            ? input.bestPossibleSelf.domains : onboarding.bestPossibleSelf.domains,
-        } };
-        profileChanged = true;
-      }
-      if (input.currentSelf) {
-        const writeup = input.currentSelf.writeup ?? onboarding.currentSelf?.writeup ??
-          onboardingDraft.currentSelf?.writeup;
-        const domains = completeDomainMap(input.currentSelf.domains)
-          ? input.currentSelf.domains : onboarding.currentSelf?.domains;
-        if (writeup !== undefined && domains) {
-          next = { ...next, currentSelf: { writeup, domains } };
-          profileChanged = true;
-        }
-      }
-      if (input.quadrantGap) {
-        const alignment = input.quadrantGap.alignment ?? onboarding.quadrantGap?.alignment;
-        const largestGap = input.quadrantGap.largestGap ?? onboarding.quadrantGap?.largestGap;
-        if (alignment && largestGap) {
-          next = { ...next, quadrantGap: { alignment, largestGap } };
-          profileChanged = true;
-        }
-      }
-      if (profileChanged) onboarding = { ...next, calendarByDate: state.calendarByDate };
-    }
+    const onboarding = materializeOnboardingProgress(state, input, onboardingDraft);
     const patch = {
       onboardingDraft,
-      ...(onboarding && profileChanged ? { onboarding } : {}),
+      ...(onboarding ? { onboarding } : {}),
       ...analysisMetadata(snap.data()).patch,
       updatedAt: admin.firestore.FieldValue.serverTimestamp(),
     };
@@ -1522,7 +1559,7 @@ export const studySaveCalendarEvents = onCall({ region: REGION }, async (request
       throw new HttpsError('failed-precondition', 'Save a dated calendar day instead.');
     }
     rejectAdminPaidRun(request, state);
-    if (!state.onboarding) {
+    if (!completedOnboarding(state, snap.data())) {
       throw new HttpsError('failed-precondition', 'Finish onboarding first.');
     }
     if (Object.keys(state.sessions).length) {
@@ -1557,7 +1594,7 @@ export const studySaveCalendarDate = onCall({ region: REGION }, async (request) 
     const snap = await tx.get(ref);
     const state = await stateFromSnapshot(tx, uid, snap);
     rejectAdminPaidRun(request, state);
-    if (!state.onboarding) {
+    if (!completedOnboarding(state, snap.data())) {
       throw new HttpsError('failed-precondition', 'Finish onboarding first.');
     }
     const existing = state.calendarByDate[dateKey];
@@ -1598,7 +1635,7 @@ export const studySaveSession = onCall({ region: REGION }, async (request) => {
     if (sessionData['adminSkipped'] !== undefined || sessionData['preview'] === true) {
       throw new HttpsError('invalid-argument', 'Use the admin skip control to skip this activity.');
     }
-    if (!state.onboarding) {
+    if (!completedOnboarding(state, snap.data())) {
       throw new HttpsError('failed-precondition', 'Finish onboarding first.');
     }
     if (!state.calendarSkippedAt && !state.calendarEvents.length &&

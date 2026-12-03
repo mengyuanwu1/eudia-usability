@@ -174,7 +174,7 @@ function deriveStep(state: StudyState, isAdmin: boolean): MainStep {
   const details = state.participant?.demographics;
   const legacySessionStarted = Object.keys(state.sessions).length > 0;
   if (!isAdmin && !legacySessionStarted && (!details?.birthDate || !details.gender || !details.country || !details.education)) return { kind: 'details' };
-  if (!state.onboardingSavedAt && !state.onboarding?.bestPossibleSelf?.writeup) return { kind: 'onboarding' };
+  if (!state.onboardingSavedAt) return { kind: 'onboarding' };
   if (!availableCalendarDates(state).length && !state.calendarSkippedAt) return { kind: 'calendar' };
   const order = state.protocol?.sessionOrder ?? SESSION_ORDER;
   for (let index = 0; index < order.length; index += 1) {
@@ -1027,7 +1027,7 @@ export default function App() {
       }
     } catch (cause) {
       trackAi('categorize_current_self', 'error', startedAt);
-      setError(`Eudia could not organize your current-life writing automatically. You can fill the four areas yourself. ${errorText(cause)}`);
+      setError(`Your Current Realistic Self writing was saved. Eudia could not draft the four areas automatically. You can fill them yourself. ${errorText(cause)}`);
     } finally {
       setOnboardingStage('current_self_domains');
       setBusy(false);

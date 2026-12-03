@@ -4,7 +4,7 @@ const {
   ensureDocumentCapacity, mergeOnboardingProgress, parseBestPossibleSelfDraft,
   parseCalendarEvents, parseDemographics, parseOnboardingProgress,
   parseAdminSkipOnboarding, normalizeStoredProfile, normalizeStoredOnboardingDraft,
-  mergeSkippedOnboarding,
+  mergeSkippedOnboarding, materializeOnboardingProgress, completedOnboarding,
   validateOnboardingProgressStage,
 } = require('../lib/studyState.js');
 
@@ -46,6 +46,80 @@ test('each onboarding Continue stores its next stage and explicit empty notes', 
   assert.throws(() => validateOnboardingProgressStage({}, {
     ...current, stage: 'quadrant_gap',
   }), /Complete the four Current Realistic Self areas/);
+});
+
+test('Current Realistic Self Continue appears in onboarding before area notes or final submission', () => {
+  const emptyDomains = Object.fromEntries(Object.keys(domains).map((name) => [name, '']));
+  const input = parseOnboardingProgress({
+    stage: 'current_self_domains',
+    currentSelf: { writeup: '  My current life  ', domains: emptyDomains },
+  });
+  const draft = mergeOnboardingProgress({ onboardingDraft: {
+    stage: 'current_self',
+    bestPossibleSelf: { writeup: 'My future life', domains, updatedAt: 'prior' },
+  } }, input, 'now');
+  validateOnboardingProgressStage({}, draft);
+  const profile = materializeOnboardingProgress({ calendarByDate: {} }, input, draft);
+  assert.equal(profile.bestPossibleSelf.writeup, 'My future life');
+  assert.deepEqual(profile.bestPossibleSelf.domains, domains);
+  assert.equal(profile.currentSelf.writeup, 'My current life');
+  assert.deepEqual(profile.currentSelf.domains, emptyDomains);
+  assert.equal(completedOnboarding({ onboarding: profile }, { schemaVersion: 4 }), false);
+  assert.equal(completedOnboarding({ onboarding: profile,
+    onboardingSavedAt: '2026-12-02T00:00:00.000Z' }, { schemaVersion: 4 }), true);
+});
+
+test('Current Realistic Self rewrite saves explicit empty area notes and keeps calendar', () => {
+  const calendarByDate = { '2026-12-01': { events: [], savedAt: 'old' } };
+  const saved = {
+    bestPossibleSelf: { writeup: 'Future', domains },
+    currentSelf: { writeup: 'Earlier current writeup', domains },
+    calendarByDate,
+  };
+  const emptyDomains = Object.fromEntries(Object.keys(domains).map((name) => [name, '']));
+  const input = parseOnboardingProgress({ stage: 'current_self_domains',
+    currentSelf: { writeup: 'New current writeup', domains: emptyDomains } });
+  const draft = mergeOnboardingProgress({ onboarding: saved }, input, 'now');
+  const profile = materializeOnboardingProgress({ onboarding: saved, calendarByDate }, input, draft);
+  assert.equal(profile.currentSelf.writeup, 'New current writeup');
+  assert.deepEqual(profile.currentSelf.domains, emptyDomains);
+  assert.deepEqual(profile.calendarByDate, calendarByDate);
+  assert.equal(completedOnboarding({ onboarding: saved }, { schemaVersion: 3 }), true);
+});
+
+test('Current Realistic Self checkpoint keeps partially filled area notes', () => {
+  const partial = {
+    'Work & Learning': 'Current work is demanding',
+    'Leisure & Enjoyment': '', Relationships: '', 'Growth & Well-being': '',
+  };
+  const input = parseOnboardingProgress({ stage: 'current_self_domains',
+    currentSelf: { writeup: 'Current writing', domains: partial } });
+  const draft = mergeOnboardingProgress({ onboardingDraft: {
+    stage: 'current_self', bestPossibleSelf: {
+      writeup: 'Future', domains, updatedAt: 'prior',
+    },
+  } }, input, 'now');
+  const profile = materializeOnboardingProgress({ calendarByDate: {} }, input, draft);
+  assert.deepEqual(profile.currentSelf.domains, partial);
+  assert.equal(profile.currentSelf.writeup, 'Current writing');
+});
+
+test('Current Realistic Self rewrite clears old preview placeholder domains', () => {
+  const syntheticDomains = Object.fromEntries(Object.keys(domains).map((name) =>
+    [name, `Synthetic current situation for ${name}.`]));
+  const saved = {
+    bestPossibleSelf: { writeup: 'Future', domains },
+    currentSelf: { writeup: 'Synthetic current self response for preview testing.',
+      domains: syntheticDomains },
+  };
+  const blank = Object.fromEntries(Object.keys(domains).map((name) => [name, '']));
+  const input = parseOnboardingProgress({ stage: 'current_self_domains',
+    currentSelf: { writeup: 'Real current writing', domains: blank } });
+  const draft = mergeOnboardingProgress({ onboarding: saved }, input, 'now');
+  const profile = materializeOnboardingProgress({ onboarding: saved,
+    calendarByDate: {} }, input, draft);
+  assert.equal(profile.currentSelf.writeup, 'Real current writing');
+  assert.deepEqual(profile.currentSelf.domains, blank);
 });
 
 test('onboarding progress rejects invalid stages and unbounded or invalid fields', () => {
