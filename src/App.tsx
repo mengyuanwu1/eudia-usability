@@ -115,35 +115,11 @@ function comparisonOptionLabel(exercise: ExerciseKind, condition: 'baseline' | '
 }
 
 type OnboardingStage = 'intro' | 'imagery' | 'essay' | 'domains' | 'current_self' | 'current_self_domains' | 'quadrant_gap' | 'quadrant_actions';
-type AdminSessionPhase = 'during' | 'alignment' | 'now' | 'chat' | 'choose' | 'education' | 'prepare' | 'proposal' | 'doing' | 'checkin';
 const ADMIN_ONBOARDING_STAGES: Array<{ stage: OnboardingStage; label: string }> = [
-  { stage: 'intro', label: 'Welcome' },
-  { stage: 'imagery', label: 'Imagine' },
-  { stage: 'essay', label: 'Best self · write' },
-  { stage: 'domains', label: 'Best self · areas' },
-  { stage: 'current_self', label: 'Current self · write' },
-  { stage: 'current_self_domains', label: 'Current self · areas' },
-  { stage: 'quadrant_gap', label: 'Values map' },
-  { stage: 'quadrant_actions', label: 'Actions' },
+  { stage: 'essay', label: 'Best possible self' },
+  { stage: 'current_self', label: 'Current self' },
+  { stage: 'quadrant_actions', label: 'Action' },
 ];
-const ADMIN_SESSION_PHASES: Partial<Record<SessionKey, Array<{ phase: AdminSessionPhase; label: string }>>> = {
-  reflection_active: [
-    { phase: 'during', label: 'Rate events' }, { phase: 'alignment', label: 'Meaning' },
-    { phase: 'now', label: 'Rate again' }, { phase: 'chat', label: 'Conversation' },
-  ],
-  philosophy_active: [
-    { phase: 'choose', label: 'Choose' }, { phase: 'education', label: 'Learn' },
-    { phase: 'chat', label: 'Conversation' },
-  ],
-  challenge_baseline: [
-    { phase: 'prepare', label: 'Choose' }, { phase: 'doing', label: 'Five minutes' },
-    { phase: 'checkin', label: 'Outcome' },
-  ],
-  challenge_active: [
-    { phase: 'prepare', label: 'Describe' }, { phase: 'proposal', label: 'Suggestion' },
-    { phase: 'doing', label: 'Five minutes' }, { phase: 'checkin', label: 'Outcome' },
-  ],
-};
 type MainStep =
   | { kind: 'details' }
   | { kind: 'onboarding' }
@@ -153,8 +129,7 @@ type MainStep =
   | { kind: 'comparative' }
   | { kind: 'complete' };
 type ViewOverride = { step: MainStep; review: boolean; editing?: boolean; preview?: {
-  onboardingStage?: OnboardingStage; imageryReady?: boolean; calendarStage?: CalendarStage;
-  sessionPhase?: AdminSessionPhase; openedAt?: number;
+  onboardingStage?: OnboardingStage; calendarStage?: CalendarStage;
 } };
 type OnboardingDraft = {
   essay: string;
@@ -456,41 +431,6 @@ function adminSampleStudy(state: StudyState): { state: StudyState; day: string }
       ] },
     } } },
   };
-}
-
-function adminSampleSessionDraft(key: SessionKey, phase: AdminSessionPhase | undefined,
-  sample: ReturnType<typeof adminSampleStudy>, openedAt: number): Record<string, unknown> {
-  if (key === 'reflection_baseline') return { day: sample.day };
-  if (key === 'reflection_active') {
-    const events = calendarDates(sample.state)[sample.day]?.events ?? [];
-    const progressed = phase === 'alignment' || phase === 'now' || phase === 'chat';
-    const eventReflections = Object.fromEntries(events.map((event) => [event.id, {
-      ...(progressed ? { affectDuring: 4, arousalDuring: 3 } : {}),
-      ...(phase === 'now' || phase === 'chat' ? { alignment: 4 } : {}),
-      ...(phase === 'chat' ? { affectNow: 4, arousalNow: 3 } : {}),
-    }]));
-    return { day: sample.day, phase: phase ?? 'during', eventReflections,
-      ...(phase === 'chat' ? { messages: [{ role: 'assistant', content: 'Looking back at these moments, what feels meaningful to you?' }] } : {}),
-    };
-  }
-  if (key === 'philosophy_active') return {
-    phase: phase ?? 'choose',
-    ...(phase === 'education' || phase === 'chat' ? { philosopherId: getPhilosophers()[0]?.id ?? 'aristotle' } : {}),
-    ...(phase === 'chat' ? { messages: [{ role: 'assistant', content: 'What does a good choice look like in your situation?' }] } : {}),
-  };
-  if (key === 'challenge_baseline' || key === 'challenge_active') {
-    const action = 'Write the first sentence of a kind reply.';
-    const draft: Record<string, unknown> = {
-      goal: 'Respond with care', situation: 'I need to answer a difficult message.', action,
-      phase: phase ?? 'prepare', startedAt: openedAt - 120000, returnedAt: openedAt,
-    };
-    if (key === 'challenge_active' && phase !== 'prepare') draft.proposal = {
-      title: 'Begin with care', action, why: 'A small opening can help you move toward the way you want to respond.',
-      durationMinutes: 5,
-    } satisfies GeneratedChallenge;
-    return draft;
-  }
-  return {};
 }
 
 function selectedReflectionDate(state: StudyState, key: SessionKey, draft: Record<string, unknown>): string {
@@ -1924,7 +1864,7 @@ export default function App() {
     setCalendarEditSaved(false);
     setEditingSavedCalendar(false);
     setCalendarEditorOpen(false);
-    setViewOverride({ step: target, review: false, preview: { ...preview, openedAt: Date.now() } });
+    setViewOverride({ step: target, review: false, preview });
   };
   const goBack = () => {
     if (busy || audioBusy || !study) return;
@@ -2134,11 +2074,7 @@ export default function App() {
     const active = step.kind === target.kind &&
       (!('key' in target) || ('key' in step && step.key === target.key)) &&
       (target.kind !== 'onboarding' || visibleOnboardingStage === preview.onboardingStage) &&
-      (target.kind !== 'onboarding' || preview.onboardingStage !== 'imagery' ||
-        !!viewOverride?.preview?.imageryReady === !!preview.imageryReady) &&
-      (target.kind !== 'calendar' || visibleCalendarStage === preview.calendarStage) &&
-      (target.kind !== 'session' || preview.sessionPhase === (viewOverride?.preview?.sessionPhase ??
-        (typeof sessionDrafts[target.key]?.phase === 'string' ? sessionDrafts[target.key].phase : ADMIN_SESSION_PHASES[target.key]?.[0]?.phase)));
+      (target.kind !== 'calendar' || visibleCalendarStage === preview.calendarStage);
     return <button type="button" key={description} className={`path-chip${active ? ' active' : ''}`}
       aria-label={description} aria-current={active ? 'step' : undefined}
       disabled={busy || audioBusy} onClick={() => openAdminPreview(target, preview)}>{label}</button>;
@@ -2147,13 +2083,9 @@ export default function App() {
     <li className={step.kind === 'details' || step.kind === 'onboarding' || step.kind === 'calendar' ? 'current' : 'done'}>
       <span className="side-dot">{availableCalendarDates(study).length || study.calendarSkippedAt ? '✓' : '1'}</span>
       <span className="side-item-copy"><strong>Onboarding</strong><span className="path-chips">
-        {pathButton('Details', 'Participant details', { kind: 'details' })}
-        {ADMIN_ONBOARDING_STAGES.flatMap(({ stage, label }) => [
-          pathButton(label, `Onboarding: ${label}`, { kind: 'onboarding' }, { onboardingStage: stage }),
-          ...(stage === 'imagery' ? [pathButton('Imagine · ready', 'Onboarding: Imagine timer complete', { kind: 'onboarding' }, { onboardingStage: 'imagery', imageryReady: true })] : []),
-        ])}
-        {pathButton('Calendar setup', 'Calendar date and times', { kind: 'calendar' }, { calendarStage: 'setup' })}
-        {pathButton('Calendar day', 'Calendar day plan', { kind: 'calendar' }, { calendarStage: 'plan' })}
+        {ADMIN_ONBOARDING_STAGES.map(({ stage, label }) =>
+          pathButton(label, `Onboarding: ${label}`, { kind: 'onboarding' }, { onboardingStage: stage }))}
+        {pathButton('Calendar', 'Onboarding: Calendar', { kind: 'calendar' }, { calendarStage: 'plan' })}
       </span></span>
     </li>
     {exerciseOrder.map((exercise, index) => {
@@ -2162,18 +2094,9 @@ export default function App() {
       return <li key={exercise} className={done ? 'done' : currentGroup === index ? 'current' : ''}>
         <span className="side-dot">{done ? '✓' : index + 2}</span>
         <span className="side-item-copy"><strong>Eudaimonic Exercise {index + 1}</strong><span className="path-chips">
-          {keys.flatMap((key, versionIndex) => {
+          {keys.map((key, versionIndex) => {
             const session = { kind: 'session', key, index: sessionOrder.indexOf(key) } as const;
-            const survey = { kind: 'survey', key, index: sessionOrder.indexOf(key) } as const;
-            const phases = ADMIN_SESSION_PHASES[key] ?? [];
-            const version = `V${versionIndex + 1}`;
-            return [
-              pathButton(version, `Exercise ${index + 1} version ${versionIndex + 1}: ${SESSION_LABELS[key]}${phases.length ? ` · ${phases[0].label}` : ''}`, session,
-                phases.length ? { sessionPhase: phases[0].phase } : {}),
-              ...phases.slice(1).map(({ phase, label }) => pathButton(`${version} · ${label}`,
-                `Exercise ${index + 1} version ${versionIndex + 1}: ${label}`, session, { sessionPhase: phase })),
-              pathButton(`${version} check-in`, `Exercise ${index + 1} version ${versionIndex + 1} check-in`, survey),
-            ];
+            return pathButton(`V${versionIndex + 1}`, `Exercise ${index + 1} version ${versionIndex + 1}: ${SESSION_LABELS[key]}`, session);
           })}
         </span></span>
       </li>;
@@ -2214,7 +2137,7 @@ export default function App() {
           <main id="main" className="content-main" tabIndex={-1}>
             <div className="card main-card">
               {error && <div className="inline-error" role="alert">{error}</div>}
-              {adminPreview && <div className="admin-preview-note" role="status"><strong>Read-only admin preview</strong><p>Inspect this screen without changing saved progress. Later exercise stages use example responses and events.</p><button type="button" className="btn secondary small" onClick={() => setViewOverride(null)}>Return to current step</button></div>}
+              {adminPreview && <div className="admin-preview-note" role="status"><strong>Read-only admin preview</strong><p>Inspect this screen without changing saved progress. Calendar and reflection previews use example events.</p><button type="button" className="btn secondary small" onClick={() => setViewOverride(null)}>Return to current step</button></div>}
               {isReview && <SavedStepReview step={step} state={study} onEditBaseline={study.comparativeFeedback?.submittedAt || study.sessions.reflection_baseline?.skippedAt ? undefined : startEditingBaseline} baselineEditSaved={baselineEditSaved} />}
               <fieldset className="admin-preview-fields" disabled={adminPreview}>
               {!isReview && step.kind === 'details' && renderDetails()}
@@ -2223,7 +2146,7 @@ export default function App() {
               {!isReview && step.kind === 'session' && (<>
                 <p className="eyebrow">{sessionVersionLabel(step.key, sessionOrder)}</p>
                 {!adminPreview && step.key === 'reflection_active' && study.sessions.reflection_baseline?.completedAt && <button type="button" className="btn ghost small version-review-button" onClick={() => navigateToStep({ kind: 'session', key: 'reflection_baseline', index: sessionOrder.indexOf('reflection_baseline') })}>Review or edit Version {sessionVersion('reflection_baseline', sessionOrder).versionNumber}</button>}
-                <SessionContent key={`${step.key}:${adminPreview ? `preview:${viewOverride?.preview?.sessionPhase ?? 'start'}` : 'live'}`} sessionKey={step.key} state={adminPreview ? samplePreview!.state : study} draft={adminPreview ? adminSampleSessionDraft(step.key, viewOverride?.preview?.sessionPhase, samplePreview!, viewOverride?.preview?.openedAt ?? Date.now()) : sessionDrafts[step.key] ?? {}} update={(patch) => updateSessionDraft(step.key, patch)} busy={busy || adminPreview} preview={adminPreview} editingBaseline={editingBaseline} editingCalendar={editingSavedCalendar && calendarEditorOpen} calendarControls={!adminPreview && step.key === 'reflection_baseline' ? renderReflectionCalendarPicker() : undefined} reflectionRecovery={!adminPreview && step.key === 'reflection_active' ? renderActiveCalendarRecovery() : undefined} onConfirmReflection={async (checkpoint) => { if (!adminPreview) setStudy(await saveReflectionActiveDraft(checkpoint)); }} onComplete={(data) => completeSession(step.key, data)} />
+                <SessionContent key={`${step.key}:${adminPreview ? 'preview' : 'live'}`} sessionKey={step.key} state={adminPreview ? samplePreview!.state : study} draft={adminPreview ? (step.key === 'reflection_baseline' || step.key === 'reflection_active' ? { day: samplePreview!.day } : {}) : sessionDrafts[step.key] ?? {}} update={(patch) => updateSessionDraft(step.key, patch)} busy={busy || adminPreview} preview={adminPreview} editingBaseline={editingBaseline} editingCalendar={editingSavedCalendar && calendarEditorOpen} calendarControls={!adminPreview && step.key === 'reflection_baseline' ? renderReflectionCalendarPicker() : undefined} reflectionRecovery={!adminPreview && step.key === 'reflection_active' ? renderActiveCalendarRecovery() : undefined} onConfirmReflection={async (checkpoint) => { if (!adminPreview) setStudy(await saveReflectionActiveDraft(checkpoint)); }} onComplete={(data) => completeSession(step.key, data)} />
               </>)}
               {!isReview && step.kind === 'survey' && <SurveyScreen key={`${step.key}:${adminPreview ? 'preview' : 'live'}`} sessionKey={step.key} sessionOrder={sessionOrder} initial={adminPreview ? {} : surveyDrafts[step.key] ?? {}} busy={busy || adminPreview} onChange={(answers) => setSurveyDrafts((previous) => ({ ...previous, [step.key]: answers }))} onSubmit={(answers) => handleSurvey(step.key, answers)} />}
               {!isReview && step.kind === 'comparative' && <ComparativeFeedbackScreen order={exerciseOrder} sessionOrder={sessionOrder} draft={adminPreview ? emptyComparativeDraft() : comparativeDraft} busy={busy || adminPreview} onChange={setComparativeDraft} onSubmit={(data) => void commit(() => saveComparativeFeedback(data), () => trackSafe('comparative_feedback_submitted'))} />}
@@ -2282,7 +2205,7 @@ export default function App() {
 
   function renderOnboarding() {
     const savedProfile = adminPreview ? study?.onboarding : undefined;
-    const baseOnboarding = savedProfile ? {
+    const screenOnboarding = savedProfile ? {
       ...onboarding,
       essay: onboarding.essay || savedProfile.bestPossibleSelf.writeup,
       domains: Object.fromEntries(DOMAINS.map((domain) => [domain,
@@ -2295,10 +2218,6 @@ export default function App() {
         ])) as DomainSummaries,
       },
     } : onboarding;
-    const screenOnboarding = adminPreview && visibleOnboardingStage === 'imagery' ? {
-      ...baseOnboarding,
-      imageryEndsAt: viewOverride?.preview?.imageryReady ? (viewOverride.preview.openedAt ?? Date.now()) - 60000 : null,
-    } : baseOnboarding;
     const remaining = screenOnboarding.imageryEndsAt ? Math.max(0, Math.min(60, Math.ceil((screenOnboarding.imageryEndsAt - now) / 1000))) : 60;
     switch (visibleOnboardingStage) {
       case 'intro': return <>
