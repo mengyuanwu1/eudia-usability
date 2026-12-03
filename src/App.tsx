@@ -4,6 +4,7 @@ import { AuthGate, type AuthMode } from './AuthGate';
 import { COUNTRY_OPTIONS } from './countries';
 import { CurrentSelfWriteScreen, CurrentSelfDomainsScreen, QuadrantGapScreen, orderedByImportance, rankedDomains, type CurrentSelfDraft, type QuadrantGapDraft } from './OnboardingGap';
 import { OnboardingActionsScreen, orderedActions } from './OnboardingActions';
+import { CalendarDayGrid } from './CalendarDayGrid';
 import {
   DOMAINS,
   SESSION_ORDER,
@@ -314,7 +315,8 @@ function localDateKey(iso: string): string {
   return [date.getFullYear(), String(date.getMonth() + 1).padStart(2, '0'), String(date.getDate()).padStart(2, '0')].join('-');
 }
 
-type CalendarDateEntry = { events: CalendarEvent[]; savedAt: string };
+type CalendarDateEntry = { events: CalendarEvent[]; savedAt: string; wakeTime?: string; bedTime?: string };
+type CalendarTimes = { wakeTime: string; bedTime: string };
 
 function calendarDates(state: StudyState): Record<string, CalendarDateEntry> {
   const dated = state.onboarding?.calendarByDate ?? {};
@@ -842,12 +844,14 @@ export default function App() {
   });
   const [targetDay, setTargetDay] = useStoredState('eudia-study-target-day', yesterdayDateKey());
   const [calendarDrafts, setCalendarDrafts] = useStoredState<Record<string, CalendarEvent[]>>('eudia-study-calendar-drafts-v2', initialCalendarDrafts());
+  const [calendarTimeDrafts, setCalendarTimeDrafts] = useStoredState<Record<string, CalendarTimes>>('eudia-study-calendar-times-v1', {});
   const [calendarEditorOpen, setCalendarEditorOpen] = useState(false);
   const [sessionDrafts, setSessionDrafts] = useStoredState<DraftRecord>('eudia-study-session-drafts', {});
   const [surveyDrafts, setSurveyDrafts] = useStoredState<Record<string, Partial<SurveyAnswers>>>('eudia-study-survey-drafts', {});
   const [comparativeDraft, setComparativeDraft] = useStoredState<ComparativeDraft>('eudia-study-comparative-draft', emptyComparativeDraft());
   const [now, setNow] = useState(Date.now());
   const [eventTitle, setEventTitle] = useState('');
+  const eventTitleRef = useRef<HTMLInputElement>(null);
   const [eventStart, setEventStart] = useState('09:00');
   const [eventEnd, setEventEnd] = useState('10:00');
   const [eventNotes, setEventNotes] = useState('');
@@ -879,6 +883,7 @@ export default function App() {
         currentSelf: emptyCurrentSelf(), quadrantGap: emptyQuadrantGap() });
       setTargetDay(yesterdayDateKey());
       setCalendarDrafts({});
+      setCalendarTimeDrafts({});
       setSessionDrafts({});
       setSurveyDrafts({});
       setComparativeDraft(emptyComparativeDraft());
@@ -1126,6 +1131,19 @@ export default function App() {
     }).finally(() => setActionsSuggesting(false));
   };
   const calendarDay = targetDay;
+  const savedCalendarDay = study ? calendarDates(study)[calendarDay] : undefined;
+  const calendarTimes = calendarTimeDrafts[calendarDay] ?? {
+    wakeTime: savedCalendarDay?.wakeTime ?? '',
+    bedTime: savedCalendarDay?.bedTime ?? '',
+  };
+  const setCalendarTime = (field: keyof CalendarTimes, value: string) => {
+    setCalendarTimeDrafts((previous) => ({ ...previous, [calendarDay]: {
+      ...(previous[calendarDay] ?? {
+        wakeTime: savedCalendarDay?.wakeTime ?? '',
+        bedTime: savedCalendarDay?.bedTime ?? '',
+      }), [field]: value,
+    } }));
+  };
   const calendarDraft = calendarDrafts[calendarDay] ?? (study ? calendarDates(study)[calendarDay]?.events : undefined) ?? [];
   const setCalendarDraft = (value: CalendarEvent[] | ((prior: CalendarEvent[]) => CalendarEvent[])) => {
     setCalendarDrafts((previous) => {
@@ -1360,6 +1378,11 @@ export default function App() {
 
   const handleSaveCalendar = async () => {
     if (!study || busy || !calendarDraft.length) return;
+    const { wakeTime, bedTime } = calendarTimes;
+    if ((!wakeTime || !bedTime) && (!savedCalendarDay || wakeTime || bedTime)) {
+      setEventError('Enter both your wake time and bed time for this date.');
+      return;
+    }
     if (calendarDraft.length > MAX_EVENTS_PER_DATE) {
       setEventError(`You can save up to ${MAX_EVENTS_PER_DATE} events for one date.`);
       return;
@@ -1377,10 +1400,16 @@ export default function App() {
     setEventError('');
     try {
       const events = calendarDraft.map((event) => ({ ...event, dateKey: calendarDay }));
-      const next = await saveCalendarDate(calendarDay, events);
+      const next = await saveCalendarDate(calendarDay, events,
+        wakeTime && bedTime ? { wakeTime, bedTime } : undefined);
       setStudy(next);
       setViewOverride(null);
       setCalendarDrafts((previous) => {
+        const drafts = { ...previous };
+        delete drafts[calendarDay];
+        return drafts;
+      });
+      setCalendarTimeDrafts((previous) => {
         const drafts = { ...previous };
         delete drafts[calendarDay];
         return drafts;
@@ -1424,6 +1453,18 @@ export default function App() {
     setEventEnd(inputTime(event.end));
     setEventNotes(event.notes ?? '');
     setEventError('');
+    requestAnimationFrame(() => eventTitleRef.current?.focus());
+  };
+
+  const selectEventRange = (start: string, end: string) => {
+    if (busy || calendarDraft.length >= MAX_EVENTS_PER_DATE) return;
+    setEditingEventId(null);
+    setEventTitle('');
+    setEventNotes('');
+    setEventStart(start);
+    setEventEnd(end);
+    setEventError('');
+    requestAnimationFrame(() => eventTitleRef.current?.focus());
   };
 
   const handleSurvey = (key: SessionKey, answers: SurveyAnswers) => {
@@ -1814,13 +1855,20 @@ export default function App() {
       {inline ? <h3>Add a calendar date</h3> : <><p className="eyebrow">Onboarding · calendar</p><h2>Choose a day to reflect on.</h2><p className="lead">Choose a date and add at least one event. You can use this date in either reflection, or add another date later.</p><EudiaMessage><p>A meal, a conversation, work, a quiet moment—anything that felt part of your day can go here.</p></EudiaMessage></>}
       <label className="field calendar-date-field"><span className="field-label">Date</span><input className="text-input" type="date" value={calendarDay} max={todayDateKey()} onInput={(event) => changeCalendarDay(event.currentTarget.value)} onChange={(event) => changeCalendarDay(event.target.value)} /></label>
       {chooseNewDate ? <p className="body-copy">This date is already saved. Select it above to reflect on it, or choose a different date here.</p> : <>
-      {calendarDraft.length > 0 && <div className="event-list" style={{ marginBottom: 25 }}>{calendarDraft.map((event) => <div className="event-card" key={event.id}><span className="event-icon" aria-hidden="true">▦</span><span className="event-info"><strong>{event.title}</strong><span>{clockTime(event.start)}–{clockTime(event.end)}</span></span><button className="btn ghost small" aria-label={`Edit ${event.title}`} onClick={() => editEvent(event)}>Edit</button><button className="event-remove" aria-label={`Remove ${event.title}`} onClick={() => setCalendarDraft((previous) => previous.filter((item) => item.id !== event.id))}>×</button></div>)}</div>}
-      <div className="panel"><h3>{editingEventId ? 'Edit event' : 'Add an event'}</h3><p className="body-copy" style={{ marginTop: 0 }}>Only a title and time are needed. {calendarDraft.length} of {MAX_EVENTS_PER_DATE} events added.</p>
+      <div className="calendar-sleep-times two-cols">
+        <label className="field"><span className="field-label">When did you wake up?</span><input className="text-input" type="time" value={calendarTimes.wakeTime} onChange={(event) => setCalendarTime('wakeTime', event.target.value)} /></label>
+        <label className="field"><span className="field-label">When did you go to bed?</span><input className="text-input" type="time" value={calendarTimes.bedTime} onChange={(event) => setCalendarTime('bedTime', event.target.value)} /></label>
+      </div>
+      <p className="calendar-time-hint">If you went to bed after midnight, enter that time here.</p>
+      <CalendarDayGrid dateKey={calendarDay} events={calendarDraft} wakeTime={calendarTimes.wakeTime}
+        bedTime={calendarTimes.bedTime} disabled={busy || calendarDraft.length >= MAX_EVENTS_PER_DATE}
+        onSelectRange={selectEventRange} onEdit={editEvent} />
+      <div className="panel" id="event-editor"><h3>{editingEventId ? 'Edit event' : 'Event details'}</h3><p className="body-copy" style={{ marginTop: 0 }}>Drag on the calendar to set a time, then name the event. {calendarDraft.length} of {MAX_EVENTS_PER_DATE} events added.</p>
         {!editingEventId && calendarDraft.length >= MAX_EVENTS_PER_DATE && <p className="calendar-limit-note">This date has {MAX_EVENTS_PER_DATE} events. Save it now, or remove an event to add another.</p>}
-        <label className="field"><span className="field-label">What happened?</span><input className="text-input" value={eventTitle} onChange={(event) => setEventTitle(event.target.value)} placeholder="For example, lunch with a friend" /></label>
+        <label className="field"><span className="field-label">What happened?</span><input ref={eventTitleRef} className="text-input" value={eventTitle} onChange={(event) => setEventTitle(event.target.value)} placeholder="For example, lunch with a friend" /></label>
         <div className="two-cols"><label className="field"><span className="field-label">Start</span><input className="text-input" type="time" value={eventStart} onChange={(event) => setEventStart(event.target.value)} /></label><label className="field"><span className="field-label">End</span><input className="text-input" type="time" value={eventEnd} onChange={(event) => setEventEnd(event.target.value)} /></label></div>
         <label className="field"><span className="field-label">Notes <span className="muted small">Optional</span></span><input className="text-input" value={eventNotes} onChange={(event) => setEventNotes(event.target.value)} placeholder="Anything you want to remember" /></label>
-        {eventError && <p className="field-error" role="alert">{eventError}</p>}<button className="btn secondary small" disabled={!editingEventId && calendarDraft.length >= MAX_EVENTS_PER_DATE} onClick={addEvent}>{editingEventId ? 'Save changes' : 'Add event'}</button>{editingEventId && <button className="btn ghost small" onClick={() => { setEditingEventId(null); setEventTitle(''); setEventNotes(''); }}>Cancel</button>}
+        {eventError && <p className="field-error" role="alert">{eventError}</p>}<button className="btn secondary small" disabled={!editingEventId && calendarDraft.length >= MAX_EVENTS_PER_DATE} onClick={addEvent}>{editingEventId ? 'Save changes' : 'Add event'}</button>{editingEventId && <><button className="btn ghost small" onClick={() => { setEditingEventId(null); setEventTitle(''); setEventNotes(''); }}>Cancel</button><button className="btn ghost small" onClick={() => { setCalendarDraft((previous) => previous.filter((item) => item.id !== editingEventId)); setEditingEventId(null); setEventTitle(''); setEventNotes(''); }}>Remove event</button></>}
       </div>
       <div className="actions"><button className="btn" disabled={!calendarDraft.length || !calendarDay || busy} onClick={() => void handleSaveCalendar()}>{busy ? 'Saving…' : inline ? 'Save date and use it' : 'Save date and continue'}</button><button type="button" className="btn ghost" disabled={busy} onClick={() => inline ? setCalendarEditorOpen(false) : goBack()}>Back</button></div>
       </>}

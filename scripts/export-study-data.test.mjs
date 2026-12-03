@@ -91,6 +91,24 @@ test('default paid export is joinable and contains only metadata and ratings', (
   }
 });
 
+test('dated calendar export includes wake and bed times without event text', () => {
+  const day = { events: [{ id: 'private-event', title: 'PRIVATE EVENT' }],
+    savedAt: '2026-11-27T02:00:00Z', wakeTime: '07:30', bedTime: '00:15' };
+  const current = { ...paid, schemaVersion: 5, onboarding: {
+    ...paid.onboarding, calendarByDate: { '2026-11-26': day },
+  } };
+  const projected = projectRun(runPath, current, events);
+  assert.equal(projected.calendarDays[0].wake_time, '07:30');
+  assert.equal(projected.calendarDays[0].bed_time, '00:15');
+  assert.equal(projected.calendarDays[0].bed_after_midnight, 1);
+  assert.equal(JSON.stringify(projected).includes('PRIVATE EVENT'), false);
+  const invalid = projectRun(runPath, { ...current, onboarding: { ...current.onboarding,
+    calendarByDate: { '2026-11-26': { ...day, wakeTime: '=HYPERLINK()' } },
+  } }, events);
+  assert.equal(invalid.calendarDays[0].wake_time, '');
+  assert.equal(invalid.calendarDays[0].bed_after_midnight, '');
+});
+
 test('schema 3 exports age at study start without exposing birth date', () => {
   const current = { ...paid, schemaVersion: 3, analysisSchemaVersion: 3,
     participant: { ...paid.participant, demographics: {

@@ -189,6 +189,9 @@ h3 { font: 800 18px/1.25 Manrope,sans-serif; letter-spacing: -.025em; color: #23
 .event-radio { width: 20px; height: 20px; border: 2px solid #a9cacc; border-radius: 50%; flex: none; margin-left: 3px; }
 .event-pick input:checked + .event-card .event-radio { border: 6px solid #228e89; background: #fff; }
 .calendar-date-field { max-width: 320px; }
+.calendar-sleep-times { margin: 18px 0 0; max-width: 650px; }
+.calendar-sleep-times .field { margin-bottom: 0; }
+.calendar-time-hint { margin: 7px 0 0; color: #688387; font-size: 13px; }
 .reflection-calendar-panel { margin: 0 0 27px; padding: 17px 19px; border: 1px solid #c7e4e3; border-radius: 13px; background: #f1faf9; }
 .reflection-calendar-panel > .field { max-width: 350px; margin-bottom: 13px; }
 .reflection-calendar-panel > .btn { min-height: 39px; }

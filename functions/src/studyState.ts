@@ -118,6 +118,8 @@ interface CalendarEvent {
 interface CalendarDay {
   events: CalendarEvent[];
   savedAt: string;
+  wakeTime?: string;
+  bedTime?: string;
 }
 
 interface SurveyAnswers {
@@ -1203,6 +1205,25 @@ export function parseCalendarEvents(value: unknown, selectedDateKey?: string): C
   });
 }
 
+/** Local clock times remain attached to the selected calendar date. A bedtime
+ * earlier than the wake time is understood as after midnight. */
+export function parseCalendarTiming(value: unknown): { wakeTime: string; bedTime: string } | undefined {
+  const raw = asRecord(value);
+  const hasWake = raw['wakeTime'] !== undefined;
+  const hasBed = raw['bedTime'] !== undefined;
+  if (!hasWake && !hasBed) return undefined;
+  if (hasWake !== hasBed) {
+    throw new HttpsError('invalid-argument', 'Enter both wake and bed times.');
+  }
+  const wakeTime = cleanText(raw['wakeTime'], 5, 'Wake time');
+  const bedTime = cleanText(raw['bedTime'], 5, 'Bed time');
+  const clock = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
+  if (!clock.test(wakeTime) || !clock.test(bedTime)) {
+    throw new HttpsError('invalid-argument', 'Enter valid local wake and bed times.');
+  }
+  return { wakeTime, bedTime };
+}
+
 function parseSessionKey(value: unknown): SessionKey {
   if (typeof value !== 'string' || !SESSION_ORDER.includes(value as SessionKey)) {
     throw new HttpsError('invalid-argument', 'Unknown study session.');
@@ -1835,6 +1856,7 @@ export const studySaveCalendarDate = onCall({ region: REGION }, async (request) 
     throw new HttpsError('invalid-argument', 'Choose a valid calendar date.');
   }
   const events = parseCalendarEvents(raw['events'], dateKey);
+  const timing = parseCalendarTiming(raw);
   if (!events.length) {
     throw new HttpsError('invalid-argument', 'Add at least one calendar event.');
   }
@@ -1847,7 +1869,10 @@ export const studySaveCalendarDate = onCall({ region: REGION }, async (request) 
       throw new HttpsError('failed-precondition', 'Finish onboarding first.');
     }
     const existing = state.calendarByDate[dateKey];
-    if (existing && JSON.stringify(existing.events) === JSON.stringify(events)) return state;
+    const dayTiming = timing ?? (existing?.wakeTime && existing?.bedTime
+      ? { wakeTime: existing.wakeTime, bedTime: existing.bedTime } : undefined);
+    if (existing && JSON.stringify(existing.events) === JSON.stringify(events) &&
+      existing.wakeTime === dayTiming?.wakeTime && existing.bedTime === dayTiming?.bedTime) return state;
     if (existing && reflectionUsesDate(state.sessions as Record<string, unknown>, dateKey)) {
       throw new HttpsError('failed-precondition',
         'This calendar day is locked because a reflection used it.');
@@ -1855,7 +1880,7 @@ export const studySaveCalendarDate = onCall({ region: REGION }, async (request) 
     if (!existing && Object.keys(state.calendarByDate).length >= MAX_CALENDAR_DAYS) {
       throw new HttpsError('resource-exhausted', 'Calendar day limit reached.');
     }
-    const day: CalendarDay = { events, savedAt: new Date().toISOString() };
+    const day: CalendarDay = { events, savedAt: new Date().toISOString(), ...dayTiming };
     const calendarByDate = { ...state.calendarByDate, [dateKey]: day };
     const onboarding = { ...state.onboarding, calendarByDate };
     const next = { ...state, onboarding, calendarByDate };

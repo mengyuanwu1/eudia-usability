@@ -99,6 +99,8 @@ export interface CalendarEvent {
 export interface CalendarDay {
   events: CalendarEvent[];
   savedAt: string;
+  wakeTime?: string;
+  bedTime?: string;
 }
 
 export interface Demographics {
@@ -1018,22 +1020,29 @@ export async function saveCalendarEvents(events: CalendarEvent[]): Promise<Study
   return cleanState(await callStudy<StudyState>('studySaveCalendarEvents', { events }));
 }
 
-export async function saveCalendarDate(dateKey: string, events: CalendarEvent[]): Promise<StudyState> {
+export async function saveCalendarDate(
+  dateKey: string, events: CalendarEvent[], timing?: { wakeTime: string; bedTime: string },
+): Promise<StudyState> {
   if (backendMode === 'demo') {
     const state = demoState();
     if (!state.onboarding) throw new Error('Finish onboarding first.');
+    const existing = state.onboarding.calendarByDate?.[dateKey];
     return saveDemoState({
       ...state,
       onboarding: {
         ...state.onboarding,
         calendarByDate: {
           ...state.onboarding.calendarByDate,
-          [dateKey]: { events, savedAt: new Date().toISOString() },
+          [dateKey]: { events, savedAt: new Date().toISOString(),
+            ...(timing ?? (existing?.wakeTime && existing?.bedTime
+              ? { wakeTime: existing.wakeTime, bedTime: existing.bedTime } : {})),
+          },
         },
       },
     });
   }
-  return cleanState(await callStudy<StudyState>('studySaveCalendarDate', { dateKey, events }));
+  return cleanState(await callStudy<StudyState>('studySaveCalendarDate',
+    { dateKey, events, ...(timing ?? {}) }));
 }
 
 export async function saveSession(key: SessionKey, data: unknown): Promise<StudyState> {

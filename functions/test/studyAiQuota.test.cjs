@@ -166,6 +166,8 @@ test('gap suggestions include bounded semantic guidance for every area', () => {
     gap: `Current action toward ${domain} is unclear.`,
   }]));
   assert.deepEqual(parseSuggestedInsights(insights), insights);
+  assert.deepEqual(parseSuggestedInsights(Object.fromEntries(Object.keys(insights).map((domain) =>
+    [domain, insights[domain].gap]))), insights);
   assert.throws(() => parseSuggestedInsights({ ...insights,
     Relationships: { gap: '' },
   }), /Invalid suggested insights/);

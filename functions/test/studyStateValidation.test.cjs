@@ -2,7 +2,7 @@ const assert = require('node:assert/strict');
 const test = require('node:test');
 const {
   ensureDocumentCapacity, mergeOnboardingProgress, parseBestPossibleSelfDraft,
-  parseCalendarEvents, parseDemographics, parseOnboardingProgress,
+  parseCalendarEvents, parseCalendarTiming, parseDemographics, parseOnboardingProgress,
   parseAdminSkipOnboarding, normalizeStoredProfile, normalizeStoredOnboardingDraft,
   mergeSkippedOnboarding, materializeOnboardingProgress, completedOnboarding,
   validateOnboardingProgressStage, parseGapInsights, parseImportanceOrder,
@@ -377,6 +377,15 @@ test('dated calendar events carry the selected local date despite UTC rollover',
   assert.throws(() => parseCalendarEvents([{
     ...events[0], dateKey: undefined,
   }], '2026-11-30'), /must belong to 2026-11-30/);
+});
+
+test('calendar sleep times are paired local clock values, including after midnight', () => {
+  assert.deepEqual(parseCalendarTiming({ wakeTime: '07:15', bedTime: '00:45' }),
+    { wakeTime: '07:15', bedTime: '00:45' });
+  assert.equal(parseCalendarTiming({}), undefined);
+  assert.throws(() => parseCalendarTiming({ wakeTime: '07:15' }), /both wake and bed/);
+  assert.throws(() => parseCalendarTiming({ wakeTime: '24:00', bedTime: '22:00' }), /valid local/);
+  assert.throws(() => parseCalendarTiming({ wakeTime: '07:15', bedTime: '10:99' }), /valid local/);
 });
 
 test('demographics require an adult birth date and a selected ISO country', () => {

@@ -77,7 +77,7 @@ const SESSION_COLUMNS = [
 ];
 const CALENDAR_DAY_COLUMNS = [
   'analysis_run_id', 'calendar_date', 'date_source', 'event_count',
-  'saved_at',
+  'wake_time', 'bed_time', 'bed_after_midnight', 'saved_at',
 ];
 const EVENT_COLUMNS = [
   'analysis_run_id', 'protocol_version', 'event_id', 'name', 'recorded_at',
@@ -274,6 +274,11 @@ function calendarDate(value) {
     ? value : '';
 }
 
+function localClockTime(value) {
+  return typeof value === 'string' && /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(value)
+    ? value : '';
+}
+
 function isAdminCalendarEvent(value) {
   const event = object(value);
   return event.adminSkipped === true || String(event.id ?? '').startsWith('preview-admin-');
@@ -288,11 +293,16 @@ function calendarDayRows(analysisRunId, data) {
     if (!validDate) return [];
     const entry = object(value);
     const events = Array.isArray(entry.events) ? entry.events : [];
+    const wakeTime = localClockTime(entry.wakeTime);
+    const bedTime = localClockTime(entry.bedTime);
     return [{
       analysis_run_id: analysisRunId,
       calendar_date: validDate,
       date_source: 'saved_date',
       event_count: events.length,
+      wake_time: wakeTime,
+      bed_time: bedTime,
+      bed_after_midnight: wakeTime && bedTime ? Number(bedTime < wakeTime) : '',
       saved_at: iso(entry.savedAt),
       admin_skipped: events.some(isAdminCalendarEvent),
     }];
@@ -316,6 +326,9 @@ function calendarDayRows(analysisRunId, data) {
     date_source: reflectionDay ? 'legacy_reflection_day' :
       utcDate ? 'legacy_event_utc' : 'legacy_unknown',
     event_count: legacy.length,
+    wake_time: '',
+    bed_time: '',
+    bed_after_midnight: '',
     saved_at: iso(data.calendarSavedAt),
     admin_skipped: legacy.some(isAdminCalendarEvent),
   }];
