@@ -1,31 +1,29 @@
 .calendar-grid-section { margin: 20px 0 24px; border: 1px solid #c9e1e1; border-radius: 16px; overflow: hidden; background: #fff; }
 .calendar-grid-heading { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 17px 18px; background: #f2faf9; border-bottom: 1px solid #d6e9e8; }
-.calendar-grid-heading h3 { margin: 0 0 4px; }
-.calendar-grid-heading p { margin: 0; font-size: 13px; color: #618084; line-height: 1.4; }
+.calendar-grid-heading h2 { margin: 0; padding: 7px 13px; border-radius: 999px; background: #ddf3f0; color: #21595a; font-size: 15px; white-space: nowrap; }
 .calendar-scroll-controls { display: flex; gap: 6px; flex: none; }
 .calendar-scroll-controls .btn { padding: 6px 10px; min-height: 34px; }
 .calendar-grid-scroll { display: grid; grid-template-columns: 67px minmax(0,1fr); max-height: 510px; overflow: auto; overscroll-behavior: contain; scrollbar-color: #9fcac8 #f0f7f7; }
-.calendar-hour-gutter, .calendar-day-canvas { position: relative; height: 2112px; }
+.calendar-hour-gutter, .calendar-day-canvas { position: relative; }
 .calendar-hour-gutter { background: #f9fcfc; border-right: 1px solid #d7e8e9; }
-.calendar-hour-gutter span { position: absolute; right: 10px; transform: translateY(-50%); font-size: 11px; color: #67888a; white-space: nowrap; }
-.calendar-hour-gutter span:first-child { transform: none; }
+.calendar-hour-gutter span { position: absolute; right: 7px; transform: translateY(-50%); font-size: 10px; color: #67888a; white-space: nowrap; text-align: right; }
+.calendar-hour-gutter span.is-first { transform: none; }
+.calendar-hour-gutter small { display: block; font-size: 9px; font-weight: 700; color: #50827f; }
 .calendar-day-canvas { cursor: crosshair; outline: none; touch-action: none; user-select: none; background: repeating-linear-gradient(to bottom, #fff 0, #fff 21px, #ecf3f3 21px, #ecf3f3 22px); }
 .calendar-day-canvas:focus-visible { box-shadow: inset 0 0 0 3px #19a29a; }
 .calendar-hour-rule { position: absolute; left: 0; right: 0; height: 1px; background: #c4dadb; pointer-events: none; }
-.calendar-time-marker { position: absolute; left: 0; right: 0; z-index: 2; border-top: 2px dashed #328d8b; pointer-events: none; }
-.calendar-time-marker span { position: absolute; right: 5px; top: -19px; padding: 2px 6px; border-radius: 6px; background: #dff3f1; color: #1b6664; font-size: 10px; font-weight: 700; }
-.calendar-time-marker.is-bed { border-color: #7a70ae; }
-.calendar-time-marker.is-bed span { background: #f0eef9; color: #584c90; }
 .calendar-selection { position: absolute; left: 2px; right: 2px; z-index: 3; border: 2px solid #139e99; border-radius: 7px; background: rgba(70, 196, 187, .22); pointer-events: none; }
 .calendar-event-block { position: absolute; z-index: 4; display: flex; flex-direction: column; gap: 1px; overflow: hidden; padding: 4px 7px; border: 1px solid #66b7b2; border-left: 4px solid #178f8b; border-radius: 6px; color: #164f50; background: #def4f1; text-align: left; cursor: pointer; font-size: 11px; line-height: 1.25; }
 .calendar-event-block:hover, .calendar-event-block:focus-visible { background: #c8eee9; border-color: #198f89; outline: 2px solid #129e9a; outline-offset: 1px; }
+.calendar-event-block.is-fixed { border-color: #b5b0d4; border-left-color: #786ba6; background: #f0eef8; color: #514577; cursor: default; }
+.calendar-event-block.is-fixed:hover { border-color: #b5b0d4; background: #f0eef8; outline: none; }
 .calendar-event-block strong { font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .calendar-event-block span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.calendar-next-day-bed { margin: 0; padding: 10px 17px; border-top: 1px solid #e0e9ef; background: #f7f5fc; color: #584c90; font-size: 12px; font-weight: 700; }
 @media (max-width: 620px) {
-  .calendar-grid-heading { align-items: flex-start; flex-direction: column; padding: 14px; }
-  .calendar-scroll-controls { width: 100%; }
-  .calendar-scroll-controls .btn { flex: 1; }
+  .calendar-grid-heading { gap: 8px; padding: 10px; }
+  .calendar-grid-heading h2 { padding: 7px 10px; font-size: 13px; }
+  .calendar-scroll-controls { gap: 2px; }
+  .calendar-scroll-controls .btn { padding: 5px 7px; font-size: 11px; }
   .calendar-grid-scroll { grid-template-columns: 55px minmax(0,1fr); max-height: 450px; }
-  .calendar-hour-gutter span { right: 5px; font-size: 10px; }
+  .calendar-hour-gutter span { right: 4px; font-size: 9px; }
 }

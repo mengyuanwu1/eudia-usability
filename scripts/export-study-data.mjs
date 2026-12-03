@@ -55,7 +55,8 @@ const RUN_COLUMNS = [
   'started_at', 'completed_at', 'created_at', 'updated_at',
   'onboarding_saved_at', 'calendar_saved_at',
   'onboarding_present', 'calendar_day_count', 'calendar_dates',
-  'calendar_event_count', 'sessions_completed',
+  'calendar_event_count', 'calendar_participant_event_count',
+  'calendar_system_event_count', 'sessions_completed',
   'surveys_submitted', 'event_count', 'comparative_feedback_submitted',
   'current_self_present', 'quadrant_gap_present',
   'alignment_work_learning', 'alignment_leisure_enjoyment',
@@ -77,6 +78,7 @@ const SESSION_COLUMNS = [
 ];
 const CALENDAR_DAY_COLUMNS = [
   'analysis_run_id', 'calendar_date', 'date_source', 'event_count',
+  'participant_event_count', 'system_event_count',
   'wake_time', 'bed_time', 'bed_after_midnight', 'saved_at',
 ];
 const EVENT_COLUMNS = [
@@ -284,6 +286,11 @@ function isAdminCalendarEvent(value) {
   return event.adminSkipped === true || String(event.id ?? '').startsWith('preview-admin-');
 }
 
+function isSystemCalendarEvent(value) {
+  const id = String(object(value).id ?? '');
+  return id.startsWith('system-wake:') || id.startsWith('system-sleep:');
+}
+
 function calendarDayRows(analysisRunId, data) {
   const onboarding = object(data.onboarding);
   const nested = object(onboarding.calendarByDate);
@@ -300,9 +307,11 @@ function calendarDayRows(analysisRunId, data) {
       calendar_date: validDate,
       date_source: 'saved_date',
       event_count: events.length,
+      participant_event_count: events.filter((event) => !isSystemCalendarEvent(event)).length,
+      system_event_count: events.filter(isSystemCalendarEvent).length,
       wake_time: wakeTime,
       bed_time: bedTime,
-      bed_after_midnight: wakeTime && bedTime ? Number(bedTime < wakeTime) : '',
+      bed_after_midnight: wakeTime && bedTime ? Number(bedTime <= wakeTime) : '',
       saved_at: iso(entry.savedAt),
       admin_skipped: events.some(isAdminCalendarEvent),
     }];
@@ -326,6 +335,8 @@ function calendarDayRows(analysisRunId, data) {
     date_source: reflectionDay ? 'legacy_reflection_day' :
       utcDate ? 'legacy_event_utc' : 'legacy_unknown',
     event_count: legacy.length,
+    participant_event_count: legacy.filter((event) => !isSystemCalendarEvent(event)).length,
+    system_event_count: legacy.filter(isSystemCalendarEvent).length,
     wake_time: '',
     bed_time: '',
     bed_after_midnight: '',
@@ -487,6 +498,8 @@ export function projectRun(runPath, rawData, eventDocs = [], options = {}) {
     calendar_day_count: calendarDays.length,
     calendar_dates: calendarDays.map((row) => row.calendar_date).filter(Boolean).join('|'),
     calendar_event_count: calendarDays.reduce((sum, row) => sum + row.event_count, 0),
+    calendar_participant_event_count: calendarDays.reduce((sum, row) => sum + row.participant_event_count, 0),
+    calendar_system_event_count: calendarDays.reduce((sum, row) => sum + row.system_event_count, 0),
     sessions_completed: sessions.length,
     surveys_submitted: sessions.filter((row) => row.survey_submitted_at).length,
     event_count: events.length,

@@ -91,8 +91,12 @@ test('default paid export is joinable and contains only metadata and ratings', (
   }
 });
 
-test('dated calendar export includes wake and bed times without event text', () => {
-  const day = { events: [{ id: 'private-event', title: 'PRIVATE EVENT' }],
+test('dated calendar export separates automatic sleep markers from participant events', () => {
+  const day = { events: [
+    { id: 'system-wake:2026-11-26', title: 'Wake up' },
+    { id: 'private-event', title: 'PRIVATE EVENT' },
+    { id: 'system-sleep:2026-11-26', title: 'Sleep' },
+  ],
     savedAt: '2026-11-27T02:00:00Z', wakeTime: '07:30', bedTime: '00:15' };
   const current = { ...paid, schemaVersion: 5, onboarding: {
     ...paid.onboarding, calendarByDate: { '2026-11-26': day },
@@ -101,6 +105,11 @@ test('dated calendar export includes wake and bed times without event text', () 
   assert.equal(projected.calendarDays[0].wake_time, '07:30');
   assert.equal(projected.calendarDays[0].bed_time, '00:15');
   assert.equal(projected.calendarDays[0].bed_after_midnight, 1);
+  assert.equal(projected.calendarDays[0].event_count, 3);
+  assert.equal(projected.calendarDays[0].participant_event_count, 1);
+  assert.equal(projected.calendarDays[0].system_event_count, 2);
+  assert.equal(projected.run.calendar_participant_event_count, 1);
+  assert.equal(projected.run.calendar_system_event_count, 2);
   assert.equal(JSON.stringify(projected).includes('PRIVATE EVENT'), false);
   const invalid = projectRun(runPath, { ...current, onboarding: { ...current.onboarding,
     calendarByDate: { '2026-11-26': { ...day, wakeTime: '=HYPERLINK()' } },

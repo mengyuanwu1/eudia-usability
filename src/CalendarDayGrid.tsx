@@ -4,7 +4,7 @@ import './CalendarDayGrid.css';
 
 const SLOT_MINUTES = 15;
 const SLOT_HEIGHT = 22;
-const SLOT_COUNT = 24 * 60 / SLOT_MINUTES;
+const MINUTES_PER_DAY = 24 * 60;
 
 function minutesFromTime(time: string | undefined): number | null {
   if (!time || !/^\d{2}:\d{2}$/.test(time)) return null;
@@ -13,28 +13,41 @@ function minutesFromTime(time: string | undefined): number | null {
 }
 
 function timeFromMinutes(minutes: number): string {
-  return `${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`;
+  const withinDay = ((minutes % MINUTES_PER_DAY) + MINUTES_PER_DAY) % MINUTES_PER_DAY;
+  return `${String(Math.floor(withinDay / 60)).padStart(2, '0')}:${String(withinDay % 60).padStart(2, '0')}`;
 }
 
-function labelForMinutes(minutes: number): string {
-  const hour = Math.floor(minutes / 60);
-  const minute = String(minutes % 60).padStart(2, '0');
+function clockLabel(minutes: number): string {
+  const withinDay = ((minutes % MINUTES_PER_DAY) + MINUTES_PER_DAY) % MINUTES_PER_DAY;
+  const hour = Math.floor(withinDay / 60);
+  const minute = String(withinDay % 60).padStart(2, '0');
   return `${hour % 12 || 12}:${minute} ${hour < 12 ? 'AM' : 'PM'}`;
 }
 
-function eventMinutes(iso: string): number {
+function labelForMinutes(minutes: number): string {
+  const dayOffset = Math.floor(minutes / MINUTES_PER_DAY);
+  const dayLabel = dayOffset < 0 ? ' · previous day' : dayOffset > 0 ? ' · next day' : '';
+  return `${clockLabel(minutes)}${dayLabel}`;
+}
+
+/** Calendar position in wall-clock minutes relative to the selected local date.
+ * Using local date components avoids shifting the grid on daylight-saving days. */
+function eventMinutes(iso: string, dateKey: string): number {
   const date = new Date(iso);
-  return date.getHours() * 60 + date.getMinutes();
+  const [year, month, day] = dateKey.split('-').map(Number);
+  const selectedDay = Date.UTC(year, month - 1, day) / 86400000;
+  const eventDay = Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) / 86400000;
+  return (eventDay - selectedDay) * MINUTES_PER_DAY + date.getHours() * 60 + date.getMinutes();
 }
 
 type Placement = { event: CalendarEvent; top: number; height: number; left: number; width: number };
 
-function placeEvents(events: CalendarEvent[]): Placement[] {
+function placeEvents(events: CalendarEvent[], dateKey: string, windowStart: number, windowEnd: number): Placement[] {
   const visible = events.map((event) => ({ event,
-    start: Math.max(0, Math.min(1439, eventMinutes(event.start))),
-    end: Math.max(1, Math.min(1440, eventMinutes(event.start) +
-      (Date.parse(event.end) - Date.parse(event.start)) / 60000)),
-  })).sort((a, b) => a.start - b.start || a.end - b.end);
+    start: Math.max(windowStart, eventMinutes(event.start, dateKey)),
+    end: Math.min(windowEnd, eventMinutes(event.end, dateKey)),
+  })).filter((item) => item.end > item.start)
+    .sort((a, b) => a.start - b.start || a.end - b.end);
   const groups: typeof visible[] = [];
   for (const item of visible) {
     let group = groups[groups.length - 1];
@@ -54,7 +67,7 @@ function placeEvents(events: CalendarEvent[]): Placement[] {
     });
     const columns = laneEnds.length;
     return assigned.map((item) => ({ event: item.event,
-      top: item.start / SLOT_MINUTES * SLOT_HEIGHT,
+      top: (item.start - windowStart) / SLOT_MINUTES * SLOT_HEIGHT,
       height: Math.max(SLOT_HEIGHT, (item.end - item.start) / SLOT_MINUTES * SLOT_HEIGHT),
       left: item.lane / columns * 100,
       width: 100 / columns,
@@ -68,35 +81,45 @@ export function CalendarDayGrid({ dateKey, events, wakeTime, bedTime, disabled, 
   wakeTime?: string;
   bedTime?: string;
   disabled?: boolean;
-  onSelectRange: (start: string, end: string) => void;
+  onSelectRange: (start: string, end: string, startDayOffset: number, endDayOffset: number) => void;
   onEdit: (event: CalendarEvent) => void;
 }) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const selectionRef = useRef<{ pointerId: number; start: number; end: number } | null>(null);
   const [selection, setSelection] = useState<{ start: number; end: number } | null>(null);
-  const [keyboardSlot, setKeyboardSlot] = useState(36);
+  const [keyboardSlot, setKeyboardSlot] = useState(4);
   const wake = minutesFromTime(wakeTime);
   const bed = minutesFromTime(bedTime);
-  const bedIsNextDay = wake !== null && bed !== null && bed < wake;
-  const placements = placeEvents(events);
+  const windowStart = wake !== null && bed !== null
+    ? Math.floor((wake - 60) / SLOT_MINUTES) * SLOT_MINUTES : 0;
+  const bedMinute = wake !== null && bed !== null && bed <= wake ? bed + MINUTES_PER_DAY : bed;
+  const windowEnd = wake !== null && bedMinute !== null
+    ? Math.ceil((bedMinute + 60) / SLOT_MINUTES) * SLOT_MINUTES : MINUTES_PER_DAY;
+  const slotCount = Math.max(1, (windowEnd - windowStart) / SLOT_MINUTES);
+  const canvasHeight = slotCount * SLOT_HEIGHT;
+  const hourTicks = [windowStart];
+  for (let hour = Math.ceil((windowStart + 1) / 60) * 60; hour < windowEnd; hour += 60) hourTicks.push(hour);
+  const placements = placeEvents(events, dateKey, windowStart, windowEnd);
 
   useEffect(() => {
-    const initial = Math.max(0, Math.min(SLOT_COUNT - 1,
-      Math.floor(((wake ?? 8 * 60) - 60) / SLOT_MINUTES)));
+    const initial = Math.max(0, Math.min(slotCount - 1,
+      Math.floor(((wake ?? 8 * 60) - windowStart) / SLOT_MINUTES)));
     setKeyboardSlot(initial);
-    if (scrollRef.current) scrollRef.current.scrollTop = initial * SLOT_HEIGHT;
-  }, [dateKey]);
+    if (scrollRef.current) scrollRef.current.scrollTop = 0;
+  }, [dateKey, wake, bed, windowStart, slotCount]);
 
   const slotAt = (event: PointerEvent<HTMLDivElement>) => {
     const rect = event.currentTarget.getBoundingClientRect();
-    return Math.max(0, Math.min(SLOT_COUNT - 1,
+    return Math.max(0, Math.min(slotCount - 1,
       Math.floor((event.clientY - rect.top) / SLOT_HEIGHT)));
   };
   const finish = (start: number, end: number) => {
     const first = Math.min(start, end);
     const last = Math.max(start, end);
-    onSelectRange(timeFromMinutes(first * SLOT_MINUTES),
-      timeFromMinutes(Math.min(1439, (last + 1) * SLOT_MINUTES)));
+    const startMinute = windowStart + first * SLOT_MINUTES;
+    const endMinute = windowStart + (last + 1) * SLOT_MINUTES;
+    onSelectRange(timeFromMinutes(startMinute), timeFromMinutes(endMinute),
+      Math.floor(startMinute / MINUTES_PER_DAY), Math.floor(endMinute / MINUTES_PER_DAY));
   };
   const pointerDown = (event: PointerEvent<HTMLDivElement>) => {
     if (disabled || event.button !== 0) return;
@@ -123,30 +146,30 @@ export function CalendarDayGrid({ dateKey, events, wakeTime, bedTime, disabled, 
     if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
     finish(current.start, end);
   };
-  const marker = (minutes: number, label: string, kind: string) =>
-    <div className={`calendar-time-marker ${kind}`} style={{ top: `${minutes / SLOT_MINUTES * SLOT_HEIGHT}px` }} aria-hidden="true"><span>{label}</span></div>;
-
   return <section className="calendar-grid-section" aria-label={`Day schedule for ${dateKey}`}>
     <div className="calendar-grid-heading">
-      <div><h3>Plan your day</h3><p>Drag on the day to add a timed event. Select an event to edit it.</p></div>
+      <h2>Plan your day</h2>
       <div className="calendar-scroll-controls">
         <button type="button" className="btn ghost small" onClick={() => scrollRef.current?.scrollBy({ top: -352, behavior: 'smooth' })}>Earlier</button>
         <button type="button" className="btn ghost small" onClick={() => scrollRef.current?.scrollBy({ top: 352, behavior: 'smooth' })}>Later</button>
       </div>
     </div>
     <div className="calendar-grid-scroll" ref={scrollRef}>
-      <div className="calendar-hour-gutter" aria-hidden="true">
-        {Array.from({ length: 24 }, (_, hour) => <span key={hour} style={{ top: `${hour * 4 * SLOT_HEIGHT}px` }}>{labelForMinutes(hour * 60)}</span>)}
+      <div className="calendar-hour-gutter" style={{ height: canvasHeight }} aria-hidden="true">
+        {hourTicks.map((minute, index) => <span key={minute} className={index === 0 ? 'is-first' : ''}
+          style={{ top: `${(minute - windowStart) / SLOT_MINUTES * SLOT_HEIGHT}px` }}>{clockLabel(minute)}
+          {minute < 0 && <small>previous day</small>}{minute >= MINUTES_PER_DAY && <small>next day</small>}
+        </span>)}
       </div>
-      <div className="calendar-day-canvas" role="group" tabIndex={disabled ? -1 : 0}
-        aria-label={`Day schedule. Drag to add an event. Use up and down arrow keys to choose a time, then press Enter. Selected time ${labelForMinutes(keyboardSlot * SLOT_MINUTES)}.`}
+      <div className="calendar-day-canvas" style={{ height: canvasHeight }} role="group" tabIndex={disabled ? -1 : 0}
+        aria-label={`Day schedule from ${labelForMinutes(windowStart)} to ${labelForMinutes(windowEnd)}. Drag to add an event. Use up and down arrow keys to choose a time, then press Enter. Selected time ${labelForMinutes(windowStart + keyboardSlot * SLOT_MINUTES)}.`}
         onPointerDown={pointerDown} onPointerMove={pointerMove} onPointerUp={pointerUp}
         onPointerCancel={() => { selectionRef.current = null; setSelection(null); }}
         onKeyDown={(event) => {
           if (disabled || event.target !== event.currentTarget) return;
           if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
             event.preventDefault();
-            const next = Math.max(0, Math.min(SLOT_COUNT - 1, keyboardSlot + (event.key === 'ArrowDown' ? 1 : -1)));
+            const next = Math.max(0, Math.min(slotCount - 1, keyboardSlot + (event.key === 'ArrowDown' ? 1 : -1)));
             setKeyboardSlot(next);
             const desired = next * SLOT_HEIGHT;
             const container = scrollRef.current;
@@ -154,27 +177,31 @@ export function CalendarDayGrid({ dateKey, events, wakeTime, bedTime, disabled, 
               container.scrollTop = Math.max(0, desired - container.clientHeight / 2);
             }
           } else if (event.key === 'Enter' || event.key === ' ') {
-            event.preventDefault(); finish(keyboardSlot, Math.min(SLOT_COUNT - 1, keyboardSlot + 1));
+            event.preventDefault(); finish(keyboardSlot, Math.min(slotCount - 1, keyboardSlot + 1));
           }
         }}>
-        {Array.from({ length: 24 }, (_, hour) => <div key={hour} className="calendar-hour-rule" style={{ top: `${hour * 4 * SLOT_HEIGHT}px` }} />)}
-        {wake !== null && marker(wake, 'Wake', 'is-wake')}
-        {bed !== null && !bedIsNextDay && marker(bed, 'Bed', 'is-bed')}
+        {hourTicks.map((minute) => <div key={minute} className="calendar-hour-rule" style={{ top: `${(minute - windowStart) / SLOT_MINUTES * SLOT_HEIGHT}px` }} />)}
         {selection && <div className="calendar-selection" style={{
           top: `${Math.min(selection.start, selection.end) * SLOT_HEIGHT}px`,
           height: `${(Math.abs(selection.start - selection.end) + 1) * SLOT_HEIGHT}px`,
         }} aria-hidden="true" />}
-        {placements.map(({ event, top, height, left, width }) => <button key={event.id} type="button"
-          className="calendar-event-block" onPointerDown={(input) => input.stopPropagation()}
-          onClick={(input) => { input.stopPropagation(); onEdit(event); }}
-          style={{ top: `${top}px`, height: `${height}px`, left: `calc(${left}% + 3px)`,
-            width: `calc(${width}% - 6px)` } as CSSProperties}
-          title={`${event.title}, ${labelForMinutes(eventMinutes(event.start))} to ${labelForMinutes(eventMinutes(event.end))}`}
-          aria-label={`Edit ${event.title}, ${labelForMinutes(eventMinutes(event.start))} to ${labelForMinutes(eventMinutes(event.end))}`}>
-          <strong>{event.title}</strong><span>{labelForMinutes(eventMinutes(event.start))}–{labelForMinutes(eventMinutes(event.end))}</span>
-        </button>)}
+        {placements.map(({ event, top, height, left, width }) => {
+          const fixed = event.id === `system-wake:${dateKey}` || event.id === `system-sleep:${dateKey}`;
+          const startLabel = labelForMinutes(eventMinutes(event.start, dateKey));
+          const endLabel = labelForMinutes(eventMinutes(event.end, dateKey));
+          const style = { top: `${top}px`, height: `${height}px`, left: `calc(${left}% + 3px)`,
+            width: `calc(${width}% - 6px)` } as CSSProperties;
+          const contents = <><strong>{event.title}</strong><span>{clockLabel(eventMinutes(event.start, dateKey))}–{clockLabel(eventMinutes(event.end, dateKey))}</span></>;
+          return fixed ? <div key={event.id} className="calendar-event-block is-fixed" role="note"
+            onPointerDown={(input) => input.stopPropagation()} style={style}
+            title={`${event.title}, ${startLabel} to ${endLabel}`} aria-label={`${event.title}, ${startLabel} to ${endLabel}`}>{contents}</div>
+            : <button key={event.id} type="button" className="calendar-event-block"
+              onPointerDown={(input) => input.stopPropagation()}
+              onClick={(input) => { input.stopPropagation(); onEdit(event); }} style={style}
+              title={`${event.title}, ${startLabel} to ${endLabel}`}
+              aria-label={`Edit ${event.title}, ${startLabel} to ${endLabel}`}>{contents}</button>;
+        })}
       </div>
     </div>
-    {bedIsNextDay && <p className="calendar-next-day-bed">Bedtime: {labelForMinutes(bed!)} the next day</p>}
   </section>;
 }

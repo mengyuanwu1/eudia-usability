@@ -1206,7 +1206,7 @@ export function parseCalendarEvents(value: unknown, selectedDateKey?: string): C
 }
 
 /** Local clock times remain attached to the selected calendar date. A bedtime
- * earlier than the wake time is understood as after midnight. */
+ * at or earlier than the wake time is understood as after midnight. */
 export function parseCalendarTiming(value: unknown): { wakeTime: string; bedTime: string } | undefined {
   const raw = asRecord(value);
   const hasWake = raw['wakeTime'] !== undefined;
