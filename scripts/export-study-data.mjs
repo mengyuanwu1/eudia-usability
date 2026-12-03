@@ -63,6 +63,8 @@ const RUN_COLUMNS = [
   'suggested_alignment_relationships', 'suggested_alignment_growth_well_being',
   'importance_rank_work_learning', 'importance_rank_leisure_enjoyment',
   'importance_rank_relationships', 'importance_rank_growth_well_being',
+  'gap_edited_work_learning', 'gap_edited_leisure_enjoyment',
+  'gap_edited_relationships', 'gap_edited_growth_well_being',
 ];
 const SESSION_COLUMNS = [
   'analysis_run_id', 'protocol_version', 'session_key', 'intervention',
@@ -143,6 +145,25 @@ function rating(value) {
 
 function alignmentRating(value) {
   return Number.isInteger(value) && value >= 1 && value <= 5 ? value : '';
+}
+
+function hasEditedGap(editedGaps, domain) {
+  return Object.hasOwn(editedGaps, domain) && typeof editedGaps[domain] === 'string';
+}
+
+function quadrantGapTextByDomain(gap) {
+  const editedGaps = object(gap.editedGaps);
+  const insights = object(gap.insights);
+  return Object.fromEntries(GAP_DOMAINS.map((domain) => {
+    const original = object(insights[domain]).gap;
+    const aiDraftGap = typeof original === 'string' ? original : '';
+    const participantEdited = hasEditedGap(editedGaps, domain);
+    return [domain, {
+      ai_draft_gap: aiDraftGap,
+      final_gap: participantEdited ? editedGaps[domain] : aiDraftGap,
+      participant_edited: participantEdited,
+    }];
+  }));
 }
 
 function importanceRanks(value) {
@@ -361,6 +382,7 @@ export function projectRun(runPath, rawData, eventDocs = [], options = {}) {
   const gap = object(object(data.onboarding).quadrantGap);
   const alignment = object(gap.alignment);
   const suggestedAlignment = object(gap.suggestedAlignment);
+  const editedGaps = object(gap.editedGaps);
   const importance = importanceRanks(gap.importanceOrder);
   const startedAt = iso(data.startedAt || data.createdAt);
   const participantAgeYears = ageYearsAtStart(demographics.birthDate, startedAt);
@@ -412,6 +434,10 @@ export function projectRun(runPath, rawData, eventDocs = [], options = {}) {
     importance_rank_leisure_enjoyment: importance['Leisure & Enjoyment'] ?? '',
     importance_rank_relationships: importance.Relationships ?? '',
     importance_rank_growth_well_being: importance['Growth & Well-being'] ?? '',
+    gap_edited_work_learning: hasEditedGap(editedGaps, 'Work & Learning'),
+    gap_edited_leisure_enjoyment: hasEditedGap(editedGaps, 'Leisure & Enjoyment'),
+    gap_edited_relationships: hasEditedGap(editedGaps, 'Relationships'),
+    gap_edited_growth_well_being: hasEditedGap(editedGaps, 'Growth & Well-being'),
   };
   const choices = object(rawFeedback.preferredConditionByExercise);
   const fallbackChoices = object(feedback.preferredConditionByExercise);
@@ -434,6 +460,7 @@ export function projectRun(runPath, rawData, eventDocs = [], options = {}) {
     protocol_id: run.protocol_id,
     protocol_version: run.protocol_version,
     onboarding: withoutLegacyAdminFlags(canonicalOnboarding(data.onboarding)),
+    quadrant_gap_text_by_domain: quadrantGapTextByDomain(gap),
     calendar_by_date: withoutLegacyAdminFlags(responseCalendarByDate),
     calendar_events: withoutLegacyAdminFlags(data.calendarEvents ?? []),
     sessions: withoutLegacyAdminFlags(data.sessions ?? {}),

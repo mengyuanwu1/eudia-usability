@@ -11,7 +11,8 @@ export type QuadrantGapDraft = {
   alignment: Record<Domain, number>;
   largestGap: string;
   suggestedAlignment?: Record<Domain, number>;
-  insights?: Partial<Record<Domain, { gap: string; actionDirection: string }>>;
+  insights?: Partial<Record<Domain, { gap: string; actionDirection?: string }>>;
+  editedGaps?: Partial<Record<Domain, string>>;
   importanceOrder?: Domain[];
 };
 
@@ -93,13 +94,12 @@ export function CurrentSelfDomainsScreen({ value, onChange, busy, onBack, onNext
   </>;
 }
 
-export function QuadrantGapScreen({ value, onChange, busy, onBack, onNext, suggesting = false, suggestionError, onRefreshSuggestions, refreshing = false }: SharedProps & {
+export function QuadrantGapScreen({ value, onChange, busy, onBack, onNext, suggesting = false, suggestionError, onRefreshSuggestions }: SharedProps & {
   value: QuadrantGapDraft;
   onChange: (value: QuadrantGapDraft) => void;
   suggesting?: boolean;
   suggestionError?: string;
   onRefreshSuggestions?: () => void;
-  refreshing?: boolean;
 }) {
   const [draggingDomain, setDraggingDomain] = useState<Domain | null>(null);
   const [dropTarget, setDropTarget] = useState<Domain | null>(null);
@@ -132,19 +132,14 @@ export function QuadrantGapScreen({ value, onChange, busy, onBack, onNext, sugge
     setDraggingDomain(null);
     setDropTarget(null);
   };
+  const changeGap = (domain: Domain, gap: string) => {
+    onChange({ ...value, editedGaps: { ...value.editedGaps, [domain]: gap } });
+  };
   return <>
     <p className="eyebrow">Onboarding · ACT values bullseye</p>
     <h2>See the space between now and your best possible self.</h2>
-    <p className="lead">Eudia compares your current actions with the direction you described. Adjust any alignment rating to fit your experience, then order the areas by importance to you.</p>
-    {onRefreshSuggestions && <div className="gap-refresh">
-      <button type="button" className="gap-refresh-button" disabled={busy || suggesting || refreshing}
-        onClick={onRefreshSuggestions} aria-describedby="gap-refresh-note">
-        {refreshing || suggesting ? 'Updating Eudia’s suggestions…' : 'Update Eudia’s suggestions'}
-      </button>
-      <span id="gap-refresh-note">This replaces the four draft ratings and explanations. Your importance order stays.</span>
-    </div>}
-    {suggesting && <p className="gap-suggestion-status" role="status">Eudia is comparing your two reflections and suggesting ratings…</p>}
-    {suggestionError && <p className="gap-suggestion-error" role="alert">Eudia could not suggest ratings automatically. You can set each rating yourself. {suggestionError}</p>}
+    {suggesting && <p className="gap-suggestion-status" role="status">Eudia is preparing your values map…</p>}
+    {suggestionError && <p className="gap-suggestion-error" role="alert">Eudia could not prepare the values map. You can fill it yourself. {suggestionError}{onRefreshSuggestions && <button type="button" className="gap-retry-button" disabled={busy || suggesting} onClick={onRefreshSuggestions}>Try again</button>}</p>}
     <div className="gap-panel">
       <div className="gap-bullseye-wrap">
         <svg className="gap-bullseye" viewBox="0 0 240 240" role="img" aria-label={`Values bullseye. Closer to the center means closer to your chosen direction. ${summary}`}>
@@ -222,16 +217,19 @@ export function QuadrantGapScreen({ value, onChange, busy, onBack, onNext, sugge
             </label>)}
           </div>
           <div className="gap-scale-ends"><span>Far away</span><span>Very close</span></div>
-          {isRating(value.suggestedAlignment?.[domain]) &&
-            <p className="gap-suggested-rating">Eudia suggested {value.suggestedAlignment?.[domain]}/5</p>}
           </fieldset>
-          {value.insights?.[domain]?.gap || value.insights?.[domain]?.actionDirection ?
-            <div className="gap-insights">
-              <p className="gap-insights-heading">Eudia's draft interpretation</p>
-              {value.insights[domain]?.gap && <p><strong>Possible gap</strong><span>{value.insights[domain]?.gap}</span></p>}
-              {value.insights[domain]?.actionDirection && <p><strong>Actions that may help</strong><span>{value.insights[domain]?.actionDirection}</span></p>}
-            </div> :
-            <p className="gap-insights-placeholder">{suggesting ? 'Eudia is drafting a gap and action direction…' : 'No suggested gap or action direction is available yet.'}</p>}
+          <details className="gap-details">
+            <summary>
+              <strong>Most important gap in this area</strong>
+              <span className="gap-details-preview">{value.editedGaps?.[domain] ?? value.insights?.[domain]?.gap ?? (suggesting ? 'Preparing a draft…' : 'Add your own description')}</span>
+            </summary>
+            <label className="gap-details-edit">
+              <span className="sr-only">Most important gap in {domain}</span>
+              <textarea className="textarea" value={value.editedGaps?.[domain] ?? value.insights?.[domain]?.gap ?? ''}
+                onChange={(event) => changeGap(domain, event.target.value)} disabled={busy}
+                placeholder={`What is the most important gap in ${domain.toLowerCase()}?`} maxLength={500} />
+            </label>
+          </details>
         </div>)}
         </div>
         <p className="sr-only" role="status" aria-live="polite">{moveAnnouncement}</p>

@@ -19,9 +19,10 @@ export type Domain = (typeof DOMAINS)[number];
 export type DomainSummaries = Record<Domain, string>;
 export interface QuadrantGapInsight {
   gap: string;
-  actionDirection: string;
+  actionDirection?: string;
 }
 export type QuadrantGapInsights = Record<Domain, QuadrantGapInsight>;
+export type EditedGaps = Partial<Record<Domain, string>>;
 export interface QuadrantGapSuggestion {
   alignment: Record<Domain, number>;
   insights: QuadrantGapInsights;
@@ -48,7 +49,7 @@ export interface ParticipantProfile {
   currentSelf?: { writeup: string; domains: DomainSummaries };
   quadrantGap?: { alignment: Record<Domain, number>; largestGap: string;
     suggestedAlignment?: Record<Domain, number>;
-    insights?: QuadrantGapInsights; importanceOrder?: Domain[] };
+    insights?: QuadrantGapInsights; editedGaps?: EditedGaps; importanceOrder?: Domain[] };
   calendarByDate?: Record<string, CalendarDay>;
 }
 
@@ -68,7 +69,7 @@ export interface OnboardingProgressInput {
   currentSelf?: { writeup?: string; domains?: DomainSummaries };
   quadrantGap?: { alignment?: Record<Domain, number>; largestGap?: string;
     suggestedAlignment?: Record<Domain, number>;
-    insights?: QuadrantGapInsights; importanceOrder?: Domain[] };
+    insights?: QuadrantGapInsights; editedGaps?: EditedGaps; importanceOrder?: Domain[] };
 }
 
 export interface OnboardingProgressDraft {
@@ -77,7 +78,8 @@ export interface OnboardingProgressDraft {
   currentSelf?: { writeup?: string; domains?: DomainSummaries; updatedAt?: string };
   quadrantGap?: { alignment?: Record<Domain, number>; largestGap?: string;
     suggestedAlignment?: Record<Domain, number>;
-    insights?: QuadrantGapInsights; importanceOrder?: Domain[]; updatedAt?: string };
+    insights?: QuadrantGapInsights; editedGaps?: EditedGaps;
+    importanceOrder?: Domain[]; updatedAt?: string };
   updatedAt?: string;
 }
 
@@ -416,15 +418,24 @@ function gapInsights(value: unknown): QuadrantGapInsights | undefined {
   const fields = record(value);
   if (DOMAINS.some((domain) => {
     const item = record(fields[domain]);
-    return !textField(item.gap).trim() || !textField(item.actionDirection).trim();
+    return !textField(item.gap).trim();
   })) return undefined;
   return Object.fromEntries(DOMAINS.map((domain) => {
     const item = record(fields[domain]);
     return [domain, {
       gap: textField(item.gap),
-      actionDirection: textField(item.actionDirection),
+      ...(typeof item.actionDirection === 'string'
+        ? { actionDirection: item.actionDirection } : {}),
     }];
   })) as QuadrantGapInsights;
+}
+
+function editedGaps(value: unknown): EditedGaps | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
+  const fields = record(value);
+  return Object.fromEntries(DOMAINS.filter((domain) =>
+    typeof fields[domain] === 'string' && (fields[domain] as string).length <= 500)
+    .map((domain) => [domain, fields[domain]])) as EditedGaps;
 }
 
 function completeAlignment(value: unknown): Record<Domain, number> | undefined {
@@ -448,6 +459,7 @@ function normalizeProfile(value: unknown): ParticipantProfile | undefined {
   const currentSelf = record(raw.currentSelf);
   const gap = record(raw.quadrantGap);
   const insights = gapInsights(gap.insights);
+  const overrides = editedGaps(gap.editedGaps);
   const order = importanceOrder(gap.importanceOrder);
   const suggestedAlignment = completeAlignment(gap.suggestedAlignment);
   return {
@@ -464,6 +476,7 @@ function normalizeProfile(value: unknown): ParticipantProfile | undefined {
       largestGap: textField(gap.largestGap),
       ...(suggestedAlignment ? { suggestedAlignment } : {}),
       ...(insights ? { insights } : {}),
+      ...(overrides ? { editedGaps: overrides } : {}),
       ...(order ? { importanceOrder: order } : {}),
     } } : {}),
     calendarByDate: savedCalendarDays(raw.calendarByDate),
@@ -477,6 +490,7 @@ function normalizeProgressDraft(value: unknown): OnboardingProgressDraft | undef
   const currentSelf = record(raw.currentSelf);
   const gap = record(raw.quadrantGap);
   const insights = gapInsights(gap.insights);
+  const overrides = editedGaps(gap.editedGaps);
   const order = importanceOrder(gap.importanceOrder);
   const suggestedAlignment = completeAlignment(gap.suggestedAlignment);
   return {
@@ -497,6 +511,7 @@ function normalizeProgressDraft(value: unknown): OnboardingProgressDraft | undef
       ...(gap.largestGap ? { largestGap: textField(gap.largestGap) } : {}),
       ...(suggestedAlignment ? { suggestedAlignment } : {}),
       ...(insights ? { insights } : {}),
+      ...(overrides ? { editedGaps: overrides } : {}),
       ...(order ? { importanceOrder: order } : {}),
       ...(gap.updatedAt ? { updatedAt: textField(gap.updatedAt) } : {}),
     } } : {}),
@@ -856,6 +871,7 @@ export async function saveOnboardingProgress(data: OnboardingProgressInput): Pro
         largestGap: data.quadrantGap.largestGap || state.onboarding.quadrantGap.largestGap,
         suggestedAlignment: data.quadrantGap.suggestedAlignment ?? state.onboarding.quadrantGap.suggestedAlignment,
         insights: data.quadrantGap.insights ?? state.onboarding.quadrantGap.insights,
+        editedGaps: data.quadrantGap.editedGaps ?? state.onboarding.quadrantGap.editedGaps,
         importanceOrder: data.quadrantGap.importanceOrder ?? state.onboarding.quadrantGap.importanceOrder,
       }
       : state.onboarding?.quadrantGap;
@@ -888,7 +904,7 @@ export interface AdminSkipInput {
     currentSelf?: { writeup?: string; domains?: DomainSummaries };
     quadrantGap?: { alignment?: Partial<Record<Domain, number>>; largestGap?: string;
       suggestedAlignment?: Record<Domain, number>;
-      insights?: QuadrantGapInsights; importanceOrder?: Domain[] };
+      insights?: QuadrantGapInsights; editedGaps?: EditedGaps; importanceOrder?: Domain[] };
   };
 }
 
@@ -922,6 +938,7 @@ export async function adminSkipStep(input: AdminSkipInput): Promise<StudyState> 
               (savedGapIsSynthetic ? '' : savedGap?.largestGap ?? ''),
             suggestedAlignment: input.onboarding?.quadrantGap?.suggestedAlignment ?? savedGap?.suggestedAlignment,
             insights: input.onboarding?.quadrantGap?.insights ?? savedGap?.insights,
+            editedGaps: input.onboarding?.quadrantGap?.editedGaps ?? savedGap?.editedGaps,
             importanceOrder: input.onboarding?.quadrantGap?.importanceOrder ?? savedGap?.importanceOrder,
           },
           calendarByDate: state.onboarding?.calendarByDate ?? {},
@@ -1104,9 +1121,6 @@ export async function suggestQuadrantGap(): Promise<QuadrantGapSuggestion> {
         gap: desired && present
           ? `Current: ${present.slice(0, 130)} Future direction: ${desired.slice(0, 130)}`
           : 'Your reflections do not yet give enough detail to describe this gap.',
-        actionDirection: desired
-          ? `Consider one repeatable action toward this direction: ${desired.slice(0, 120)}`
-          : 'Clarify what matters in this area before choosing an action.',
       }];
     })) as QuadrantGapInsights;
     return { alignment, insights };
@@ -1117,8 +1131,7 @@ export async function suggestQuadrantGap(): Promise<QuadrantGapSuggestion> {
     throw new Error('Eudia could not estimate the four areas. Please choose a rating for each one.');
   }
   const insights = gapInsights(result.insights);
-  if (!insights || DOMAINS.some((domain) => insights[domain].gap.length > 500 ||
-    insights[domain].actionDirection.length > 500)) {
+  if (!insights || DOMAINS.some((domain) => insights[domain].gap.length > 500)) {
     throw new Error('Eudia could not explain the four suggested gaps. Please try again.');
   }
   return { alignment: result.alignment, insights };

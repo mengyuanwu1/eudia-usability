@@ -123,11 +123,11 @@ function emptyQuadrantGap(): QuadrantGapDraft {
 }
 
 function completeGapInsights(value?: Partial<QuadrantGapInsights>): QuadrantGapInsights | undefined {
-  if (!value || DOMAINS.some((domain) => !value[domain]?.gap?.trim() ||
-    !value[domain]?.actionDirection?.trim())) return undefined;
+  if (!value || DOMAINS.some((domain) => !value[domain]?.gap?.trim())) return undefined;
   return Object.fromEntries(DOMAINS.map((domain) => [domain, {
     gap: value[domain]!.gap.trim(),
-    actionDirection: value[domain]!.actionDirection.trim(),
+    ...(value[domain]!.actionDirection?.trim()
+      ? { actionDirection: value[domain]!.actionDirection!.trim() } : {}),
   }])) as QuadrantGapInsights;
 }
 
@@ -863,6 +863,8 @@ export default function App() {
               savedProgress.quadrantGap?.suggestedAlignment ?? savedProfile?.quadrantGap?.suggestedAlignment,
             insights: completeGapInsights(previous.quadrantGap?.insights) ??
               savedProgress.quadrantGap?.insights ?? savedProfile?.quadrantGap?.insights,
+            editedGaps: previous.quadrantGap?.editedGaps ??
+              savedProgress.quadrantGap?.editedGaps ?? savedProfile?.quadrantGap?.editedGaps,
             importanceOrder: previous.quadrantGap?.importanceOrder ??
               savedProgress.quadrantGap?.importanceOrder ?? savedProfile?.quadrantGap?.importanceOrder,
           },
@@ -963,12 +965,17 @@ export default function App() {
       if (gapContextRef.current !== context) return;
       setOnboarding((previous) => {
         const existing = previous.quadrantGap ?? emptyQuadrantGap();
+        const alignment = Object.fromEntries(DOMAINS.map((domain) => {
+          const rating = existing.alignment[domain];
+          return [domain, Number.isInteger(rating) && rating >= 1 && rating <= 5
+            ? rating : suggested.alignment[domain]];
+        })) as Record<Domain, number>;
         return { ...previous, quadrantGap: {
           ...existing,
-          alignment: suggested.alignment,
+          alignment,
           suggestedAlignment: suggested.alignment,
           insights: suggested.insights,
-          largestGap: rankedDomains(suggested.alignment)[0] ?? '',
+          largestGap: rankedDomains(alignment)[0] ?? '',
         } };
       });
       trackAi('suggest_quadrant_gap', 'success', startedAt);
@@ -1181,6 +1188,7 @@ export default function App() {
         alignment,
         largestGap: ranking[0],
         ...(insights ? { insights } : {}),
+        ...(quadrantGap.editedGaps ? { editedGaps: quadrantGap.editedGaps } : {}),
         ...(quadrantGap.suggestedAlignment ? {
           suggestedAlignment: quadrantGap.suggestedAlignment,
         } : {}),
@@ -1416,6 +1424,7 @@ export default function App() {
             suggestedAlignment: gap.suggestedAlignment ??
               draftGap?.suggestedAlignment ?? profileGap?.suggestedAlignment,
             insights: completeGapInsights(gap.insights) ?? draftGap?.insights ?? profileGap?.insights,
+            editedGaps: gap.editedGaps ?? draftGap?.editedGaps ?? profileGap?.editedGaps,
             importanceOrder: gap.importanceOrder ?? draftGap?.importanceOrder ?? profileGap?.importanceOrder,
           },
         };

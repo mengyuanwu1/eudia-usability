@@ -6,6 +6,7 @@ const {
   parseAdminSkipOnboarding, normalizeStoredProfile, normalizeStoredOnboardingDraft,
   mergeSkippedOnboarding, materializeOnboardingProgress, completedOnboarding,
   validateOnboardingProgressStage, parseGapInsights, parseImportanceOrder,
+  parseEditedGaps,
 } = require('../lib/studyState.js');
 
 const domains = {
@@ -24,9 +25,10 @@ const gapInsights = Object.fromEntries(Object.keys(domains).map((domain) =>
 test('onboarding saves four gap explanations and a distinct importance order', () => {
   const alignment = Object.fromEntries(Object.keys(domains).map((domain) => [domain, 3]));
   const suggestedAlignment = { ...alignment, Relationships: 2 };
+  const editedGaps = { Relationships: 'The gap I see.', 'Work & Learning': '' };
   const input = parseOnboardingProgress({ stage: 'quadrant_gap', quadrantGap: {
     alignment, largestGap: 'Relationships', suggestedAlignment,
-    insights: gapInsights, importanceOrder,
+    insights: gapInsights, editedGaps, importanceOrder,
   } });
   const draft = mergeOnboardingProgress({ onboardingDraft: {
     stage: 'current_self_domains',
@@ -34,24 +36,34 @@ test('onboarding saves four gap explanations and a distinct importance order', (
     currentSelf: { writeup: 'Now', domains, updatedAt: 'prior' },
   } }, input, 'now');
   assert.deepEqual(draft.quadrantGap.insights, gapInsights);
+  assert.deepEqual(draft.quadrantGap.editedGaps, editedGaps);
   assert.deepEqual(draft.quadrantGap.importanceOrder, importanceOrder);
   assert.deepEqual(draft.quadrantGap.suggestedAlignment, suggestedAlignment);
   const profile = materializeOnboardingProgress({ calendarByDate: {} }, input, draft);
   assert.deepEqual(profile.quadrantGap.insights, gapInsights);
+  assert.deepEqual(profile.quadrantGap.editedGaps, editedGaps);
   assert.deepEqual(profile.quadrantGap.importanceOrder, importanceOrder);
   assert.deepEqual(profile.quadrantGap.suggestedAlignment, suggestedAlignment);
   assert.deepEqual(normalizeStoredProfile(profile).quadrantGap.insights, gapInsights);
+  assert.deepEqual(normalizeStoredProfile(profile).quadrantGap.editedGaps, editedGaps);
   assert.deepEqual(normalizeStoredProfile(profile).quadrantGap.importanceOrder,
     importanceOrder);
   assert.deepEqual(normalizeStoredProfile(profile).quadrantGap.suggestedAlignment,
     suggestedAlignment);
   assert.deepEqual(normalizeStoredOnboardingDraft(draft).quadrantGap.insights, gapInsights);
+  assert.deepEqual(normalizeStoredOnboardingDraft(draft).quadrantGap.editedGaps,
+    editedGaps);
   assert.deepEqual(normalizeStoredOnboardingDraft(draft).quadrantGap.suggestedAlignment,
     suggestedAlignment);
 });
 
 test('gap details reject oversized text and invalid importance orders', () => {
   assert.deepEqual(parseGapInsights(gapInsights), gapInsights);
+  assert.deepEqual(parseGapInsights(Object.fromEntries(Object.keys(domains).map((domain) =>
+    [domain, { gap: `Current gap in ${domain}.` }]))),
+  Object.fromEntries(Object.keys(domains).map((domain) =>
+    [domain, { gap: `Current gap in ${domain}.` }])));
+  assert.deepEqual(parseEditedGaps({ Relationships: '' }), { Relationships: '' });
   assert.deepEqual(parseImportanceOrder(importanceOrder), importanceOrder);
   assert.throws(() => parseGapInsights({ ...gapInsights,
     Relationships: { gap: 'x'.repeat(501), actionDirection: 'Next action' },
@@ -59,6 +71,8 @@ test('gap details reject oversized text and invalid importance orders', () => {
   assert.throws(() => parseImportanceOrder([
     'Relationships', 'Relationships', 'Work & Learning', 'Growth & Well-being',
   ]), /Importance order/);
+  assert.throws(() => parseEditedGaps({ Relationships: 'x'.repeat(501) }), /too long/);
+  assert.throws(() => parseEditedGaps({ Unknown: 'A gap' }), /unknown area/);
   assert.throws(() => parseOnboardingProgress({ stage: 'quadrant_gap',
     quadrantGap: { importanceOrder: ['Relationships'] },
   }), /Importance order/);

@@ -295,6 +295,10 @@ test('saved participant assignment drives exported order and nested comparative 
         'Work & Learning': {
           gap: 'PRIVATE GAP INSIGHT', actionDirection: 'PRIVATE ACTION DIRECTION',
         },
+      },
+      editedGaps: {
+        'Work & Learning': 'PRIVATE PARTICIPANT GAP',
+        Relationships: '',
       } },
     },
     sessions: {
@@ -327,6 +331,10 @@ test('saved participant assignment drives exported order and nested comparative 
   assert.equal(result.run.importance_rank_work_learning, 2);
   assert.equal(result.run.importance_rank_growth_well_being, 3);
   assert.equal(result.run.importance_rank_leisure_enjoyment, 4);
+  assert.equal(result.run.gap_edited_work_learning, true);
+  assert.equal(result.run.gap_edited_leisure_enjoyment, false);
+  assert.equal(result.run.gap_edited_relationships, true);
+  assert.equal(result.run.gap_edited_growth_well_being, false);
   assert.equal(result.comparative.preferred_exercise, 'challenge');
   assert.equal(result.comparative.challenge_preferred_condition, 'active');
   assert.equal(JSON.stringify(result).includes('PRIVATE'), false);
@@ -335,6 +343,17 @@ test('saved participant assignment drives exported order and nested comparative 
     'PRIVATE GAP INSIGHT');
   assert.equal(sensitive.responses.onboarding.quadrantGap.insights['Work & Learning'].actionDirection,
     'PRIVATE ACTION DIRECTION');
+  assert.deepEqual(sensitive.responses.quadrant_gap_text_by_domain['Work & Learning'], {
+    ai_draft_gap: 'PRIVATE GAP INSIGHT',
+    final_gap: 'PRIVATE PARTICIPANT GAP',
+    participant_edited: true,
+  });
+  assert.deepEqual(sensitive.responses.quadrant_gap_text_by_domain.Relationships, {
+    ai_draft_gap: '', final_gap: '', participant_edited: true,
+  });
+  assert.deepEqual(sensitive.responses.quadrant_gap_text_by_domain['Leisure & Enjoyment'], {
+    ai_draft_gap: '', final_gap: '', participant_edited: false,
+  });
   const malformed = projectRun(runPath, { ...assigned, onboarding: {
     ...assigned.onboarding, quadrantGap: {
       ...assigned.onboarding.quadrantGap,
