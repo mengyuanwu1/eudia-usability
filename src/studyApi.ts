@@ -227,6 +227,7 @@ export interface StudyState {
   calendarSkippedAt?: string;
   calendarSetupDraft?: CalendarSetupDraft;
   reflectionActiveDraft?: ReflectionActiveDraft;
+  challengeActiveDraft?: ChallengeActiveDraft;
   participant?: {
     source: 'prolific' | 'preview';
     prolificPid?: string;
@@ -279,7 +280,7 @@ export interface StudyEventMetadata {
   sessionKey?: SessionKey;
   count?: number;
   operation?: 'categorize_bps' | 'categorize_current_self' | 'recommend_philosopher' | 'philosophy_turn' |
-    'reflection_turn' | 'generate_challenge' | 'transcribe_bps' | 'suggest_quadrant_gap' | 'suggest_aligned_actions';
+    'reflection_turn' | 'generate_challenge' | 'challenge_turn' | 'transcribe_bps' | 'suggest_quadrant_gap' | 'suggest_aligned_actions';
   outcome?: 'success' | 'error' | 'done' | 'partly' | 'not_today';
   visibility?: 'visible' | 'hidden';
   latencyMs?: number;
@@ -313,6 +314,29 @@ export interface GeneratedChallenge {
   action: string;
   why: string;
   durationMinutes: 5;
+}
+
+export interface ChallengeActiveDraft {
+  phase: 'proposal' | 'chat';
+  proposal: GeneratedChallenge;
+  action?: string;
+  outcome?: 'done' | 'partly' | 'not_today';
+  note?: string;
+  startedAt?: string;
+  returnedAt?: string;
+  messages?: ChatMessage[];
+  chatUnavailableAt?: string;
+  updatedAt: string;
+}
+
+export interface ChallengeTurnInput {
+  proposal: GeneratedChallenge;
+  action: string;
+  outcome: 'done' | 'partly' | 'not_today';
+  note?: string;
+  startedAt: string;
+  returnedAt: string;
+  messages: ChatMessage[];
 }
 
 export interface StudyUser {
@@ -727,6 +751,7 @@ function demoState(): StudyState {
       calendarSkippedAt: parsed.calendarSkippedAt,
       calendarSetupDraft: normalizeCalendarSetupDraft(parsed.calendarSetupDraft),
       reflectionActiveDraft: normalizeReflectionActiveDraft(parsed.reflectionActiveDraft),
+      challengeActiveDraft: parsed.challengeActiveDraft,
       participant: parsed.participant,
       startedAt: parsed.startedAt,
       completedAt: parsed.completedAt,
@@ -939,7 +964,7 @@ async function callStudy<T>(name: string, data: unknown): Promise<T> {
   await studyUser();
   const app = getApp();
   const options = name === 'studySuggestQuadrantGap' || name === 'studySuggestAlignedActions' ||
-    name === 'studyReflectionTurn'
+    name === 'studyReflectionTurn' || name === 'studyChallengeTurn'
     ? { timeout: 130000 } : undefined;
   const fn = httpsCallable<unknown, T>(getFunctions(app, 'us-central1'), name, options);
   const result = await fn(data);
@@ -956,6 +981,7 @@ function cleanState(value: StudyState): StudyState {
     calendarSkippedAt: value.calendarSkippedAt,
     calendarSetupDraft: normalizeCalendarSetupDraft(value.calendarSetupDraft),
     reflectionActiveDraft: normalizeReflectionActiveDraft(value.reflectionActiveDraft),
+    challengeActiveDraft: value.challengeActiveDraft,
     participant: value.participant,
     startedAt: value.startedAt,
     completedAt: value.completedAt,
@@ -1148,6 +1174,7 @@ export async function adminSkipStep(input: AdminSkipInput): Promise<StudyState> 
     if (step === 'session' && key) {
       return saveDemoState({ ...state,
         ...(key === 'reflection_active' ? { reflectionActiveDraft: undefined } : {}),
+        ...(key === 'challenge_active' ? { challengeActiveDraft: undefined } : {}),
         sessions: {
         ...state.sessions, [key]: { data: {}, completedAt: skippedAt, skippedAt },
         } });
@@ -1269,6 +1296,7 @@ export async function saveSession(key: SessionKey, data: unknown): Promise<Study
     return saveDemoState({
       ...state,
       ...(key === 'reflection_active' ? { reflectionActiveDraft: undefined } : {}),
+      ...(key === 'challenge_active' ? { challengeActiveDraft: undefined } : {}),
       sessions: {
         ...state.sessions,
         [key]: { ...previous, data, completedAt: previous?.completedAt ?? new Date().toISOString() },
@@ -1290,6 +1318,7 @@ export async function resetTestSession(key: SessionKey): Promise<StudyState> {
       completedAt: undefined,
       comparativeFeedback: undefined,
       ...(key === 'reflection_active' ? { reflectionActiveDraft: undefined } : {}),
+      ...(key === 'challenge_active' ? { challengeActiveDraft: undefined } : {}),
       sessions,
       surveys: { ...state.surveys, postIntervention, comparative: undefined },
     });
@@ -1587,18 +1616,49 @@ export async function runReflectionTurn(input: {
   return callStudy<{ reply: string; messages: ChatMessage[] }>('studyReflectionTurn', input);
 }
 
-export async function generateChallenge(input: {
-  goal: string;
-  situation: string;
-  profile: ParticipantProfile;
-}): Promise<GeneratedChallenge> {
+export async function generateChallenge(): Promise<GeneratedChallenge> {
   if (backendMode === 'demo') {
-    return {
+    const state = demoState();
+    const profile = state.onboarding;
+    const rankedAction = profile?.quadrantGap?.actions?.userInput
+      ?.slice().sort((a, b) => a.rank - b.rank).find((item) => item.text.trim())?.text.trim();
+    const topArea = profile?.quadrantGap?.importanceOrder?.[0];
+    const proposal: GeneratedChallenge = {
       title: 'One small move',
-      action: `Spend five minutes making one concrete step toward ${input.goal.trim() || 'your goal'} in your current situation.`,
-      why: 'A small action can make your chosen direction tangible today.',
+      action: rankedAction
+        ? `Set a five-minute timer and begin this step: ${rankedAction}`
+        : `Spend five minutes planning one concrete step in ${topArea?.toLowerCase() ?? 'an area that matters to you'}.`,
+      why: rankedAction
+        ? 'This follows an action you ranked during onboarding.'
+        : 'A small action can make the direction you described during onboarding tangible today.',
       durationMinutes: 5,
     };
+    saveDemoState({ ...state, challengeActiveDraft: {
+      phase: 'proposal', proposal, updatedAt: new Date().toISOString(),
+    } });
+    return proposal;
   }
-  return callStudy<GeneratedChallenge>('studyGenerateChallenge', input);
+  return callStudy<GeneratedChallenge>('studyGenerateChallenge', {});
+}
+
+export async function runChallengeTurn(input: ChallengeTurnInput): Promise<{
+  reply: string;
+  messages: ChatMessage[];
+}> {
+  if (backendMode === 'demo') {
+    const state = demoState();
+    const reply = input.messages.length === 0
+      ? input.outcome === 'done'
+        ? 'You took the step. What did you notice, and what might be a useful next move?'
+        : input.outcome === 'partly'
+          ? 'You made part of the move. What helped, and how could you make the next step fit better?'
+          : 'The step did not happen today. What got in the way, and what smaller plan might fit your situation?'
+      : 'What would be one practical next step you could take from here?';
+    const messages: ChatMessage[] = [...input.messages, { role: 'assistant', content: reply }];
+    saveDemoState({ ...state, challengeActiveDraft: {
+      phase: 'chat', ...input, messages, updatedAt: new Date().toISOString(),
+    } });
+    return { reply, messages };
+  }
+  return callStudy<{ reply: string; messages: ChatMessage[] }>('studyChallengeTurn', input);
 }

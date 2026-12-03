@@ -19,6 +19,10 @@ import {
 import { validateCompletedPhilosophySession } from './studyPhilosophy';
 import { validPhilosopherOptionIds } from './studyPhilosopherCatalog';
 import { canonicalProlificPid } from './studyParticipantLogin';
+import {
+  parseChallengeFinalResponse, parseStoredChallengeDraft,
+  validateChallengeFinalResponse, type ChallengeDraft,
+} from './studyChallenge';
 
 const REGION = 'us-central1';
 const RUN_ID = PROTOCOL.id;
@@ -47,7 +51,8 @@ const SCREEN_NAMES = [
 const AI_OPERATIONS = [
   'categorize_bps', 'categorize_current_self', 'recommend_philosopher', 'philosophy_turn',
   'reflection_turn',
-  'generate_challenge', 'transcribe_bps', 'suggest_quadrant_gap', 'suggest_aligned_actions',
+  'generate_challenge', 'challenge_turn', 'transcribe_bps',
+  'suggest_quadrant_gap', 'suggest_aligned_actions',
 ] as const;
 const OUTCOMES = ['success', 'error', 'done', 'partly', 'not_today'] as const;
 const VISIBILITY_STATES = ['visible', 'hidden'] as const;
@@ -218,6 +223,7 @@ interface StudyState {
   calendarSkippedAt?: string;
   calendarSetupDraft?: CalendarSetupDraft;
   reflectionActiveDraft?: ReflectionActiveDraft;
+  challengeActiveDraft?: ChallengeDraft;
   onboardingDraft?: OnboardingDraft;
   calendarEvents: CalendarEvent[];
   calendarByDate: Record<string, CalendarDay>;
@@ -680,6 +686,7 @@ function stateFrom(data: admin.firestore.DocumentData | undefined): StudyState {
   const reflectionActiveDraft = normalizeStoredReflectionActiveDraft(
     data['reflectionActiveDraft'], activeDraftEvents,
   );
+  const challengeActiveDraft = parseStoredChallengeDraft(data['challengeActiveDraft']);
   const prolificPid = participant?.prolificPid;
   const launchContext = participant?.source === 'prolific' &&
     typeof prolificPid === 'string'
@@ -701,6 +708,7 @@ function stateFrom(data: admin.firestore.DocumentData | undefined): StudyState {
     ...(calendarSkippedAt ? { calendarSkippedAt } : {}),
     ...(calendarSetupDraft ? { calendarSetupDraft } : {}),
     ...(reflectionActiveDraft ? { reflectionActiveDraft } : {}),
+    ...(challengeActiveDraft ? { challengeActiveDraft } : {}),
     ...(onboardingDraft ? { onboardingDraft } : {}),
     calendarEvents: Array.isArray(data['calendarEvents'])
       ? data['calendarEvents'] as CalendarEvent[] : [],
@@ -1780,9 +1788,12 @@ export const studyAdminSkipStep = onCall({ region: REGION }, async (request) => 
       tx.update(ref, { ...patch,
         ...(key === 'reflection_active'
           ? { reflectionActiveDraft: admin.firestore.FieldValue.delete() } : {}),
+        ...(key === 'challenge_active'
+          ? { challengeActiveDraft: admin.firestore.FieldValue.delete() } : {}),
       });
       return { ...state, sessions,
         ...(key === 'reflection_active' ? { reflectionActiveDraft: undefined } : {}),
+        ...(key === 'challenge_active' ? { challengeActiveDraft: undefined } : {}),
       };
     }
     if (step === 'survey' && key) {
@@ -2450,6 +2461,13 @@ export const studySaveSession = onCall({ region: REGION }, async (request) => {
     if (sessionData['adminSkipped'] !== undefined || sessionData['preview'] === true) {
       throw new HttpsError('invalid-argument', 'Use the admin skip control to skip this activity.');
     }
+    if (key === 'challenge_active' && state.sessions[key]?.completedAt) {
+      if (JSON.stringify(state.sessions[key]?.data) ===
+        JSON.stringify(parseChallengeFinalResponse(sessionData))) return state;
+      if (!editableTest) {
+        throw new HttpsError('failed-precondition', 'Session already finished.');
+      }
+    }
     if (!completedOnboarding(state, snap.data())) {
       throw new HttpsError('failed-precondition', 'Finish onboarding first.');
     }
@@ -2512,6 +2530,9 @@ export const studySaveSession = onCall({ region: REGION }, async (request) => {
         throw new HttpsError('invalid-argument', 'Choose from four distinct philosopher options.');
       }
     }
+    if (key === 'challenge_active') {
+      data = validateChallengeFinalResponse(sessionData, state.challengeActiveDraft);
+    }
     if (!editableTest) {
       const index = state.protocol.sessionOrder.indexOf(key);
       for (const prior of state.protocol.sessionOrder.slice(0, index)) {
@@ -2540,7 +2561,8 @@ export const studySaveSession = onCall({ region: REGION }, async (request) => {
       [key]: saved,
     };
     const next = { ...state, sessions,
-      ...(key === 'reflection_active' ? { reflectionActiveDraft: undefined } : {}) };
+      ...(key === 'reflection_active' ? { reflectionActiveDraft: undefined } : {}),
+      ...(key === 'challenge_active' ? { challengeActiveDraft: undefined } : {}) };
     const summary: SessionAnalysis = summarizeSession(
       key, completedAt, data, saved.survey, saved.surveySubmittedAt, state.protocol,
     );
@@ -2552,6 +2574,8 @@ export const studySaveSession = onCall({ region: REGION }, async (request) => {
       updatedAt: admin.firestore.FieldValue.serverTimestamp(),
       ...(key === 'reflection_active'
         ? { reflectionActiveDraft: admin.firestore.FieldValue.delete() } : {}),
+      ...(key === 'challenge_active'
+        ? { challengeActiveDraft: admin.firestore.FieldValue.delete() } : {}),
     };
     ensureDocumentCapacity(snap.data(), patch);
     if (editableTest) {
@@ -2562,6 +2586,8 @@ export const studySaveSession = onCall({ region: REGION }, async (request) => {
         updatedAt: admin.firestore.FieldValue.serverTimestamp(),
         ...(key === 'reflection_active'
           ? { reflectionActiveDraft: admin.firestore.FieldValue.delete() } : {}),
+        ...(key === 'challenge_active'
+          ? { challengeActiveDraft: admin.firestore.FieldValue.delete() } : {}),
       });
     } else {
       tx.set(ref, patch, { merge: true });
@@ -2644,6 +2670,7 @@ export function resetEudiaTestSessionState(state: StudyState, key: SessionKey): 
   delete next.completedAt;
   delete next.comparativeFeedback;
   if (key === 'reflection_active') delete next.reflectionActiveDraft;
+  if (key === 'challenge_active') delete next.challengeActiveDraft;
   return next;
 }
 
@@ -2666,6 +2693,8 @@ export const studyResetTestSession = onCall({ region: REGION }, async (request) 
       [`sessionAnalysis.${key}`]: admin.firestore.FieldValue.delete(),
       ...(key === 'reflection_active'
         ? { reflectionActiveDraft: admin.firestore.FieldValue.delete() } : {}),
+      ...(key === 'challenge_active'
+        ? { challengeActiveDraft: admin.firestore.FieldValue.delete() } : {}),
       'surveys.comparative': admin.firestore.FieldValue.delete(),
       comparativeFeedback: admin.firestore.FieldValue.delete(),
       comparativeFeedbackAnalysis: admin.firestore.FieldValue.delete(),

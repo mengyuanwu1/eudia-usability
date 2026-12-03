@@ -18,6 +18,7 @@ import {
   contextualPhilosopherChoices,
   getStudy,
   recommendPhilosopher,
+  runChallengeTurn,
   runPhilosophy,
   saveReflectionActiveDraft,
   sessionCompleteForProgress,
@@ -462,6 +463,11 @@ function clockTime(iso: string): string {
   return new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' }).format(new Date(iso));
 }
 
+function timestampMs(value: string | undefined): number {
+  const parsed = value ? Date.parse(value) : 0;
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
 function calendarEventTimeRange(event: CalendarEvent): string {
   const range = `${clockTime(event.start)}–${clockTime(event.end)}`;
   if (!event.dateKey) return range;
@@ -492,7 +498,7 @@ function trackSafe(name: Parameters<typeof trackEvent>[0], metadata?: Parameters
   void trackEvent(name, metadata).catch(() => {});
 }
 
-function trackAi(operation: 'categorize_bps' | 'categorize_current_self' | 'recommend_philosopher' | 'philosophy_turn' | 'generate_challenge' | 'transcribe_bps' | 'suggest_quadrant_gap' | 'suggest_aligned_actions', outcome: 'success' | 'error', startedAt: number): void {
+function trackAi(operation: 'categorize_bps' | 'categorize_current_self' | 'recommend_philosopher' | 'philosophy_turn' | 'generate_challenge' | 'challenge_turn' | 'transcribe_bps' | 'suggest_quadrant_gap' | 'suggest_aligned_actions', outcome: 'success' | 'error', startedAt: number): void {
   trackSafe('ai_request', { operation, outcome, latencyMs: Math.min(120000, Math.max(0, Math.round(performance.now() - startedAt))) });
 }
 
@@ -813,7 +819,7 @@ function SessionContent({
     case 'philosophy_baseline': return <PhilosophyBaseline draft={draft} update={update} busy={busy} onComplete={onComplete} />;
     case 'philosophy_active': return <PhilosophyActive profile={state.onboarding ?? { bestPossibleSelf: { writeup: '', domains: emptyDomains() } }} baselineAnswers={Array.isArray(asRecord(state.sessions.philosophy_baseline?.data).answers) ? (asRecord(state.sessions.philosophy_baseline?.data).answers as unknown[]).filter((answer): answer is string => typeof answer === 'string') : []} draft={draft} update={update} busy={busy} preview={preview} onComplete={onComplete} />;
     case 'challenge_baseline': return <ChallengeBaseline draft={draft} update={update} busy={busy} onComplete={onComplete} />;
-    case 'challenge_active': return <ChallengeActive state={state} draft={draft} update={update} busy={busy} onComplete={onComplete} />;
+    case 'challenge_active': return <ChallengeActive draft={draft} update={update} busy={busy} onComplete={onComplete} />;
   }
 }
 
@@ -979,8 +985,12 @@ function SavedStepReview({ step, state, onEditBaseline, baselineEditSaved }: {
     );
     if (step.key === 'challenge_active') rows.push(
       { label: 'Goal', value: data.goal }, { label: 'Situation', value: data.situation },
+      { label: 'Eudia’s proposed challenge', value: asRecord(data.proposal).title },
+      { label: 'Eudia’s suggested action', value: asRecord(data.proposal).action },
+      { label: 'Why Eudia suggested it', value: asRecord(data.proposal).why },
       { label: 'Five-minute action', value: data.action },
       { label: 'How it went', value: data.outcome }, { label: 'Your note', value: data.note },
+      { label: 'Eudia conversation', value: data.chatStatus === 'unavailable' ? 'Unavailable during this challenge' : '' },
     );
     const events = Array.isArray(data.events) ? data.events.map(asRecord) : [];
     const answers = Array.isArray(data.answers) ? data.answers : [];
@@ -1126,7 +1136,36 @@ export default function App() {
       if (current.isAdmin) setOnboarding((previous) => clearLegacyPreviewAnswers(previous));
       const loaded = await getStudy();
       setStudy(loaded);
-      setSessionDrafts((previous) => ({ ...previous, reflection_active: loaded.reflectionActiveDraft ?? {} }));
+      setSessionDrafts((previous) => {
+        const next: DraftRecord = { ...previous,
+          reflection_active: loaded.reflectionActiveDraft ? { ...loaded.reflectionActiveDraft } : {} };
+        const saved = loaded.challengeActiveDraft;
+        if (saved) {
+          const local = asRecord(previous.challenge_active);
+          const localProposal = asRecord(local.proposal);
+          const keepLocalTimer = saved.phase === 'proposal' &&
+            (local.phase === 'doing' || local.phase === 'checkin') &&
+            localProposal.title === saved.proposal.title &&
+            localProposal.action === saved.proposal.action &&
+            localProposal.why === saved.proposal.why &&
+            localProposal.durationMinutes === saved.proposal.durationMinutes;
+          if (!keepLocalTimer) next.challenge_active = {
+            proposal: saved.proposal,
+            action: saved.action ?? saved.proposal.action,
+            phase: saved.phase,
+            outcome: saved.outcome ?? '',
+            note: saved.note ?? '',
+            startedAt: timestampMs(saved.startedAt),
+            returnedAt: timestampMs(saved.returnedAt),
+            messages: saved.messages ?? [],
+            chatInput: local.chatInput ?? '',
+            chatUnavailable: !!saved.chatUnavailableAt,
+          };
+        } else {
+          delete next.challenge_active;
+        }
+        return next;
+      });
       if (loaded.calendarSetupDraft) {
         const setup = loaded.calendarSetupDraft;
         const times = { wakeTime: setup.wakeTime, bedTime: setup.bedTime };
@@ -1926,7 +1965,7 @@ export default function App() {
       return;
     }
     void commit(() => saveSession(key, data), () => {
-      if (testSessionEdit || key === 'reflection_active' || key === 'reflection_baseline') setSessionDrafts((previous) => {
+      if (testSessionEdit || key === 'reflection_active' || key === 'reflection_baseline' || key === 'challenge_active' || key === 'challenge_baseline') setSessionDrafts((previous) => {
         const next = { ...previous };
         delete next[key];
         return next;
@@ -2903,21 +2942,6 @@ function ActionWindow({ action, startedAt, onReturn }: { action: string; started
   </>;
 }
 
-function ActionCheckin({ outcome, note, onOutcome, onNote, onFinish, busy }: {
-  outcome: string; note: string; onOutcome: (value: string) => void; onNote: (value: string) => void;
-  onFinish: () => void; busy: boolean;
-}) {
-  return <>
-    <div className="panel tint"><h3>How did it go?</h3><p className="body-copy">Every response counts, including when the moment did not work out.</p></div>
-    <p className="field-label">What happened?</p>
-    <div className="outcome-options" role="group" aria-label="Action outcome">
-      {[['done', 'I did it'], ['partly', 'I did some of it'], ['not_today', 'It did not happen']].map(([value, label]) => <button className={`chip ${outcome === value ? 'selected' : ''}`} type="button" aria-pressed={outcome === value} key={value} onClick={() => onOutcome(value)}>{label}</button>)}
-    </div>
-    <label className="field"><span className="field-label">What did you notice? <span className="muted small">Optional</span></span><textarea className="textarea" value={note} onChange={(event) => onNote(event.target.value)} placeholder="A few words are enough…" /></label>
-    <div className="actions"><button className="btn" disabled={!outcome || busy} onClick={onFinish}>{busy ? 'Saving…' : 'Finish activity'}</button></div>
-  </>;
-}
-
 function ChallengeBaseline({ draft, update, busy, onComplete }: {
   draft: Record<string, unknown>; update: (patch: Record<string, unknown>) => void;
   busy: boolean; onComplete: (data: unknown) => void;
@@ -2925,8 +2949,6 @@ function ChallengeBaseline({ draft, update, busy, onComplete }: {
   const goal = typeof draft.goal === 'string' ? draft.goal : '';
   const situation = typeof draft.situation === 'string' ? draft.situation : '';
   const action = typeof draft.action === 'string' ? draft.action : '';
-  const outcome = typeof draft.outcome === 'string' ? draft.outcome : '';
-  const note = typeof draft.note === 'string' ? draft.note : '';
   const phase = typeof draft.phase === 'string' ? draft.phase : 'prepare';
   const startedAt = typeof draft.startedAt === 'number' ? draft.startedAt : 0;
   const returnedAt = typeof draft.returnedAt === 'number' ? draft.returnedAt : 0;
@@ -2940,52 +2962,144 @@ function ChallengeBaseline({ draft, update, busy, onComplete }: {
       <div className="actions"><button className="btn" disabled={!goal.trim() || !situation.trim() || !action.trim()} onClick={() => { update({ phase: 'doing', startedAt: Date.now() }); trackSafe('challenge_started', { sessionKey: 'challenge_baseline' }); }}>Start five minutes</button></div>
     </>}
     {phase === 'doing' && <ActionWindow action={action} startedAt={startedAt} onReturn={() => { const returned = Date.now(); update({ phase: 'checkin', returnedAt: returned }); trackSafe('challenge_returned', { sessionKey: 'challenge_baseline', elapsedSeconds: trackedElapsedSeconds(startedAt, returned) }); }} />}
-    {phase === 'checkin' && <ActionCheckin outcome={outcome} note={note} onOutcome={(value) => update({ outcome: value })} onNote={(value) => update({ note: value })} onFinish={() => onComplete({ goal: goal.trim(), situation: situation.trim(), action: action.trim(), startedAt: new Date(startedAt).toISOString(), returnedAt: new Date(returnedAt || Date.now()).toISOString(), outcome, note: note.trim() })} busy={busy} />}
+    {phase === 'checkin' && <>
+      <div className="panel tint"><h3>Did you do your five-minute action?</h3><p className="body-copy">Choose the answer that fits. Your activity will save when you choose.</p></div>
+      <div className="outcome-options" role="group" aria-label="Action outcome">
+        {([['done', 'I did it'], ['not_today', 'I did not do it']] as const).map(([value, label]) =>
+          <button className="chip" type="button" disabled={busy} key={value} onClick={() =>
+            onComplete({ goal: goal.trim(), situation: situation.trim(), action: action.trim(),
+              startedAt: new Date(startedAt).toISOString(), returnedAt: new Date(returnedAt || Date.now()).toISOString(), outcome: value })}>{label}</button>)}
+      </div>
+    </>}
   </>;
 }
 
-function ChallengeActive({ state, draft, update, busy, onComplete }: {
-  state: StudyState; draft: Record<string, unknown>; update: (patch: Record<string, unknown>) => void;
+function ChallengeActive({ draft, update, busy, onComplete }: {
+  draft: Record<string, unknown>; update: (patch: Record<string, unknown>) => void;
   busy: boolean; onComplete: (data: unknown) => void;
 }) {
-  const baseline = state.sessions.challenge_baseline?.data as { goal?: string; situation?: string } | undefined;
-  const goal = typeof draft.goal === 'string' ? draft.goal : baseline?.goal ?? '';
-  const situation = typeof draft.situation === 'string' ? draft.situation : baseline?.situation ?? '';
-  const phase = typeof draft.phase === 'string' ? draft.phase : 'prepare';
   const proposal = draft.proposal && typeof draft.proposal === 'object' ? draft.proposal as GeneratedChallenge : null;
+  const requestedPhase = typeof draft.phase === 'string' ? draft.phase : 'prepare';
+  const phase = requestedPhase !== 'prepare' && !proposal ? 'prepare' : requestedPhase;
   const action = typeof draft.action === 'string' ? draft.action : proposal?.action ?? '';
-  const outcome = typeof draft.outcome === 'string' ? draft.outcome : '';
-  const note = typeof draft.note === 'string' ? draft.note : '';
+  const outcome = draft.outcome === 'done' || draft.outcome === 'partly' || draft.outcome === 'not_today'
+    ? draft.outcome : undefined;
   const startedAt = typeof draft.startedAt === 'number' ? draft.startedAt : 0;
   const returnedAt = typeof draft.returnedAt === 'number' ? draft.returnedAt : 0;
+  const messages: ChatMessage[] = Array.isArray(draft.messages) ? draft.messages.filter((message): message is ChatMessage =>
+    !!message && (message.role === 'user' || message.role === 'assistant') && typeof message.content === 'string') : [];
+  const chatInput = typeof draft.chatInput === 'string' ? draft.chatInput : '';
+  const chatUnavailable = draft.chatUnavailable === true;
+  const userTurns = messages.filter((message) => message.role === 'user').length;
+  const waitingForEudia = messages.at(-1)?.role === 'user';
+  const conversationComplete = userTurns >= 1 && messages.at(-1)?.role === 'assistant';
   const [generating, setGenerating] = useState(false);
+  const [chatBusy, setChatBusy] = useState(false);
   const [localError, setLocalError] = useState('');
+  const chatEnd = useRef<HTMLDivElement>(null);
+  useEffect(() => { if (phase === 'chat') chatEnd.current?.scrollIntoView({ block: 'nearest' }); }, [phase, messages.length, chatBusy]);
   const requestChallenge = async () => {
-    if (!goal.trim() || !situation.trim()) return;
     setGenerating(true); setLocalError('');
-    const startedAt = performance.now();
+    const requestStarted = performance.now();
     try {
-      const generated = await generateChallenge({ goal: goal.trim(), situation: situation.trim(), profile: state.onboarding! });
-      trackAi('generate_challenge', 'success', startedAt);
-      update({ proposal: generated, action: generated.action, phase: 'proposal' });
-    } catch (cause) { trackAi('generate_challenge', 'error', startedAt); setLocalError(errorText(cause)); }
+      const generated = await generateChallenge();
+      trackAi('generate_challenge', 'success', requestStarted);
+      update({ proposal: generated, action: generated.action, phase: 'proposal',
+        outcome: '', startedAt: 0, returnedAt: 0, messages: [], chatInput: '', chatUnavailable: false });
+    } catch (cause) {
+      trackAi('generate_challenge', 'error', requestStarted);
+      const saved = (await getStudy().catch(() => null))?.challengeActiveDraft;
+      if (saved?.phase === 'proposal' && (!proposal || JSON.stringify(saved.proposal) !== JSON.stringify(proposal))) {
+        update({ proposal: saved.proposal, action: saved.proposal.action, phase: 'proposal',
+          outcome: '', startedAt: 0, returnedAt: 0, messages: [], chatInput: '', chatUnavailable: false });
+        setLocalError('Eudia’s saved challenge has been restored.');
+      } else setLocalError(errorText(cause));
+    }
     finally { setGenerating(false); }
+  };
+  const requestEudia = async (pending: ChatMessage[], selectedOutcome: 'done' | 'partly' | 'not_today') => {
+    if (!proposal || !action.trim() || !startedAt || !returnedAt || chatBusy || busy) return;
+    setChatBusy(true); setLocalError('');
+    const started = performance.now();
+    const startedIso = new Date(startedAt).toISOString();
+    const returnedIso = new Date(returnedAt).toISOString();
+    try {
+      const result = await runChallengeTurn({ proposal, action: action.trim(), outcome: selectedOutcome,
+        startedAt: startedIso, returnedAt: returnedIso, messages: pending });
+      trackAi('challenge_turn', 'success', started);
+      update({ phase: 'chat', outcome: selectedOutcome, messages: result.messages,
+        chatInput: '', chatUnavailable: false });
+    } catch (cause) {
+      trackAi('challenge_turn', 'error', started);
+      const fresh = await getStudy().catch(() => null);
+      const saved = fresh?.challengeActiveDraft;
+      const sameChallenge = saved?.phase === 'chat'
+        && saved.proposal.title === proposal.title
+        && saved.proposal.action === proposal.action
+        && saved.proposal.why === proposal.why
+        && saved.proposal.durationMinutes === proposal.durationMinutes
+        && saved.action === action.trim()
+        && saved.outcome === selectedOutcome
+        && saved.startedAt === startedIso
+        && saved.returnedAt === returnedIso;
+      const canonicalMessages = sameChallenge ? saved.messages ?? pending : pending;
+      if (sameChallenge && canonicalMessages.length > pending.length
+        && canonicalMessages.at(-1)?.role === 'assistant') {
+        // The server saved the reply even if the response was lost in transit.
+        update({ phase: 'chat', outcome: selectedOutcome, messages: canonicalMessages,
+          chatInput: '', chatUnavailable: false });
+      } else {
+        update({ phase: 'chat', outcome: selectedOutcome, messages: canonicalMessages,
+          chatInput: '', chatUnavailable: sameChallenge && !!saved.chatUnavailableAt });
+        setLocalError(sameChallenge || !fresh ? errorText(cause)
+          : 'This challenge changed in another tab. Reload to continue your latest challenge.');
+      }
+    } finally { setChatBusy(false); }
+  };
+  const finishChat = (chatStatus: 'completed' | 'unavailable') => {
+    if (!proposal || !outcome || !startedAt || !returnedAt || busy || chatBusy) return;
+    if (chatStatus === 'completed' && !conversationComplete) return;
+    if (chatStatus === 'unavailable' && !chatUnavailable) return;
+    onComplete({ proposal, action: action.trim(), startedAt: new Date(startedAt).toISOString(),
+      returnedAt: new Date(returnedAt).toISOString(), outcome, messages, chatStatus });
   };
   return <>
     <h2>Make one meaningful move now.</h2>
-    <p className="lead">Tell Eudia your goal and what is possible in your current situation. Eudia will shape a challenge you can try in the next five minutes.</p>
+    <p className="lead">Eudia will use what you shared during onboarding to suggest a challenge you can try in the next five minutes.</p>
     {localError && <div className="inline-error" role="alert">{localError}</div>}
     {phase === 'prepare' && <>
-      <label className="field"><span className="field-label">Your goal</span><input className="text-input" value={goal} onChange={(event) => update({ goal: event.target.value })} placeholder="What direction matters now?" /></label>
-      <label className="field"><span className="field-label">Your current situation</span><textarea className="textarea" value={situation} onChange={(event) => update({ situation: event.target.value })} placeholder="Where are you? What time and energy do you have? What might get in the way?" /></label>
-      <div className="actions"><button className="btn" disabled={!goal.trim() || !situation.trim() || generating} onClick={() => void requestChallenge()}>{generating ? 'Creating your challenge…' : 'Ask Eudia for a challenge'}</button></div>
+      <div className="actions"><button className="btn" disabled={busy || generating} onClick={() => void requestChallenge()}>{generating ? 'Creating your challenge…' : 'Ask Eudia for a challenge'}</button></div>
     </>}
     {phase === 'proposal' && proposal && <>
       <div className="challenge-card"><p className="prompt-meta">EUDIA’S CHALLENGE FOR YOU</p><h3>{proposal.title}</h3><p>{proposal.action}</p><div className="callout"><span className="callout-icon">✦</span><span>{proposal.why}</span></div></div>
-      <label className="field"><span className="field-label">Make it fit your moment</span><span className="field-hint">You can adjust the action before you begin.</span><textarea className="textarea" value={action} onChange={(event) => update({ action: event.target.value })} /></label>
-      <div className="actions"><button className="btn" disabled={!action.trim()} onClick={() => { update({ phase: 'doing', startedAt: Date.now() }); trackSafe('challenge_started', { sessionKey: 'challenge_active' }); }}>Start five minutes</button><button className="btn secondary" disabled={generating} onClick={() => void requestChallenge()}>Try another idea</button></div>
+      <label className="field"><span className="field-label">Make it fit your moment</span><span className="field-hint">You can adjust the action before you begin.</span><textarea className="textarea" maxLength={500} value={action} onChange={(event) => update({ action: event.target.value })} /></label>
+      <div className="actions"><button className="btn" disabled={!action.trim() || busy || generating} onClick={() => { update({ phase: 'doing', startedAt: Date.now() }); trackSafe('challenge_started', { sessionKey: 'challenge_active' }); }}>Start five minutes</button><button className="btn secondary" disabled={busy || generating} onClick={() => void requestChallenge()}>Try another idea</button></div>
     </>}
     {phase === 'doing' && <ActionWindow action={action} startedAt={startedAt} onReturn={() => { const returned = Date.now(); update({ phase: 'checkin', returnedAt: returned }); trackSafe('challenge_returned', { sessionKey: 'challenge_active', elapsedSeconds: trackedElapsedSeconds(startedAt, returned) }); }} />}
-    {phase === 'checkin' && <ActionCheckin outcome={outcome} note={note} onOutcome={(value) => update({ outcome: value })} onNote={(value) => update({ note: value })} onFinish={() => onComplete({ goal: goal.trim(), situation: situation.trim(), proposal, action: action.trim(), startedAt: new Date(startedAt).toISOString(), returnedAt: new Date(returnedAt || Date.now()).toISOString(), outcome, note: note.trim() })} busy={busy} />}
+    {phase === 'checkin' && <>
+      <div className="panel tint"><h3>How did it go?</h3><p className="body-copy">Choose what happened. Eudia will help you reflect or find a new plan.</p></div>
+      <div className="outcome-options" role="group" aria-label="Action outcome">
+        {([['done', 'I did it'], ['partly', 'I did some of it'], ['not_today', 'It did not happen']] as const).map(([value, label]) =>
+          <button className="chip" type="button" disabled={busy || chatBusy} key={value} onClick={() => {
+            update({ phase: 'chat', outcome: value, messages: [], chatUnavailable: false });
+            void requestEudia([], value);
+          }}>{label}</button>)}
+      </div>
+    </>}
+    {phase === 'chat' && proposal && outcome && <>
+      <div className="panel tint"><p className="prompt-meta">REFLECT WITH EUDIA</p><h3>{action}</h3><p className="body-copy">Talk about what happened and, if useful, shape a next step. Reply at least once, then finish when you are ready.</p></div>
+      <div className="chat-stream" role="log" aria-label="Challenge conversation with Eudia" aria-live="polite">
+        {messages.map((message, index) => <div className={`chat-line ${message.role}`} key={`${index}-${message.role}`}><span className="chat-speaker">{message.role === 'assistant' ? 'Eudia' : 'You'}</span><span>{message.content}</span></div>)}
+        {chatBusy && <div className="chat-line assistant"><span className="chat-speaker">Eudia</span><span>Thinking…</span></div>}
+        <div ref={chatEnd} />
+      </div>
+      {chatUnavailable && <p className="inline-error" role="alert">Eudia could not reply. You can retry or finish without the conversation.</p>}
+      {(messages.length === 0 || waitingForEudia) && !chatBusy && <div className="actions"><button type="button" className="btn secondary" disabled={busy} onClick={() => void requestEudia(messages, outcome)}>{messages.length ? 'Retry Eudia’s reply' : 'Start conversation'}</button></div>}
+      {messages.at(-1)?.role === 'assistant' && userTurns < 6 && !chatBusy && <div className="chat-compose"><label className="field" style={{ flex: 1, margin: 0 }}><span className="field-label">Your reply</span><textarea className="textarea" maxLength={1000} value={chatInput} onChange={(event) => update({ chatInput: event.target.value })} placeholder={outcome === 'not_today' ? 'What got in the way? What might fit better?' : 'What did you notice?'} /></label><button type="button" className="btn" disabled={busy || !chatInput.trim()} onClick={() => void requestEudia([...messages, { role: 'user', content: chatInput.trim() }], outcome)}>Send</button></div>}
+      <div className="actions">
+        {conversationComplete && <button type="button" className="btn" disabled={busy || chatBusy} onClick={() => finishChat('completed')}>{busy ? 'Saving…' : 'Finish conversation'}</button>}
+        {chatUnavailable && <button type="button" className="btn secondary" disabled={busy || chatBusy} onClick={() => finishChat('unavailable')}>Finish without Eudia</button>}
+      </div>
+    </>}
   </>;
 }
