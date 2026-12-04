@@ -297,7 +297,7 @@ export function AffectReflection({ dateKey, dayText, events, draft, update, busy
         <div className="affect-timeline-nav">
           <button type="button" className="btn ghost small" onClick={() => timelineRef.current?.scrollBy({ top: -400, behavior: 'smooth' })}>Earlier</button>
           <button type="button" className="btn ghost small" onClick={() => timelineRef.current?.scrollBy({ top: 400, behavior: 'smooth' })}>Later</button>
-          <span className="affect-timeline-counter" role="status" aria-live="polite" aria-label={`${Math.min(completedCount, 3)} of 3 events rated for this stage`}>{Math.min(completedCount, 3)} / 3 rated</span>
+          {view === 'during' && <span className="affect-timeline-counter" role="status" aria-live="polite" aria-label={`${Math.min(completedCount, 3)} of 3 events rated for this stage`}>{Math.min(completedCount, 3)} / 3 rated</span>}
         </div>
       </div>
       <div className="affect-timeline-scroll" ref={timelineRef} role="region" tabIndex={0}
