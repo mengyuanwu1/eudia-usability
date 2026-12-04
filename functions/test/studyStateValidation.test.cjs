@@ -12,19 +12,24 @@ const {
   validateActiveReflection, normalizeStoredReflectionActiveDraft,
 } = require('../lib/studyState.js');
 
-test('baseline reflection accepts a day-level response without an event choice', () => {
+test('new baseline responses must account for every saved event', () => {
   const ids = new Set(['calendar-event-1']);
-  assert.doesNotThrow(() => validateBaselineReflection({
-    day: '2026-11-27', reflection: 'I spent the day with friends and felt rested.',
-  }, ids));
-  assert.doesNotThrow(() => validateBaselineReflection({
-    day: '2026-11-27', eventId: 'calendar-event-1', reflection: 'An older response.',
-  }, ids));
-  assert.throws(() => validateBaselineReflection({ reflection: '  ' }, ids),
-    /Reflect on your day/);
   assert.throws(() => validateBaselineReflection({
-    eventId: 'other-day', reflection: 'An older response.',
-  }, ids), /Choose an event/);
+    day: '2026-11-27', reflection: 'I spent the day with friends and felt rested.',
+  }, ids), /unsupported field/);
+  assert.throws(() => validateBaselineReflection({
+    day: '2026-11-27', eventId: 'calendar-event-1', reflection: 'An older response.',
+  }, ids), /unsupported field/);
+  assert.doesNotThrow(() => validateBaselineReflection({
+    day: '2026-11-27', eventReflections: [
+      { eventId: 'calendar-event-1', skipped: false, reflection: 'An answer.' },
+    ],
+  }, ids));
+  assert.throws(() => validateBaselineReflection({
+    day: '2026-11-27', eventReflections: [
+      { eventId: 'other-day', skipped: true },
+    ],
+  }, ids), /distinct events/);
 });
 
 test('active reflection checkpoints require three completed ratings per confirmed stage', () => {
@@ -62,16 +67,16 @@ test('active reflection final response requires three distinct fully rated event
   const ids = new Set(['one', 'two', 'three']);
   const event = (eventId) => ({ eventId, affectDuring: 2, arousalDuring: 3,
     alignment: 4, affectNow: 5, arousalNow: 1 });
-  assert.doesNotThrow(() => validateActiveReflection({ events: [
+  assert.doesNotThrow(() => validateActiveReflection({ chatStatus: 'unavailable', messages: [], events: [
     event('one'), event('two'), event('three'),
   ] }, ids));
-  assert.throws(() => validateActiveReflection({ events: [
+  assert.throws(() => validateActiveReflection({ chatStatus: 'unavailable', messages: [], events: [
     event('one'), event('two'),
   ] }, ids), /at least three/);
-  assert.throws(() => validateActiveReflection({ events: [
+  assert.throws(() => validateActiveReflection({ chatStatus: 'unavailable', messages: [], events: [
     event('one'), event('one'), event('three'),
   ] }, ids), /distinct/);
-  assert.throws(() => validateActiveReflection({ events: [
+  assert.throws(() => validateActiveReflection({ chatStatus: 'unavailable', messages: [], events: [
     event('one'), event('two'), { ...event('three'), affectNow: undefined },
   ] }, ids), /all five ratings/);
 });

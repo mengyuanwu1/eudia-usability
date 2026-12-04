@@ -26,7 +26,7 @@ test('baseline saves one explicit answer or skip for every calendar event', () =
   assert.deepEqual(summarizeSession('reflection_baseline', '2026-12-03T00:00:00Z', parsed),
     {
       sessionKey: 'reflection_baseline', intervention: 'reflection',
-      condition: 'baseline', orderIndex: 0, protocolVersion: 1,
+      condition: 'baseline',
       completedAt: '2026-12-03T00:00:00Z',
       reflectedEventCount: 2, skippedEventCount: 1,
     });

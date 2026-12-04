@@ -304,9 +304,7 @@ export function migrateUserDocument(data) {
           object(source.comparativeFeedbackAnalysis).submittedAt ?? oldComparative.submittedAt } : {}),
         ...(object(source.comparativeFeedbackAnalysis).skippedAt ??
           oldComparative.submittedAt ? { skippedAt:
-          object(source.comparativeFeedbackAnalysis).skippedAt ?? oldComparative.submittedAt } : {}),
-        ...(object(source.comparativeFeedbackAnalysis).protocolVersion !== undefined ? {
-          protocolVersion: object(source.comparativeFeedbackAnalysis).protocolVersion } : {}) }
+          object(source.comparativeFeedbackAnalysis).skippedAt ?? oldComparative.submittedAt } : {}) }
       : stripAdminSkipped(source.comparativeFeedbackAnalysis);
     if (!isDeepStrictEqual(analysis, source.comparativeFeedbackAnalysis)) {
       updates.comparativeFeedbackAnalysis = analysis;
@@ -314,7 +312,9 @@ export function migrateUserDocument(data) {
   }
   if (source.adminSkipped !== undefined) updates.adminSkipped = undefined;
   if (Number(source.schemaVersion ?? 0) < 4) updates.schemaVersion = 4;
-  if (Number(source.analysisSchemaVersion ?? 0) < 4) updates.analysisSchemaVersion = 4;
+  if (Object.hasOwn(source, 'analysisSchemaVersion')) {
+    updates.analysisSchemaVersion = undefined;
+  }
   return { updates, counts };
 }
 
@@ -348,8 +348,10 @@ async function main() {
         const fresh = migrateUserDocument(current.data());
         if (Object.keys(fresh.updates).length) {
           const updates = { ...fresh.updates };
-          if (Object.hasOwn(updates, 'adminSkipped')) {
-            updates.adminSkipped = admin.firestore.FieldValue.delete();
+          for (const field of ['adminSkipped', 'analysisSchemaVersion']) {
+            if (Object.hasOwn(updates, field)) {
+              updates[field] = admin.firestore.FieldValue.delete();
+            }
           }
           tx.update(snapshot.ref, updates);
         }

@@ -70,13 +70,13 @@ export function isStudyAdmin(request: CallableRequest<unknown>): boolean {
   return classifyStudyAuth(request.auth?.uid, request.auth?.token) === 'admin';
 }
 
-/** Exact synthetic preview account allowed to repeat activities for usability testing. */
-export function isEditableEudiaTestRun(
+/** Admin-owned preview runs can revisit and revise saved study components. */
+export function isEditableAdminRun(
   request: CallableRequest<unknown>,
   state: { participant?: { source?: unknown }; launchContext?: unknown },
 ): boolean {
-  return request.auth?.uid === 'study-admin-eudia-test' && isStudyAdmin(request) &&
-    state.participant?.source === 'preview' && !state.launchContext;
+  return isStudyAdmin(request) && state.participant?.source === 'preview' &&
+    !state.launchContext;
 }
 
 export function uidOrThrow(request: CallableRequest<unknown>): string {

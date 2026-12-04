@@ -17,6 +17,7 @@ const at = '2026-12-01T20:00:00.000Z';
 function applyPlan(data, plan) {
   const next = { ...data, ...plan.updates };
   if ('adminSkipped' in plan.updates) delete next.adminSkipped;
+  if ('analysisSchemaVersion' in plan.updates) delete next.analysisSchemaVersion;
   return next;
 }
 
@@ -69,7 +70,7 @@ test('migration preserves real BPS and calendar edits while clearing proven prev
   const plan = migrateUserDocument(data);
   const migrated = applyPlan(data, plan);
   assert.equal(migrated.schemaVersion, 4);
-  assert.equal(migrated.analysisSchemaVersion, 4);
+  assert.equal('analysisSchemaVersion' in migrated, false);
   assert.equal(migrated.onboardingSavedAt, at);
   assert.equal(migrated.onboarding.bestPossibleSelf.writeup,
     'Real Best Possible Self essay');
@@ -157,6 +158,7 @@ test('migration moves legacy skipped comparative feedback to an empty submitted 
   assert.equal(migrated.surveys.comparative.skippedAt, at);
   assert.deepEqual(migrated.comparativeFeedback, { submittedAt: at, skippedAt: at });
   assert.equal(migrated.comparativeFeedbackAnalysis.preferredExercise, undefined);
+  assert.equal(migrated.comparativeFeedbackAnalysis.protocolVersion, undefined);
   assert.equal(JSON.stringify(migrated).includes('adminSkipped'), false);
   assert.deepEqual(migrateUserDocument(migrated).updates, {});
 });

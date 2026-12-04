@@ -17,7 +17,6 @@ function completedTestState(): ResetState {
     submittedAt: '2026-12-02T10:05:00.000Z',
   }]));
   return {
-    protocolVersion: 1,
     protocol: PROTOCOL,
     participant: { source: 'preview' },
     startedAt: '2026-12-02T09:00:00.000Z',

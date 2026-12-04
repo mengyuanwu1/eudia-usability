@@ -3,7 +3,7 @@ import { HttpsError, onCall, CallableRequest } from 'firebase-functions/v2/https
 import { defineSecret } from 'firebase-functions/params';
 import * as logger from 'firebase-functions/logger';
 import OpenAI, { toFile } from 'openai';
-import { isEditableEudiaTestRun, isStudyAdmin, uidOrThrow } from './studyAuth';
+import { isEditableAdminRun, isStudyAdmin, uidOrThrow } from './studyAuth';
 import {
   parseReflectionChatMessages, reflectionChatEvents, reflectionChatPrefix,
   reflectionChatPromptEvents, reflectionChatSystemPrompt, reflectionChatOpeningPrompt,
@@ -698,8 +698,8 @@ export const studyReflectionTurn = onCall({
   timeoutSeconds: 120,
 }, async (request) => {
   const uid = requireUid(request);
-  const editableTestPreview = (document: Record<string, unknown>) =>
-    isEditableEudiaTestRun(request, {
+  const editableAdminPreview = (document: Record<string, unknown>) =>
+    isEditableAdminRun(request, {
       participant: asObject(document['participant']),
       launchContext: document['launchContext'],
     });
@@ -712,7 +712,7 @@ export const studyReflectionTurn = onCall({
   if (!snapshot.exists) throw new HttpsError('failed-precondition', 'Open the study first.');
   const document = asObject(snapshot.data());
   if (asObject(asObject(document['sessions'])['reflection_active'])['completedAt'] &&
-    !editableTestPreview(document)) {
+    !editableAdminPreview(document)) {
     throw new HttpsError('failed-precondition', 'This reflection is already finished.');
   }
   const draft = asObject(document['reflectionActiveDraft']);
@@ -774,7 +774,7 @@ export const studyReflectionTurn = onCall({
       const freshDraft = asObject(freshDocument['reflectionActiveDraft']);
       if (freshDraft['day'] !== day || freshDraft['phase'] !== 'chat' ||
         (asObject(asObject(freshDocument['sessions'])['reflection_active'])['completedAt'] &&
-          !editableTestPreview(freshDocument))) {
+          !editableAdminPreview(freshDocument))) {
         throw new HttpsError('failed-precondition', 'This reflection changed while Eudia replied.');
       }
       const current = parseReflectionChatMessages(freshDraft['messages']);
@@ -806,13 +806,13 @@ export const studyGenerateChallenge = onCall(callableOptions, async (request) =>
   const snapshot = await ref.get();
   if (!snapshot.exists) throw new HttpsError('failed-precondition', 'Open the study first.');
   const saved = asObject(snapshot.data());
-  const editableTest = isEditableEudiaTestRun(request, {
+  const editableAdmin = isEditableAdminRun(request, {
     participant: asObject(saved['participant']), launchContext: saved['launchContext'],
   });
-  if (asObject(asObject(saved['sessions'])['challenge_active'])['completedAt'] && !editableTest) {
+  if (asObject(asObject(saved['sessions'])['challenge_active'])['completedAt'] && !editableAdmin) {
     throw new HttpsError('failed-precondition', 'This challenge is already finished.');
   }
-  if (parseStoredChallengeDraft(saved['challengeActiveDraft'])?.phase === 'chat' && !editableTest) {
+  if (parseStoredChallengeDraft(saved['challengeActiveDraft'])?.phase === 'chat' && !editableAdmin) {
     throw new HttpsError('failed-precondition', 'Finish the current challenge first.');
   }
   const { context, hasBestPossibleSelf } = challengeContextFromDocument(snapshot.data());
@@ -833,14 +833,14 @@ export const studyGenerateChallenge = onCall(callableOptions, async (request) =>
       const fresh = await tx.get(ref);
       const document = asObject(fresh.data());
       const existing = parseStoredChallengeDraft(document['challengeActiveDraft']);
-      const freshEditableTest = isEditableEudiaTestRun(request, {
+      const freshEditableAdmin = isEditableAdminRun(request, {
         participant: asObject(document['participant']), launchContext: document['launchContext'],
       });
       if (asObject(asObject(document['sessions'])['challenge_active'])['completedAt'] &&
-        !freshEditableTest) {
+        !freshEditableAdmin) {
         throw new HttpsError('failed-precondition', 'This challenge is already finished.');
       }
-      if (existing?.phase === 'chat' && !freshEditableTest) {
+      if (existing?.phase === 'chat' && !freshEditableAdmin) {
         throw new HttpsError('failed-precondition', 'Finish the current challenge first.');
       }
       tx.update(ref, { challengeActiveDraft: {
@@ -861,8 +861,8 @@ export const studyChallengeTurn = onCall({ ...callableOptions, timeoutSeconds: 1
   const messages = parseChallengeMessages(raw['messages']);
   const db = getFirestore();
   const ref = db.collection('users').doc(uid);
-  const editableTestPreview = (document: Record<string, unknown>) =>
-    isEditableEudiaTestRun(request, {
+  const editableAdminPreview = (document: Record<string, unknown>) =>
+    isEditableAdminRun(request, {
       participant: asObject(document['participant']), launchContext: document['launchContext'],
     });
   const checkpoint = await db.runTransaction(async (tx) => {
@@ -870,7 +870,7 @@ export const studyChallengeTurn = onCall({ ...callableOptions, timeoutSeconds: 1
     if (!snap.exists) throw new HttpsError('failed-precondition', 'Open the study first.');
     const document = asObject(snap.data());
     if (asObject(asObject(document['sessions'])['challenge_active'])['completedAt'] &&
-      !editableTestPreview(document)) {
+      !editableAdminPreview(document)) {
       throw new HttpsError('failed-precondition', 'This challenge is already finished.');
     }
     const draft = parseStoredChallengeDraft(document['challengeActiveDraft']);
@@ -937,7 +937,7 @@ export const studyChallengeTurn = onCall({ ...callableOptions, timeoutSeconds: 1
       if (!draft || draft.phase !== 'chat' ||
         !sameChallengeContext(parseChallengeContext(draft), context) ||
         (asObject(asObject(document['sessions'])['challenge_active'])['completedAt'] &&
-          !editableTestPreview(document))) {
+          !editableAdminPreview(document))) {
         throw new HttpsError('failed-precondition', 'This challenge changed while Eudia replied.');
       }
       const saved = parseChallengeMessages(draft.messages);

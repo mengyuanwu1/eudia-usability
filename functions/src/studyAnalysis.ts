@@ -33,7 +33,19 @@ export interface StudyProtocol {
   sessionOrder: SessionKey[];
 }
 
-export const ANALYSIS_SCHEMA_VERSION = 6 as const;
+// Only exerciseOrder varies between runs. The two other orders are derived at
+// read time, so they are never written into a participant document.
+export type StoredStudyProtocol = Omit<StudyProtocol, 'conditionOrder' | 'sessionOrder'>;
+
+export function protocolForStorage(protocol: StudyProtocol): StoredStudyProtocol {
+  return {
+    id: protocol.id,
+    version: protocol.version,
+    assignmentStrategy: protocol.assignmentStrategy,
+    exerciseOrder: [...protocol.exerciseOrder],
+  };
+}
+
 export function buildProtocol(
   exerciseOrder: readonly Intervention[],
   assignmentStrategy: AssignmentStrategy,
@@ -68,8 +80,6 @@ export interface SessionAnalysis {
   sessionKey: SessionKey;
   intervention: Intervention;
   condition: Condition;
-  orderIndex: number;
-  protocolVersion: 1;
   completedAt: string;
   surveySubmittedAt?: string;
   survey?: RatingSummary;
@@ -95,7 +105,6 @@ export function summarizeSession(
   data: unknown,
   survey?: RatingSummary,
   surveySubmittedAt?: string,
-  protocol: StudyProtocol = PROTOCOL,
   skippedAt?: string,
 ): SessionAnalysis {
   const [intervention, condition] = key.split('_') as [Intervention, Condition];
@@ -103,8 +112,6 @@ export function summarizeSession(
     sessionKey: key,
     intervention,
     condition,
-    orderIndex: protocol.sessionOrder.indexOf(key),
-    protocolVersion: protocol.version,
     completedAt,
     ...(surveySubmittedAt ? { surveySubmittedAt } : {}),
     ...(skippedAt ? { skippedAt } : {}),

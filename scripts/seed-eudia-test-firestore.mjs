@@ -6,11 +6,6 @@ const PROJECT_ID = 'eudia-usability-study-2026';
 const UID = 'study-admin-eudia-test';
 const EMAIL = 'eudia-test@users.eudia.invalid';
 const DAY = '2026-12-02';
-const SESSION_ORDER = [
-  'reflection_baseline', 'reflection_active', 'philosophy_baseline',
-  'philosophy_active', 'challenge_baseline', 'challenge_active',
-];
-
 const bestDomains = {
   'Work & Learning': 'I own a welcoming neighborhood bookshop and host small writing workshops.',
   'Leisure & Enjoyment': 'I make time to read fiction, sketch, and take unhurried weekend walks.',
@@ -110,12 +105,10 @@ export function buildSyntheticFixture({ now = new Date(), eventId = () =>
   };
   return {
     schemaVersion: 5,
-    analysisSchemaVersion: 6,
     analysisRunId: randomBytes(16).toString('hex'),
     protocol: {
       id: 'web-pilot-v1', version: 1, assignmentStrategy: 'fixed_admin',
       exerciseOrder: ['reflection', 'philosophy', 'challenge'],
-      conditionOrder: ['baseline', 'active'], sessionOrder: [...SESSION_ORDER],
     },
     participant: { source: 'preview' },
     startedAt: now, onboardingSavedAt: now,

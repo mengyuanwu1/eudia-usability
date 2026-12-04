@@ -16,14 +16,44 @@ function record(value) {
   return value && typeof value === 'object' && !Array.isArray(value) ? value : {};
 }
 
-function isDeepSubset(source, target) {
+function comparableStudyDocument(value) {
+  const data = record(value);
+  const result = { ...data };
+  delete result.analysisSchemaVersion;
+  if (data.protocol !== undefined) {
+    result.protocol = { ...record(data.protocol) };
+    delete result.protocol.sessionOrder;
+    delete result.protocol.conditionOrder;
+  }
+  if (data.sessionAnalysis !== undefined) {
+    result.sessionAnalysis = Object.fromEntries(Object.entries(record(data.sessionAnalysis))
+      .map(([key, summary]) => {
+        const compact = { ...record(summary) };
+        delete compact.orderIndex;
+        delete compact.protocolVersion;
+        return [key, compact];
+      }));
+  }
+  if (data.comparativeFeedbackAnalysis !== undefined) {
+    result.comparativeFeedbackAnalysis = { ...record(data.comparativeFeedbackAnalysis) };
+    delete result.comparativeFeedbackAnalysis.protocolVersion;
+  }
+  return result;
+}
+
+function isDeepSubsetValue(source, target) {
   if (isDeepStrictEqual(source, target)) return true;
   if (Array.isArray(source) || !source || typeof source !== 'object' ||
     !target || typeof target !== 'object' || Array.isArray(target) ||
     Object.getPrototypeOf(source) !== Object.prototype ||
     Object.getPrototypeOf(target) !== Object.prototype) return false;
   return Object.keys(source).every((key) =>
-    key === 'updatedAt' || isDeepSubset(source[key], target[key]));
+    key === 'updatedAt' || isDeepSubsetValue(source[key], target[key]));
+}
+
+function isDeepSubset(source, target) {
+  return isDeepSubsetValue(comparableStudyDocument(source),
+    comparableStudyDocument(target));
 }
 
 function quotaPreserved(name, source, target) {
@@ -46,16 +76,20 @@ export function assertSyntheticTestDocument(value) {
   const calendar = record(onboarding.calendarByDate);
   const day = record(calendar['2026-12-02']);
   const protocol = record(data.protocol);
-  if (data.schemaVersion !== 5 || data.analysisSchemaVersion !== 6 ||
+  if (data.schemaVersion !== 5 ||
+    (data.analysisSchemaVersion !== undefined && data.analysisSchemaVersion !== 6) ||
     !/^[a-f0-9]{32}$/.test(data.analysisRunId ?? '') ||
     record(data.participant).source !== 'preview' ||
-    protocol.id !== 'web-pilot-v1' || protocol.assignmentStrategy !== 'fixed_admin' ||
+    protocol.id !== 'web-pilot-v1' || protocol.version !== 1 ||
+    protocol.assignmentStrategy !== 'fixed_admin' ||
     !isDeepStrictEqual(protocol.exerciseOrder, ['reflection', 'philosophy', 'challenge']) ||
-    !isDeepStrictEqual(protocol.conditionOrder, ['baseline', 'active']) ||
-    !isDeepStrictEqual(protocol.sessionOrder, [
+    (protocol.conditionOrder !== undefined &&
+      !isDeepStrictEqual(protocol.conditionOrder, ['baseline', 'active'])) ||
+    (protocol.sessionOrder !== undefined &&
+      !isDeepStrictEqual(protocol.sessionOrder, [
       'reflection_baseline', 'reflection_active', 'philosophy_baseline',
       'philosophy_active', 'challenge_baseline', 'challenge_active',
-    ]) ||
+      ])) ||
     typeof best.writeup !== 'string' ||
     !best.writeup.startsWith('Synthetic Eudia test profile:') ||
     typeof current.writeup !== 'string' ||

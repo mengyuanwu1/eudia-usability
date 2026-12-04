@@ -35,7 +35,7 @@ test('session summary preserves ratings but omits reflective text and comments',
   );
   assert.equal(summary.intervention, 'philosophy');
   assert.equal(summary.condition, 'active');
-  assert.equal(summary.orderIndex, 3);
+  assert.equal('orderIndex' in summary, false);
   assert.equal('adminSkipped' in summary, false);
   assert.equal(summary.survey.helpful, 7);
   assert.equal(JSON.stringify(summary).includes('SECRET'), false);
@@ -44,7 +44,7 @@ test('session summary preserves ratings but omits reflective text and comments',
 test('skipped session summary records timestamp without ratings or marker', () => {
   const skippedAt = '2026-11-28T12:00:00Z';
   const summary = summarizeSession('reflection_baseline', skippedAt,
-    {}, undefined, undefined, PROTOCOL, skippedAt);
+    {}, undefined, undefined, skippedAt);
   assert.equal(summary.skippedAt, skippedAt);
   assert.equal(summary.survey, undefined);
   assert.equal('adminSkipped' in summary, false);

@@ -19,6 +19,14 @@ function account(username) {
 
 function fakeServices() {
   const source = buildSyntheticFixture({ now: new Date('2026-12-03T18:00:00Z') });
+  // This migration's source is the old, fully expanded test record even after
+  // the fixture builder starts emitting compact metadata for new records.
+  source.analysisSchemaVersion = 6;
+  source.protocol.conditionOrder = ['baseline', 'active'];
+  source.protocol.sessionOrder = [
+    'reflection_baseline', 'reflection_active', 'philosophy_baseline',
+    'philosophy_active', 'challenge_baseline', 'challenge_active',
+  ];
   const docs = new Map([
     [`users/${OLD_UID}`, source],
     [`studyEventQuota/${OLD_UID}`, {
@@ -97,6 +105,11 @@ function fakeServices() {
 test('migration accepts only the marked fictional preview document', () => {
   const fixture = buildSyntheticFixture();
   assert.equal(assertSyntheticTestDocument(fixture), fixture);
+  const compact = structuredClone(fixture);
+  delete compact.analysisSchemaVersion;
+  delete compact.protocol.sessionOrder;
+  delete compact.protocol.conditionOrder;
+  assert.equal(assertSyntheticTestDocument(compact), compact);
   assert.throws(() => assertSyntheticTestDocument({
     ...fixture, participant: { source: 'prolific' },
   }), /does not match/);
@@ -107,6 +120,27 @@ test('migration accepts only the marked fictional preview document', () => {
       bestPossibleSelf: { ...fixture.onboarding.bestPossibleSelf, writeup: 'A real reflection' },
     },
   }), /does not match/);
+});
+
+test('verification accepts a corrected document after safe metadata compaction', async () => {
+  const services = fakeServices();
+  services.source.sessionAnalysis.reflection_baseline = {
+    orderIndex: 0, protocolVersion: 1, completedAt: '2026-12-02T12:00:00Z',
+  };
+  services.source.comparativeFeedbackAnalysis = {
+    protocolVersion: 1, submittedAt: '2026-12-02T13:00:00Z',
+  };
+  await runTestMigration(services.auth, services.db, '--copy');
+  const compact = structuredClone(services.docs.get(`users/${NEW_UID}`));
+  delete compact.analysisSchemaVersion;
+  delete compact.protocol.sessionOrder;
+  delete compact.protocol.conditionOrder;
+  delete compact.sessionAnalysis.reflection_baseline.orderIndex;
+  delete compact.sessionAnalysis.reflection_baseline.protocolVersion;
+  delete compact.comparativeFeedbackAnalysis.protocolVersion;
+  services.docs.set(`users/${NEW_UID}`, compact);
+  assert.match(await runTestMigration(services.auth, services.db, '--verify'), /legacy events/);
+  assert.match(await runTestMigration(services.auth, services.db, '--cleanup'), /Removed/);
 });
 
 test('migration copies the full source using create-only, verifies, then removes legacy locations', async () => {

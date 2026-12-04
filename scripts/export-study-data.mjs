@@ -49,7 +49,7 @@ const VISIBILITY = new Set(['visible', 'hidden']);
 
 const RUN_COLUMNS = [
   'analysis_run_id', 'analysis_id_source', 'protocol_id', 'protocol_version',
-  'schema_version', 'analysis_schema_version', 'assignment_strategy', 'exercise_order',
+  'schema_version', 'assignment_strategy', 'exercise_order',
   'condition_order', 'session_order', 'source',
   'participant_age_years', 'participant_age_range', 'participant_gender', 'participant_country',
   'participant_education',
@@ -368,13 +368,10 @@ function assignedProtocol(data) {
   const exerciseOrder = validOrder ? order : EXERCISES;
   const sessionOrder = exerciseOrder.flatMap((exercise) =>
     [`${exercise}_baseline`, `${exercise}_active`]);
-  const validStoredOrder = JSON.stringify(raw.sessionOrder) === JSON.stringify(sessionOrder);
-  const strategy = validOrder && validStoredOrder &&
+  const strategy = validOrder &&
     ['randomized', 'fixed_admin', 'legacy_fixed'].includes(raw.assignmentStrategy)
     ? raw.assignmentStrategy : 'legacy_fixed';
-  return { exerciseOrder: strategy === 'legacy_fixed' && !validStoredOrder
-    ? EXERCISES : exerciseOrder, sessionOrder: strategy === 'legacy_fixed' &&
-    !validStoredOrder ? SESSION_ORDER : sessionOrder, strategy };
+  return { exerciseOrder, sessionOrder, strategy };
 }
 
 function sessionRows(analysisRunId, data, sessionOrder) {
@@ -489,8 +486,6 @@ export function projectRun(runPath, rawData, eventDocs = [], options = {}) {
     analysis_id_source: idSource,
     protocol_id: protocol.id === 'web-pilot-v1' ? protocol.id : 'web-pilot-v1',
     protocol_version: Number.isInteger(protocol.version) ? protocol.version : 1,
-    analysis_schema_version: Number.isInteger(data.analysisSchemaVersion)
-      ? data.analysisSchemaVersion : 0,
     assignment_strategy: assigned.strategy,
     exercise_order: assigned.exerciseOrder.join('|'),
     condition_order: 'baseline|active',

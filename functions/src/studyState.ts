@@ -2,8 +2,8 @@ import * as admin from 'firebase-admin';
 import { randomBytes } from 'node:crypto';
 import { CallableRequest, HttpsError, onCall } from 'firebase-functions/v2/https';
 import {
-  ANALYSIS_SCHEMA_VERSION, EXERCISES, PROTOCOL, SESSION_ORDER,
-  buildProtocol, sessionCompleteForProgress, summarizeSession,
+  EXERCISES, PROTOCOL, SESSION_ORDER,
+  buildProtocol, protocolForStorage, sessionCompleteForProgress, summarizeSession,
   type Intervention, type SessionAnalysis, type SessionKey, type StudyProtocol,
 } from './studyAnalysis';
 import {
@@ -11,7 +11,7 @@ import {
   reflectionReferencedEventIds, reflectionUsesDate, sameEventIdSet,
 } from './studyCalendar';
 import { COUNTRY_CODES } from './countryCodes';
-import { isEditableEudiaTestRun, isStudyAdmin, uidOrThrow } from './studyAuth';
+import { isEditableAdminRun, isStudyAdmin, uidOrThrow } from './studyAuth';
 import {
   completedReflectionChat, parseReflectionChatMessages, reflectionChatEvents,
   reflectionChatPrefix, type ReflectionChatMessage,
@@ -213,7 +213,6 @@ interface ReflectionActiveDraft {
 }
 
 interface StudyState {
-  protocolVersion: 1;
   protocol: StudyProtocol;
   participant?: Participant;
   startedAt?: string;
@@ -271,22 +270,19 @@ function analysisMetadata(data: admin.firestore.DocumentData | undefined): {
   if (Number(data?.['schemaVersion'] ?? 0) < 5) {
     patch['schemaVersion'] = 5;
   }
-  if (Number(data?.['analysisSchemaVersion'] ?? 0) < ANALYSIS_SCHEMA_VERSION) {
-    patch['analysisSchemaVersion'] = ANALYSIS_SCHEMA_VERSION;
-  }
-  if (data?.['protocol'] === undefined) patch['protocol'] = PROTOCOL;
+  if (data?.['protocol'] === undefined) patch['protocol'] = protocolForStorage(PROTOCOL);
   return { id, patch };
 }
 
 function emptyState(): StudyState {
   return {
-    protocolVersion: 1, protocol: PROTOCOL,
+    protocol: PROTOCOL,
     calendarEvents: [], calendarByDate: {}, sessions: {},
     surveys: { postIntervention: {} },
   };
 }
 
-function protocolFrom(data: admin.firestore.DocumentData | undefined): StudyProtocol {
+export function protocolFrom(data: admin.firestore.DocumentData | undefined): StudyProtocol {
   const raw = asRecord(data?.['protocol']);
   if (!Object.keys(raw).length) return PROTOCOL;
   const strategy = raw['assignmentStrategy'];
@@ -303,8 +299,12 @@ function protocolFrom(data: admin.firestore.DocumentData | undefined): StudyProt
   } catch {
     throw new HttpsError('internal', 'Invalid stored study protocol.');
   }
-  if (JSON.stringify(raw['sessionOrder']) !== JSON.stringify(protocol.sessionOrder) ||
-    JSON.stringify(raw['conditionOrder']) !== JSON.stringify(protocol.conditionOrder)) {
+  // Older runs included both derived arrays. Accept them for compatibility,
+  // but reject inconsistent values rather than silently changing their order.
+  if ((raw['sessionOrder'] !== undefined &&
+      JSON.stringify(raw['sessionOrder']) !== JSON.stringify(protocol.sessionOrder)) ||
+    (raw['conditionOrder'] !== undefined &&
+      JSON.stringify(raw['conditionOrder']) !== JSON.stringify(protocol.conditionOrder))) {
     throw new HttpsError('internal', 'Invalid stored study protocol.');
   }
   return protocol;
@@ -698,7 +698,6 @@ function stateFrom(data: admin.firestore.DocumentData | undefined): StudyState {
     }
     : data['launchContext'] as StoredLaunchContext | undefined;
   return {
-    protocolVersion: 1,
     protocol: protocolFrom(data),
     participant,
     ...(startedAt ? { startedAt } : {}),
@@ -1733,7 +1732,7 @@ export const studyAdminSkipStep = onCall({ region: REGION }, async (request) => 
     const now = new Date().toISOString();
     const metadata = analysisMetadata(snap.data()).patch;
     if (step === 'onboarding') {
-      if (Object.keys(state.sessions).length) {
+      if (!isEditableAdminRun(request, state) && Object.keys(state.sessions).length) {
         throw new HttpsError('failed-precondition', 'Onboarding is locked after the first activity.');
       }
       const onboarding = mergeSkippedOnboarding(state, onboardingInput,
@@ -1747,11 +1746,11 @@ export const studyAdminSkipStep = onCall({ region: REGION }, async (request) => 
         onboardingDraft: admin.firestore.FieldValue.delete() });
       return { ...state, onboarding, onboardingSavedAt: now, onboardingDraft: undefined };
     }
-    if (!completedOnboarding(state, snap.data())) {
+    if (!isEditableAdminRun(request, state) && !completedOnboarding(state, snap.data())) {
       throw new HttpsError('failed-precondition', 'Finish onboarding first.');
     }
     if (step === 'calendar') {
-      if (Object.keys(state.sessions).length) {
+      if (!isEditableAdminRun(request, state) && Object.keys(state.sessions).length) {
         throw new HttpsError('failed-precondition', 'Calendar is locked after the first activity.');
       }
       const patch = { calendarSkippedAt: now, ...metadata,
@@ -1778,8 +1777,7 @@ export const studyAdminSkipStep = onCall({ region: REGION }, async (request) => 
         sessions,
         sessionAnalysis: {
           ...asRecord(snap.data()?.['sessionAnalysis']),
-          [key]: summarizeSession(key, now, {}, undefined, undefined,
-            state.protocol, now),
+          [key]: summarizeSession(key, now, {}, undefined, undefined, now),
         },
         ...metadata,
         updatedAt: admin.firestore.FieldValue.serverTimestamp(),
@@ -1818,7 +1816,7 @@ export const studyAdminSkipStep = onCall({ region: REGION }, async (request) => 
         sessionAnalysis: {
           ...asRecord(snap.data()?.['sessionAnalysis']),
           [key]: summarizeSession(key, saved.completedAt, saved.data,
-            undefined, now, state.protocol, saved.skippedAt),
+            undefined, now, saved.skippedAt),
         },
         ...metadata,
         updatedAt: admin.firestore.FieldValue.serverTimestamp(),
@@ -1838,8 +1836,7 @@ export const studyAdminSkipStep = onCall({ region: REGION }, async (request) => 
     };
     const patch = {
       surveys: { ...state.surveys, comparative },
-      comparativeFeedbackAnalysis: { submittedAt: now, skippedAt: now,
-        protocolVersion: state.protocol.version },
+      comparativeFeedbackAnalysis: { submittedAt: now, skippedAt: now },
       completedAt: admin.firestore.FieldValue.serverTimestamp(),
       ...metadata,
       updatedAt: admin.firestore.FieldValue.serverTimestamp(),
@@ -1892,9 +1889,8 @@ export const studyGetState = onCall({ region: REGION }, async (request) => {
       startedAt: new Date().toISOString() };
     tx.create(ref, {
       schemaVersion: 5,
-      analysisSchemaVersion: ANALYSIS_SCHEMA_VERSION,
       analysisRunId,
-      protocol,
+      protocol: protocolForStorage(protocol),
       participant,
       startedAt: admin.firestore.FieldValue.serverTimestamp(),
       sessions: {},
@@ -1940,7 +1936,7 @@ export const studySaveDemographics = onCall({ region: REGION }, async (request) 
     }
     if (existing.demographics &&
       JSON.stringify(existing.demographics) === JSON.stringify(demographics)) return state;
-    if (Object.keys(state.sessions).length) {
+    if (!isEditableAdminRun(request, state) && Object.keys(state.sessions).length) {
       throw new HttpsError('failed-precondition',
         'Participant details are locked after the first activity.');
     }
@@ -1954,7 +1950,6 @@ export const studySaveDemographics = onCall({ region: REGION }, async (request) 
       participant,
       ...analysisMetadata(snap.data()).patch,
       schemaVersion: 5,
-      analysisSchemaVersion: ANALYSIS_SCHEMA_VERSION,
       updatedAt: admin.firestore.FieldValue.serverTimestamp(),
     };
     ensureDocumentCapacity(snap.data(), patch);
@@ -2026,7 +2021,7 @@ export const studySaveOnboardingProgress = onCall({ region: REGION }, async (req
     if (input.bestPossibleSelf?.writeup?.startsWith('Preview admin skip:')) {
       throw new HttpsError('failed-precondition', 'Refresh the study to use the current admin skip.');
     }
-    if (Object.keys(state.sessions).length) {
+    if (!isEditableAdminRun(request, state) && Object.keys(state.sessions).length) {
       throw new HttpsError('failed-precondition', 'Onboarding is locked after the first session.');
     }
     const onboardingDraft = mergeOnboardingProgress(state, input, new Date().toISOString());
@@ -2061,7 +2056,7 @@ export const studySaveBestPossibleSelfDraft = onCall({ region: REGION }, async (
     if (draftInput.writeup.startsWith('Preview admin skip:')) {
       throw new HttpsError('invalid-argument', 'Use the admin skip control to skip this step.');
     }
-    if (Object.keys(state.sessions).length) {
+    if (!isEditableAdminRun(request, state) && Object.keys(state.sessions).length) {
       throw new HttpsError('failed-precondition', 'Onboarding is locked after the first session.');
     }
     const bestPossibleSelf: BestPossibleSelfDraft = {
@@ -2121,7 +2116,7 @@ export const studySaveOnboarding = onCall({ region: REGION }, async (request) =>
     if (profile.bestPossibleSelf.writeup.startsWith('Preview admin skip:')) {
       throw new HttpsError('invalid-argument', 'Use the admin skip control to skip onboarding.');
     }
-    if (Object.keys(state.sessions).length) {
+    if (!isEditableAdminRun(request, state) && Object.keys(state.sessions).length) {
       throw new HttpsError('failed-precondition', 'Onboarding is locked after the first session.');
     }
     const storedOnboarding = { ...profile, calendarByDate: state.calendarByDate };
@@ -2154,7 +2149,7 @@ export const studySaveCalendarEvents = onCall({ region: REGION }, async (request
     if (!completedOnboarding(state, snap.data())) {
       throw new HttpsError('failed-precondition', 'Finish onboarding first.');
     }
-    if (Object.keys(state.sessions).length) {
+    if (!isEditableAdminRun(request, state) && Object.keys(state.sessions).length) {
       throw new HttpsError('failed-precondition', 'Calendar is locked after the first session.');
     }
     const next = { ...state, calendarEvents: events };
@@ -2178,11 +2173,12 @@ export const studySaveCalendarSetup = onCall({ region: REGION }, async (request)
     const snap = await tx.get(ref);
     const state = await stateFromSnapshot(tx, uid, snap);
     rejectAdminPaidRun(request, state);
-    if (!completedOnboarding(state, snap.data())) {
+    if (!isEditableAdminRun(request, state) && !completedOnboarding(state, snap.data())) {
       throw new HttpsError('failed-precondition', 'Finish onboarding first.');
     }
     const existing = state.calendarByDate[setup.dateKey];
-    if (existing && reflectionUsesDate(state.sessions as Record<string, unknown>, setup.dateKey)) {
+    if (!isEditableAdminRun(request, state) && existing &&
+      reflectionUsesDate(state.sessions as Record<string, unknown>, setup.dateKey)) {
       throw new HttpsError('failed-precondition',
         'This calendar day is locked because a reflection used it.');
     }
@@ -2219,7 +2215,7 @@ export const studySaveCalendarDate = onCall({ region: REGION }, async (request) 
     const snap = await tx.get(ref);
     const state = await stateFromSnapshot(tx, uid, snap);
     rejectAdminPaidRun(request, state);
-    if (!completedOnboarding(state, snap.data())) {
+    if (!isEditableAdminRun(request, state) && !completedOnboarding(state, snap.data())) {
       throw new HttpsError('failed-precondition', 'Finish onboarding first.');
     }
     const existing = state.calendarByDate[dateKey];
@@ -2228,14 +2224,32 @@ export const studySaveCalendarDate = onCall({ region: REGION }, async (request) 
     if (existing && JSON.stringify(existing.events) === JSON.stringify(events) &&
       existing.wakeTime === dayTiming?.wakeTime && existing.bedTime === dayTiming?.bedTime &&
       !state.calendarSetupDraft) return state;
-    if (existing && reflectionUsesDate(state.sessions as Record<string, unknown>, dateKey)) {
+    if (existing && reflectionUsesDate(state.sessions as Record<string, unknown>, dateKey) &&
+      !isEditableAdminRun(request, state)) {
       throw new HttpsError('failed-precondition',
         'This calendar day is locked because a reflection used it.');
+    }
+    if (existing && isEditableAdminRun(request, state)) {
+      const referenced = reflectionReferencedEventIds(
+        state.sessions as Record<string, unknown>, state.reflectionActiveDraft, dateKey);
+      const newIds = new Set(events.map((event) => event.id));
+      if (Array.isArray(asRecord(state.sessions.reflection_baseline?.data)['eventReflections']) &&
+        asRecord(state.sessions.reflection_baseline?.data)['day'] === dateKey &&
+        !sameEventIdSet(existing.events, events)) {
+        throw new HttpsError('failed-precondition',
+          'This reflection covers every calendar event. Keep the same events while editing this day.');
+      }
+      if ([...referenced].some((id) => !newIds.has(id))) {
+        throw new HttpsError('failed-precondition',
+          'An event used by a saved reflection cannot be removed. Edit its details instead.');
+      }
     }
     if (!existing && Object.keys(state.calendarByDate).length >= MAX_CALENDAR_DAYS) {
       throw new HttpsError('resource-exhausted', 'Calendar day limit reached.');
     }
-    const day: CalendarDay = { events, savedAt: new Date().toISOString(), ...dayTiming };
+    const now = new Date().toISOString();
+    const day: CalendarDay = { events, savedAt: existing?.savedAt ?? now,
+      ...(existing ? { editedAt: now } : {}), ...dayTiming };
     const calendarByDate = { ...state.calendarByDate, [dateKey]: day };
     const onboarding = { ...state.onboarding, calendarByDate };
     const next = { ...state, onboarding, calendarByDate,
@@ -2272,7 +2286,7 @@ export const studyUpdateReflectionCalendarDate = onCall({ region: REGION }, asyn
     if (!snap.exists) throw new HttpsError('failed-precondition', 'Open the study first.');
     const state = await stateFromSnapshot(tx, uid, snap);
     rejectAdminPaidRun(request, state);
-    if (state.completedAt) {
+    if (state.completedAt && !isEditableAdminRun(request, state)) {
       throw new HttpsError('failed-precondition', 'A completed study cannot be edited.');
     }
     const baseline = state.sessions.reflection_baseline;
@@ -2333,12 +2347,12 @@ export const studySaveReflectionActiveDraft = onCall({ region: REGION }, async (
     if (!snap.exists) throw new HttpsError('failed-precondition', 'Open the study first.');
     const state = await stateFromSnapshot(tx, uid, snap);
     rejectAdminPaidRun(request, state);
-    const editableTest = isEditableEudiaTestRun(request, state);
-    if (!completedOnboarding(state, snap.data()) ||
-      (!editableTest && !sessionCompleteForProgress('reflection_baseline', state.sessions.reflection_baseline))) {
+    const editableAdmin = isEditableAdminRun(request, state);
+    if ((!editableAdmin && !completedOnboarding(state, snap.data())) ||
+      (!editableAdmin && !sessionCompleteForProgress('reflection_baseline', state.sessions.reflection_baseline))) {
       throw new HttpsError('failed-precondition', 'Finish Version 1 and its check-in first.');
     }
-    if (!editableTest && (state.sessions.reflection_active?.completedAt || state.completedAt)) {
+    if (!editableAdmin && (state.sessions.reflection_active?.completedAt || state.completedAt)) {
       throw new HttpsError('failed-precondition', 'This reflection is already finished.');
     }
     const dayEvents = state.calendarByDate[dateKey]?.events ??
@@ -2406,7 +2420,7 @@ export const studyUpdateBaselineReflection = onCall({ region: REGION }, async (r
     if (!previous?.completedAt || previous.skippedAt) {
       throw new HttpsError('failed-precondition', 'Finish Version 1 before editing it.');
     }
-    if (state.completedAt) {
+    if (state.completedAt && !isEditableAdminRun(request, state)) {
       throw new HttpsError('failed-precondition', 'A completed study cannot be edited.');
     }
     const dayEvents = state.calendarByDate[day]?.events ??
@@ -2418,7 +2432,8 @@ export const studyUpdateBaselineReflection = onCall({ region: REGION }, async (r
       new Set(dayEvents.map((event) => event.id)));
     const previousDay = asRecord(previous.data)['day'];
     const dayChanged = previousDay !== day;
-    if (dayChanged && state.sessions.reflection_active?.completedAt) {
+    if (dayChanged && state.sessions.reflection_active?.completedAt &&
+      !isEditableAdminRun(request, state)) {
       throw new HttpsError('failed-precondition',
         'This date cannot change after Version 2 is completed.');
     }
@@ -2426,7 +2441,7 @@ export const studyUpdateBaselineReflection = onCall({ region: REGION }, async (r
     const editedAt = new Date().toISOString();
     const saved: Session = { ...previous, data, editedAt };
     const summary = summarizeSession('reflection_baseline', saved.completedAt, data,
-      saved.survey, saved.surveySubmittedAt, state.protocol, saved.skippedAt);
+      saved.survey, saved.surveySubmittedAt, saved.skippedAt);
     const metadata = analysisMetadata(snap.data()).patch;
     ensureDocumentCapacity(snap.data(), {
       sessions: { reflection_baseline: saved },
@@ -2456,7 +2471,7 @@ export const studySaveSession = onCall({ region: REGION }, async (request) => {
     const snap = await tx.get(ref);
     const state = await stateFromSnapshot(tx, uid, snap);
     rejectAdminPaidRun(request, state);
-    const editableTest = isEditableEudiaTestRun(request, state);
+    const editableAdmin = isEditableAdminRun(request, state);
     const sessionData = asRecord(data);
     if (sessionData['adminSkipped'] !== undefined || sessionData['preview'] === true) {
       throw new HttpsError('invalid-argument', 'Use the admin skip control to skip this activity.');
@@ -2464,14 +2479,14 @@ export const studySaveSession = onCall({ region: REGION }, async (request) => {
     if (key === 'challenge_active' && state.sessions[key]?.completedAt) {
       if (JSON.stringify(state.sessions[key]?.data) ===
         JSON.stringify(parseChallengeFinalResponse(sessionData))) return state;
-      if (!editableTest) {
+      if (!editableAdmin) {
         throw new HttpsError('failed-precondition', 'Session already finished.');
       }
     }
-    if (!completedOnboarding(state, snap.data())) {
+    if (!editableAdmin && !completedOnboarding(state, snap.data())) {
       throw new HttpsError('failed-precondition', 'Finish onboarding first.');
     }
-    if (!state.calendarSkippedAt && !state.calendarEvents.length &&
+    if (!editableAdmin && !state.calendarSkippedAt && !state.calendarEvents.length &&
       !Object.values(state.calendarByDate).some((day) =>
         Array.isArray(day.events) && day.events.length > 0)) {
       throw new HttpsError('failed-precondition', 'Save a calendar day first.');
@@ -2533,7 +2548,7 @@ export const studySaveSession = onCall({ region: REGION }, async (request) => {
     if (key === 'challenge_active') {
       data = validateChallengeFinalResponse(sessionData, state.challengeActiveDraft);
     }
-    if (!editableTest) {
+    if (!editableAdmin) {
       const index = state.protocol.sessionOrder.indexOf(key);
       for (const prior of state.protocol.sessionOrder.slice(0, index)) {
         if (!sessionCompleteForProgress(prior, state.sessions[prior])) {
@@ -2542,15 +2557,15 @@ export const studySaveSession = onCall({ region: REGION }, async (request) => {
       }
     }
     const previous = state.sessions[key];
-    if (!editableTest && sessionCompleteForProgress(key, previous)) {
+    if (!editableAdmin && sessionCompleteForProgress(key, previous)) {
       if (JSON.stringify(previous?.data) === JSON.stringify(data)) return state;
       throw new HttpsError('failed-precondition', 'Session already finished.');
     }
-    if (editableTest && previous?.completedAt && !previous.skippedAt &&
+    if (editableAdmin && previous?.completedAt && !previous.skippedAt &&
       JSON.stringify(previous.data) === JSON.stringify(data)) return state;
     const now = new Date().toISOString();
     const completedAt = previous?.completedAt ?? now;
-    const saved: Session = editableTest ? {
+    const saved: Session = editableAdmin ? {
       data, completedAt,
       ...(previous?.survey ? { survey: previous.survey } : {}),
       ...(previous?.surveySubmittedAt ? { surveySubmittedAt: previous.surveySubmittedAt } : {}),
@@ -2564,7 +2579,7 @@ export const studySaveSession = onCall({ region: REGION }, async (request) => {
       ...(key === 'reflection_active' ? { reflectionActiveDraft: undefined } : {}),
       ...(key === 'challenge_active' ? { challengeActiveDraft: undefined } : {}) };
     const summary: SessionAnalysis = summarizeSession(
-      key, completedAt, data, saved.survey, saved.surveySubmittedAt, state.protocol,
+      key, completedAt, data, saved.survey, saved.surveySubmittedAt,
     );
     const metadata = analysisMetadata(snap.data()).patch;
     const patch = {
@@ -2578,7 +2593,7 @@ export const studySaveSession = onCall({ region: REGION }, async (request) => {
         ? { challengeActiveDraft: admin.firestore.FieldValue.delete() } : {}),
     };
     ensureDocumentCapacity(snap.data(), patch);
-    if (editableTest) {
+    if (editableAdmin) {
       tx.update(ref, {
         [`sessions.${key}`]: saved,
         [`sessionAnalysis.${key}`]: summary,
@@ -2606,16 +2621,16 @@ export const studySaveSurvey = onCall({ region: REGION }, async (request) => {
     const snap = await tx.get(ref);
     const state = await stateFromSnapshot(tx, uid, snap);
     rejectAdminPaidRun(request, state);
-    const editableTest = isEditableEudiaTestRun(request, state);
+    const editableAdmin = isEditableAdminRun(request, state);
     const session = state.sessions[key];
     if (!session) {
       throw new HttpsError('failed-precondition', 'Finish this session before its survey.');
     }
     if (session.surveySubmittedAt) {
       if (JSON.stringify(session.survey) === JSON.stringify(answers)) return state;
-      if (!editableTest) throw new HttpsError('failed-precondition', 'Survey already submitted.');
+      if (!editableAdmin) throw new HttpsError('failed-precondition', 'Survey already submitted.');
     }
-    const submittedAt = editableTest && session.surveySubmittedAt
+    const submittedAt = editableAdmin && session.surveySubmittedAt
       ? session.surveySubmittedAt : new Date().toISOString();
     const canonicalSurvey: SubmittedSurvey<SurveyAnswers> = { answers, submittedAt };
     const saved: Session = {
@@ -2632,18 +2647,18 @@ export const studySaveSurvey = onCall({ region: REGION }, async (request) => {
     const next = { ...state, sessions, surveys };
     const summary: SessionAnalysis = summarizeSession(
       key, saved.completedAt, saved.data, answers, saved.surveySubmittedAt,
-      state.protocol, saved.skippedAt,
+      saved.skippedAt,
     );
     const metadata = analysisMetadata(snap.data()).patch;
     const patch = {
-      ...(editableTest ? { sessions: { [key]: saved } } : {}),
+      ...(editableAdmin ? { sessions: { [key]: saved } } : {}),
       surveys: { postIntervention: { [key]: canonicalSurvey } },
       sessionAnalysis: { [key]: summary },
       ...metadata,
       updatedAt: admin.firestore.FieldValue.serverTimestamp(),
     };
     ensureDocumentCapacity(snap.data(), patch);
-    if (editableTest) {
+    if (editableAdmin) {
       tx.update(ref, {
         [`sessions.${key}`]: saved,
         [`surveys.postIntervention.${key}`]: canonicalSurvey,
@@ -2682,7 +2697,7 @@ export const studyResetTestSession = onCall({ region: REGION }, async (request) 
     const snap = await tx.get(ref);
     if (!snap.exists) throw new HttpsError('failed-precondition', 'Open the study first.');
     const state = await stateFromSnapshot(tx, uid, snap);
-    if (!isEditableEudiaTestRun(request, state)) {
+    if (uid !== 'study-admin-eudia-test' || !isEditableAdminRun(request, state)) {
       throw new HttpsError('permission-denied',
         'Only the eudia-test preview can reset activities.');
     }
@@ -2713,16 +2728,18 @@ export const studySaveComparativeFeedback = onCall({ region: REGION }, async (re
     const snap = await tx.get(ref);
     const state = await stateFromSnapshot(tx, uid, snap);
     rejectAdminPaidRun(request, state);
-    if (!state.protocol.sessionOrder.every((key) =>
+    if (!isEditableAdminRun(request, state) && !state.protocol.sessionOrder.every((key) =>
       sessionCompleteForProgress(key, state.sessions[key]))) {
       throw new HttpsError('failed-precondition', 'Finish all activities and their check-ins first.');
     }
     if (state.comparativeFeedback) {
       const { submittedAt: _submittedAt, ...saved } = state.comparativeFeedback;
       if (JSON.stringify(saved) === JSON.stringify(feedback)) return state;
-      throw new HttpsError('failed-precondition', 'Comparative feedback already submitted.');
+      if (!isEditableAdminRun(request, state)) {
+        throw new HttpsError('failed-precondition', 'Comparative feedback already submitted.');
+      }
     }
-    const submittedAt = new Date().toISOString();
+    const submittedAt = state.comparativeFeedback?.submittedAt ?? new Date().toISOString();
     const saved: ComparativeFeedback = { ...feedback, submittedAt };
     const canonicalSurvey: SubmittedSurvey<ComparativeFeedbackInput> = {
       answers: feedback, submittedAt,
@@ -2736,14 +2753,22 @@ export const studySaveComparativeFeedback = onCall({ region: REGION }, async (re
         preferredExercise: feedback.preferredExercise,
         preferredConditionByExercise: feedback.preferredConditionByExercise,
         submittedAt,
-        protocolVersion: state.protocol.version,
       },
       ...analysisMetadata(snap.data()).patch,
-      completedAt: admin.firestore.FieldValue.serverTimestamp(),
+      completedAt: state.completedAt ?? admin.firestore.FieldValue.serverTimestamp(),
       updatedAt: admin.firestore.FieldValue.serverTimestamp(),
     };
     ensureDocumentCapacity(snap.data(), patch);
-    tx.set(ref, patch, { merge: true });
+    if (isEditableAdminRun(request, state) && state.comparativeFeedback) {
+      tx.update(ref, {
+        'surveys.comparative': canonicalSurvey,
+        comparativeFeedback: saved,
+        comparativeFeedbackAnalysis: patch.comparativeFeedbackAnalysis,
+        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+      });
+    } else {
+      tx.set(ref, patch, { merge: true });
+    }
     return next;
   });
 });

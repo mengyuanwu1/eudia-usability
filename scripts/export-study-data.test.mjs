@@ -6,7 +6,6 @@ const runPath = 'users/disposableAnonymousUid';
 const paid = {
   schemaVersion: 2,
   analysisRunId: '0123456789abcdef0123456789abcdef',
-  analysisSchemaVersion: 1,
   protocolVersion: 1,
   startedAt: '2026-11-28T08:00:00Z',
   completedAt: '2026-11-28T13:30:00Z',
@@ -204,7 +203,7 @@ test('dated calendar export separates automatic sleep markers from participant e
 });
 
 test('schema 3 exports age at study start without exposing birth date', () => {
-  const current = { ...paid, schemaVersion: 3, analysisSchemaVersion: 3,
+  const current = { ...paid, schemaVersion: 3,
     participant: { ...paid.participant, demographics: {
       birthDate: '1990-11-29', gender: 'woman', country: 'US',
       education: 'bachelors',
@@ -212,7 +211,7 @@ test('schema 3 exports age at study start without exposing birth date', () => {
   };
   const projected = projectRun(runPath, current, events);
   assert.equal(projected.run.schema_version, 3);
-  assert.equal(projected.run.analysis_schema_version, 3);
+  assert.equal('analysis_schema_version' in projected.run, false);
   assert.equal(projected.run.participant_age_years, 35);
   assert.equal(projected.run.participant_age_range, '35-44');
   assert.equal(projected.run.participant_country, 'US');
@@ -306,7 +305,7 @@ test('schema 5 exports nested quadrant ratings and action ranks without private 
     text: index === 0 ? 'PRIVATE EDITED ACTION' : item.text,
     rank: [3, 1, 5, 2, 4][index],
   }));
-  const canonical = { ...paid, schemaVersion: 5, analysisSchemaVersion: 5,
+  const canonical = { ...paid, schemaVersion: 5,
     participant: { ...paid.participant, demographics: {
       birthDate: '1990-11-29', gender: 'woman', country: 'US', education: 'bachelors',
     } },
@@ -429,7 +428,7 @@ test('preview and admin skip runs are excluded unless explicitly included', () =
 });
 
 test('legacy runs have a stable path-derived pseudonym and survey fallback', () => {
-  const legacy = { ...paid, analysisRunId: undefined, analysisSchemaVersion: undefined,
+  const legacy = { ...paid, analysisRunId: undefined,
     onboarding: { essay: 'PRIVATE ESSAY' }, calendarByDate: undefined,
     surveys: undefined };
   const first = projectRun(runPath, legacy, events);
@@ -468,7 +467,7 @@ test('dated calendar admin marker excludes run and private event text stays out'
   assert.equal(JSON.stringify(included).includes('PRIVATE SYNTHETIC'), false);
 });
 
-test('saved participant assignment drives exported order and nested comparative ratings', () => {
+test('one saved exercise order drives exported sessions and nested comparative ratings', () => {
   const exerciseOrder = ['challenge', 'reflection', 'philosophy'];
   const sessionOrder = exerciseOrder.flatMap((exercise) =>
     [`${exercise}_baseline`, `${exercise}_active`]);
@@ -476,7 +475,7 @@ test('saved participant assignment drives exported order and nested comparative 
     ...paid,
     protocol: {
       id: 'web-pilot-v1', version: 1, assignmentStrategy: 'randomized',
-      exerciseOrder, conditionOrder: ['baseline', 'active'], sessionOrder,
+      exerciseOrder,
     },
     onboarding: {
       ...paid.onboarding,
@@ -522,6 +521,12 @@ test('saved participant assignment drives exported order and nested comparative 
   assert.equal(result.run.session_order, sessionOrder.join('|'));
   assert.equal(result.sessions[0].session_key, 'challenge_baseline');
   assert.equal(result.sessions[0].order_index, 0);
+  const legacyWithRedundantOrder = projectRun(runPath, {
+    ...assigned, protocol: { ...assigned.protocol,
+      conditionOrder: ['baseline', 'active'], sessionOrder },
+  }, events);
+  assert.equal(legacyWithRedundantOrder.run.session_order, sessionOrder.join('|'));
+  assert.equal(legacyWithRedundantOrder.run.assignment_strategy, 'randomized');
   assert.equal(result.run.alignment_work_learning, 2);
   assert.equal(result.run.suggested_alignment_work_learning, 4);
   assert.equal(result.run.suggested_alignment_leisure_enjoyment, 1);

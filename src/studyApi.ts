@@ -219,7 +219,6 @@ export function sessionCompleteForProgress(_key: SessionKey, session: StudySessi
 }
 
 export interface StudyState {
-  protocolVersion: number;
   protocol: StudyProtocol;
   onboarding?: ParticipantProfile;
   onboardingDraft?: OnboardingProgressDraft;
@@ -553,7 +552,6 @@ export function setParticipantPid(value: string): LaunchContext {
   return getLaunchContext();
 }
 const emptyState = (): StudyState => ({
-  protocolVersion: 1,
   protocol: randomizedDemoProtocol(),
   participant: {
     source: launchContext.source,
@@ -743,7 +741,6 @@ function demoState(): StudyState {
     if (!raw) return saveDemoState(emptyState());
     const parsed = JSON.parse(raw) as Partial<StudyState>;
     return {
-      protocolVersion: 1,
       protocol: parsed.protocol ?? fixedProtocol(),
       onboarding: normalizeProfile(parsed.onboarding),
       onboardingDraft: normalizeProgressDraft(parsed.onboardingDraft),
@@ -973,7 +970,6 @@ async function callStudy<T>(name: string, data: unknown): Promise<T> {
 
 function cleanState(value: StudyState): StudyState {
   return {
-    protocolVersion: 1,
     protocol: value.protocol ?? fixedProtocol(),
     onboarding: normalizeProfile(value.onboarding),
     onboardingDraft: normalizeProgressDraft(value.onboardingDraft),

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { classifyStudyAuth, isEditableEudiaTestRun, uidOrThrow } from './studyAuth';
+import { classifyStudyAuth, isEditableAdminRun, uidOrThrow } from './studyAuth';
 import { CallableRequest } from 'firebase-functions/v2/https';
 
 const now = 1_800_000_000;
@@ -88,7 +88,7 @@ test('a reserved admin alias cannot be used as a participant', () => {
     'code' in error && error.code === 'unauthenticated');
 });
 
-test('only the signed synthetic preview account can edit exercises freely', () => {
+test('every signed admin can edit their own preview run, but not paid runs', () => {
   const authTime = Math.floor(Date.now() / 1000);
   const request = (uid: string, username: string, studyAdmin = true) => ({ auth: {
     uid,
@@ -97,12 +97,12 @@ test('only the signed synthetic preview account can edit exercises freely', () =
   } }) as unknown as CallableRequest<unknown>;
   const testAdmin = request('study-admin-eudia-test', 'eudia-test');
   const preview = { participant: { source: 'preview' } };
-  assert.equal(isEditableEudiaTestRun(testAdmin, preview), true);
-  assert.equal(isEditableEudiaTestRun(testAdmin, { participant: { source: 'prolific' } }), false);
-  assert.equal(isEditableEudiaTestRun(testAdmin, {
+  assert.equal(isEditableAdminRun(testAdmin, preview), true);
+  assert.equal(isEditableAdminRun(request('study-admin-eudia-millie', 'eudia-millie'), preview), true);
+  assert.equal(isEditableAdminRun(testAdmin, { participant: { source: 'prolific' } }), false);
+  assert.equal(isEditableAdminRun(testAdmin, {
     ...preview, launchContext: { source: 'prolific' },
   }), false);
-  assert.equal(isEditableEudiaTestRun(request('study-admin-eudia-millie', 'eudia-millie'), preview), false);
-  assert.equal(isEditableEudiaTestRun(request('study-admin-eudia-test', 'eudia-test', false), preview), false);
-  assert.equal(isEditableEudiaTestRun(request('study-admin-eudia-test', 'eudia-millie'), preview), false);
+  assert.equal(isEditableAdminRun(request('study-admin-eudia-test', 'eudia-test', false), preview), false);
+  assert.equal(isEditableAdminRun(request('study-admin-eudia-test', 'eudia-millie'), preview), false);
 });

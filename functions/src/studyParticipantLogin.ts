@@ -4,7 +4,7 @@ import { FieldValue, Firestore, getFirestore } from 'firebase-admin/firestore';
 import { HttpsError, onCall } from 'firebase-functions/v2/https';
 import { defineSecret } from 'firebase-functions/params';
 import {
-  ANALYSIS_SCHEMA_VERSION, EXERCISES, buildProtocol, type Intervention,
+  EXERCISES, buildProtocol, protocolForStorage, type Intervention,
 } from './studyAnalysis';
 import { classifyStudyAuth } from './studyAuth';
 
@@ -95,9 +95,8 @@ export async function createOrResumeParticipantRun(
     const protocol = buildProtocol(shuffledExercises(), 'randomized');
     tx.create(ref, {
       schemaVersion: 4,
-      analysisSchemaVersion: ANALYSIS_SCHEMA_VERSION,
       analysisRunId: randomBytes(16).toString('hex'),
-      protocol,
+      protocol: protocolForStorage(protocol),
       participant: { source, prolificPid: pid },
       startedAt: FieldValue.serverTimestamp(),
       sessions: {},

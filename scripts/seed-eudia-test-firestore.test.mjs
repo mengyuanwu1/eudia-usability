@@ -16,14 +16,14 @@ test('synthetic record uses the current onboarding schema and opens as an admin 
     eventId: () => `synthetic-test-${++counter}`,
   });
   assert.equal(fixture.schemaVersion, 5);
-  assert.equal(fixture.analysisSchemaVersion, 6);
+  assert.equal('analysisSchemaVersion' in fixture, false);
   assert.match(fixture.analysisRunId, /^[a-f0-9]{32}$/);
   assert.deepEqual(fixture.participant, { source: 'preview' });
   assert.equal(fixture.protocol.assignmentStrategy, 'fixed_admin');
-  assert.deepEqual(fixture.protocol.sessionOrder, [
-    'reflection_baseline', 'reflection_active', 'philosophy_baseline',
-    'philosophy_active', 'challenge_baseline', 'challenge_active',
-  ]);
+  assert.deepEqual(fixture.protocol.exerciseOrder,
+    ['reflection', 'philosophy', 'challenge']);
+  assert.equal('sessionOrder' in fixture.protocol, false);
+  assert.equal('conditionOrder' in fixture.protocol, false);
   assert.deepEqual(fixture.sessions, {});
   assert.deepEqual(fixture.sessionAnalysis, {});
   assert.deepEqual(fixture.surveys, { postIntervention: {} });
