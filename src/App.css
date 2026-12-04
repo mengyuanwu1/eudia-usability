@@ -287,16 +287,30 @@ h3 { font: 800 18px/1.25 Manrope,sans-serif; letter-spacing: -.025em; color: #23
 .philosopher-option span { display: block; color: #688388; font-size: 13px; line-height: 1.45; }
 .philosopher-option .philosopher-option-reason { margin-top: 9px; padding-top: 9px; border-top: 1px solid #e3efef; color: #326f70; }
 .philosopher-option .recommended-tag { display: inline-block; margin-left: 7px; color: #16847e; font-size: 11px; font-weight: 800; text-transform: uppercase; letter-spacing: .05em; }
+.philosopher-intro { display: grid; grid-template-columns: minmax(135px, 170px) minmax(0, 1fr); gap: 22px; align-items: start; margin: 22px 0; }
+.philosopher-portrait { margin: 0; }
+.philosopher-portrait img { display: block; width: 100%; aspect-ratio: 4 / 5; object-fit: cover; object-position: center top; border-radius: 13px; border: 1px solid #c8e2e1; background: #e9f5f4; }
+.philosopher-portrait figcaption { margin-top: 7px; color: #6d8789; font-size: 10px; line-height: 1.4; overflow-wrap: anywhere; }
+.philosopher-portrait a, .philosopher-source { color: #277b78; text-decoration: underline; text-underline-offset: 2px; }
+.philosopher-bio { min-width: 0; padding: 3px 0; }
+.philosopher-bio .prompt-meta { margin: 0; color: #26716d; }
+.philosopher-bio > p:not(.prompt-meta) { margin: 9px 0 11px; color: #416f73; font-size: 16px; line-height: 1.65; }
+.philosopher-source { font-size: 12px; line-height: 1.45; }
 .education-card { border-left: 4px solid #69cbc5; padding: 21px 23px; margin: 22px 0; background: #eaf8f6; border-radius: 0 13px 13px 0; }
 .education-card p { margin: 8px 0 0; color: #416f73; font-size: 16px; line-height: 1.65; }
 .philosophy-learning-card { display: grid; gap: 18px; }
 .philosophy-learning-card > div + div { border-top: 1px solid #cde8e4; padding-top: 16px; }
 .philosophy-learning-card .prompt-meta { margin: 0; color: #26716d; font-size: 11px; line-height: 1.3; }
 .philosophy-learning-card div > p:last-child { margin-top: 5px; }
+.philosopher-quote blockquote { margin: 9px 0 8px; color: #225b5d; font-family: Manrope,sans-serif; font-size: 17px; font-weight: 700; line-height: 1.55; }
 .chat-stream { display: grid; gap: 14px; margin: 20px 0 22px; max-height: 380px; overflow: auto; padding: 7px 8px 7px 2px; }
 .chat-line { max-width: 87%; border-radius: 15px; padding: 13px 16px; font-size: 15px; line-height: 1.55; white-space: pre-wrap; }
 .chat-line.assistant { justify-self: start; background: #e7f6f4; border-top-left-radius: 4px; color: #285d5f; }
 .chat-line.user { justify-self: end; background: #dceef5; border-top-right-radius: 4px; color: #294f60; }
+.philosopher-chat-turn { display: flex; align-items: flex-start; gap: 10px; min-width: 0; }
+.philosopher-chat-turn.user { justify-content: flex-end; }
+.philosopher-chat-turn .chat-line { max-width: min(87%, 620px); }
+.philosopher-chat-avatar { flex: none; width: 42px; height: 42px; object-fit: cover; object-position: center top; border-radius: 50%; border: 2px solid #c8e8e4; background: #e9f5f4; }
 .chat-speaker { display: block; margin-bottom: 4px; font-size: 11px; font-weight: 800; letter-spacing: .03em; }
 .chat-compose { display: flex; gap: 9px; align-items: flex-end; }
 .chat-compose .textarea { min-height: 75px; max-height: 170px; }
@@ -357,6 +371,10 @@ h3 { font: 800 18px/1.25 Manrope,sans-serif; letter-spacing: -.025em; color: #23
   h2 { font-size: 25px; }
   .lead { font-size: 16px; }
   .two-cols, .domain-grid, .rating-grid, .philosopher-grid { grid-template-columns: 1fr; }
+  .philosopher-intro { grid-template-columns: 100px minmax(0, 1fr); gap: 14px; }
+  .philosopher-bio > p:not(.prompt-meta) { font-size: 14px; line-height: 1.5; }
+  .philosopher-chat-avatar { width: 34px; height: 34px; }
+  .philosopher-chat-turn .chat-line { max-width: calc(100% - 44px); }
   .comparison-options { grid-template-columns: 1fr; }
   .comparison-options span { min-height: 43px; }
   .reflection-calendar-panel { padding: 15px; }

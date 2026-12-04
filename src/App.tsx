@@ -6,6 +6,8 @@ import { CurrentSelfWriteScreen, CurrentSelfDomainsScreen, QuadrantGapScreen, or
 import { OnboardingActionsScreen, orderedActions } from './OnboardingActions';
 import { CalendarDayGrid } from './CalendarDayGrid';
 import { AffectReflection, type AffectCheckpoint } from './AffectReflection';
+import { PHILOSOPHER_INTRODUCTIONS } from './philosopherIntroductions';
+import { PHILOSOPHER_PORTRAITS } from './philosopherPortraits';
 import {
   DOMAINS,
   SESSION_ORDER,
@@ -2892,6 +2894,7 @@ function PhilosophyActive({ profile, baselineAnswers, draft, update, busy, previ
     !preview && !restoredPhilosopherRecommendation(draft, profile, baselineAnswers, selectedId));
   const [recommending, setRecommending] = useState(!preview && !recommendation && phase === 'choose');
   const [sending, setSending] = useState(false);
+  const [streamingText, setStreamingText] = useState('');
   const [localError, setLocalError] = useState('');
   const chatEnd = useRef<HTMLDivElement>(null);
   const selectedIdRef = useRef(selectedId);
@@ -2933,28 +2936,31 @@ function PhilosophyActive({ profile, baselineAnswers, draft, update, busy, previ
     });
     return () => { cancelled = true; };
   }, [preview, needsFreshRecommendation, contextKey]);
-  useEffect(() => { chatEnd.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); }, [messages.length]);
+  useEffect(() => { chatEnd.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); }, [messages.length, streamingText]);
 
   const beginChat = async () => {
     if (!selected) return;
-    setSending(true); setLocalError('');
+    setSending(true); setStreamingText(''); setLocalError('');
+    update({ phase: 'chat', messages: [] });
     const startedAt = performance.now();
     try {
-      const result = await runPhilosophy({ philosopher: selected.id, messages: [], profile });
+      const result = await runPhilosophy({ philosopher: selected.id, messages: [], profile },
+        (delta) => setStreamingText((current) => current + delta));
       trackAi('philosophy_turn', 'success', startedAt);
-      update({ phase: 'chat', messages: [{ role: 'assistant', content: result.reply }] });
+      update({ messages: [{ role: 'assistant', content: result.reply }] });
     } catch (cause) { trackAi('philosophy_turn', 'error', startedAt); setLocalError(errorText(cause)); }
-    finally { setSending(false); }
+    finally { setSending(false); setStreamingText(''); }
   };
   const sendTurn = async (retryPending = false) => {
     if (!selected || sending || (retryPending && !awaitingAssistant) ||
       (!retryPending && (!input.trim() || awaitingAssistant || userTurns >= maxConversationTurns))) return;
     const next: ChatMessage[] = retryPending ? messages : [...messages, { role: 'user', content: input.trim() }];
     if (!retryPending) update({ messages: next, input: '' });
-    setSending(true); setLocalError('');
+    setSending(true); setStreamingText(''); setLocalError('');
     const startedAt = performance.now();
     try {
-      const result = await runPhilosophy({ philosopher: selected.id, messages: next, profile });
+      const result = await runPhilosophy({ philosopher: selected.id, messages: next, profile },
+        (delta) => setStreamingText((current) => current + delta));
       trackAi('philosophy_turn', 'success', startedAt);
       update({ messages: [...next, { role: 'assistant', content: result.reply }] });
     } catch (cause) {
@@ -2962,10 +2968,12 @@ function PhilosophyActive({ profile, baselineAnswers, draft, update, busy, previ
       if (!retryPending) update({ messages, input });
       setLocalError(errorText(cause));
     }
-    finally { setSending(false); }
+    finally { setSending(false); setStreamingText(''); }
   };
   const education = selected?.education ?? '';
   const digest = philosophyEducationDigest(selected?.id ?? '', education);
+  const introduction = selected ? PHILOSOPHER_INTRODUCTIONS[selected.id] : undefined;
+  const portrait = selected ? PHILOSOPHER_PORTRAITS[selected.id] : undefined;
   const chosenForSuggestion = selectedId === recommendation?.id;
   const whyThisPerson = (chosenForSuggestion ? recommendation?.reason : selectedOption?.reason)
     || 'You chose this perspective. Its central idea offers another way to explore the direction and situation you described.';
@@ -2979,8 +2987,12 @@ function PhilosophyActive({ profile, baselineAnswers, draft, update, busy, previ
       <div className="actions"><button className="btn" disabled={!options.some((person) => person.id === selectedId)} onClick={() => update({ phase: 'education' })}>Learn about {selected?.name ?? 'this philosopher'}</button></div>
     </>}
     {phase === 'education' && selected && <>
-      <p className="lead">A short introduction to the idea you’ll use in conversation.</p>
-      <div className="education-card philosophy-learning-card"><div><p className="prompt-meta">CORE IDEA</p><p>{digest.core}</p></div><div><p className="prompt-meta">IN EVERYDAY LIFE</p><p>{digest.practice}</p></div><div><p className="prompt-meta">A QUESTION TO CONSIDER</p><p>{digest.question}</p></div></div>
+      <p className="lead">Meet the thinker behind the perspective you’ll explore.</p>
+      <div className="philosopher-intro">
+        {portrait && <figure className="philosopher-portrait"><img src={portrait.src} alt={portrait.alt} /><figcaption>Image: <a href={portrait.sourceUrl} target="_blank" rel="noopener noreferrer">{portrait.credit}</a> · <a href={portrait.licenseUrl ?? portrait.sourceUrl} target="_blank" rel="noopener noreferrer">{portrait.license}</a></figcaption></figure>}
+        <div className="philosopher-bio"><p className="prompt-meta">ABOUT {selected.name.toUpperCase()}</p><p>{introduction?.bio ?? selected.summary}</p>{introduction?.bioSourceUrl && <a className="philosopher-source" href={introduction.bioSourceUrl} target="_blank" rel="noopener noreferrer">Learn more about {selected.name}</a>}</div>
+      </div>
+      <div className="education-card philosophy-learning-card"><div><p className="prompt-meta">GENERAL IDEA</p><p>{digest.core}</p></div>{introduction && <div className="philosopher-quote"><p className="prompt-meta">A WELL-KNOWN QUOTE</p><blockquote>“{introduction.quote}”</blockquote><a className="philosopher-source" href={introduction.quoteSourceUrl} target="_blank" rel="noopener noreferrer">{introduction.quoteAttribution}</a></div>}<div><p className="prompt-meta">IN EVERYDAY LIFE</p><p>{digest.practice}</p></div><div><p className="prompt-meta">A QUESTION TO CONSIDER</p><p>{digest.question}</p></div></div>
       <div className="actions"><button className="btn" onClick={() => update({ phase: 'reason' })}>Why this philosopher?</button><button className="btn ghost" onClick={() => update({ phase: 'choose' })}>Back to choices</button></div>
     </>}
     {phase === 'reason' && selected && <>
@@ -2990,7 +3002,8 @@ function PhilosophyActive({ profile, baselineAnswers, draft, update, busy, previ
     </>}
     {phase === 'chat' && selected && <>
       <div className="panel tint"><p className="prompt-meta">YOUR CONVERSATION</p><h3>{selected.name}</h3><p className="body-copy">AI portrayal of {selected.name}’s ideas, not the historical person. Explore at least three exchanges; then you can finish or keep talking.</p></div>
-      <div className="chat-stream" aria-live="polite">{messages.map((message, index) => <div className={`chat-line ${message.role}`} key={`${index}-${message.role}`}><span className="chat-speaker">{message.role === 'assistant' ? selected.name : 'You'}</span><span>{message.content}</span></div>)}{sending && <div className="chat-line assistant"><span className="chat-speaker">{selected.name}</span><span>Thinking…</span></div>}<div ref={chatEnd} /></div>
+      <div className="chat-stream philosopher-chat-stream" aria-live="polite">{messages.map((message, index) => <div className={`philosopher-chat-turn ${message.role}`} key={`${index}-${message.role}`}>{message.role === 'assistant' && portrait && <img className="philosopher-chat-avatar" src={portrait.src} alt="" aria-hidden="true" />}<div className={`chat-line ${message.role}`}><span className="chat-speaker">{message.role === 'assistant' ? selected.name : 'You'}</span><span>{message.content}</span></div></div>)}{sending && <div className="philosopher-chat-turn assistant">{portrait && <img className="philosopher-chat-avatar" src={portrait.src} alt="" aria-hidden="true" />}<div className="chat-line assistant" aria-live="off"><span className="chat-speaker">{selected.name}</span><span>{streamingText || 'Thinking…'}</span></div></div>}<div ref={chatEnd} /></div>
+      {!sending && messages.length === 0 && <div className="actions"><button className="btn ghost" onClick={() => void beginChat()}>Start conversation</button></div>}
       {awaitingAssistant && <div className="actions"><button className="btn ghost" disabled={sending} onClick={() => void sendTurn(true)}>{sending ? 'Thinking…' : `Get ${selected.name}’s reply`}</button></div>}
       {!awaitingAssistant && userTurns < maxConversationTurns && <div className="chat-compose"><label className="field" style={{ flex: 1, margin: 0 }}><span className="field-label">Your reply{userTurns < 3 ? ` · ${userTurns + 1} of at least 3` : ''}</span><textarea className="textarea" value={input} onChange={(event) => update({ input: event.target.value })} placeholder="What comes to mind?" /></label><button className="btn" disabled={!input.trim() || sending} onClick={() => void sendTurn()}>Send</button></div>}
       {!awaitingAssistant && userTurns >= maxConversationTurns && <p className="body-copy">You’ve reached the end of this conversation.</p>}

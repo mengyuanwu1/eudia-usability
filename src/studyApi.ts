@@ -1531,7 +1531,7 @@ export async function runPhilosophy(input: {
   philosopher: string;
   messages: ChatMessage[];
   profile: ParticipantProfile;
-}): Promise<{ reply: string }> {
+}, onDelta?: (delta: string) => void): Promise<{ reply: string }> {
   if (backendMode === 'demo') {
     const prompts: Record<string, { opening: string; followUp: string }> = {
       aristotle: { opening: 'I would begin with the habits that make up your days. Which one points toward the person you hope to become?', followUp: 'What small practice could help you develop that quality?' },
@@ -1550,11 +1550,23 @@ export async function runPhilosophy(input: {
     const voice = prompts[input.philosopher] ?? prompts.aristotle;
     const last = [...input.messages].reverse().find((message) => message.role === 'user')?.content;
     const excerpt = last?.trim().slice(0, 80).replace(/[.!?…]+$/u, '');
-    return {
+    const result = {
       reply: excerpt
         ? `I hear you describing “${excerpt}.” ${voice.followUp}`
         : voice.opening,
     };
+    onDelta?.(result.reply);
+    return result;
+  }
+  if (onDelta) {
+    await studyUser();
+    const fn = httpsCallable<typeof input, { reply: string }, { delta: string }>(
+      getFunctions(getApp(), 'us-central1'), 'studyPhilosophyTurn', { timeout: 130000 });
+    const result = await fn.stream(input);
+    for await (const chunk of result.stream) {
+      if (typeof chunk?.delta === 'string') onDelta(chunk.delta);
+    }
+    return result.data;
   }
   return callStudy<{ reply: string }>('studyPhilosophyTurn', input);
 }
