@@ -856,6 +856,11 @@ function draftFromSavedTestSession(key: SessionKey, data: unknown): Record<strin
         alignment: event.alignment, meaningNote: event.meaningNote,
       };
     }
+    for (const eventId of Array.isArray(saved.skippedEventIds) ? saved.skippedEventIds : []) {
+      if (typeof eventId === 'string' && !eventReflections[eventId]) {
+        eventReflections[eventId] = { skipped: true };
+      }
+    }
     return { day: saved.day, phase: affectSkipped ? 'alignment' : 'during',
       affectSkipped, eventReflections, messages: [] };
   }
@@ -888,6 +893,11 @@ function referencedCalendarEventIds(state: StudyState, dateKey: string): Set<str
   if (active.day === dateKey && Array.isArray(active.events)) {
     for (const item of active.events) {
       const eventId = asRecord(item).eventId;
+      if (typeof eventId === 'string') ids.add(eventId);
+    }
+  }
+  if (active.day === dateKey && Array.isArray(active.skippedEventIds)) {
+    for (const eventId of active.skippedEventIds) {
       if (typeof eventId === 'string') ids.add(eventId);
     }
   }
@@ -2387,7 +2397,7 @@ export default function App() {
           <main id="main" className="content-main" tabIndex={-1}>
             <div className="card main-card">
               {error && <div className="inline-error" role="alert">{error}</div>}
-              {testSessionEdit && <div className="admin-preview-note" role="status"><strong>Editing your admin run</strong><p>Save your changes when you are ready.</p><button type="button" className="btn secondary small" onClick={() => setViewOverride(null)}>Return to current step</button></div>}
+              {testSessionEdit && <div className="admin-preview-note" role="status"><strong>Editing your admin run</strong><p>Save your changes when you are ready.</p></div>}
               {testSessionEdit && step.kind === 'session' && (step.key === 'reflection_baseline' || step.key === 'reflection_active') && !availableCalendarDates(study).length &&
                 <div className="panel tint"><p className="body-copy">Save a calendar date before completing this reflection.</p><button type="button" className="btn secondary small" onClick={() => openAdminStep({ kind: 'calendar' }, { calendarStage: 'setup' })}>Open calendar</button></div>}
               {testSessionEdit && step.kind === 'survey' && !study.sessions[step.key]?.completedAt &&

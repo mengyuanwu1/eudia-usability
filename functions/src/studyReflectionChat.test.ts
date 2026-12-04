@@ -115,3 +115,31 @@ test('affect ratings remain required unless skip is explicit, and cannot be mixe
     events: [{ ...finalEvents[0], affectNow: 3 }, ...finalEvents.slice(1)],
     chatStatus: 'unavailable', messages: [] }, ids));
 });
+
+test('individual event skips remain explicit beside at least three fully rated events', () => {
+  const ids = new Set(['a', 'b', 'c', 'd']);
+  const rating = { affectDuring: 2, arousalDuring: 3, alignment: 4,
+    affectNow: 3, arousalNow: 2 };
+  const eventReflections = { a: rating, b: rating, c: rating, d: { skipped: true } };
+  const draft = parseReflectionActiveDraft({ day: '2026-12-01', phase: 'chat',
+    eventReflections, messages: [] }, ids);
+  assert.deepEqual(draft.eventReflections.d, { skipped: true });
+  const selected = ['a', 'b', 'c'].map((eventId) => ({ eventId, ...rating }));
+  validateActiveReflection({ events: selected, skippedEventIds: ['d'],
+    chatStatus: 'unavailable', messages: [] }, ids);
+  for (const skippedEventIds of [['a'], ['d', 'd'], ['foreign']]) {
+    assert.throws(() => validateActiveReflection({ events: selected, skippedEventIds,
+      chatStatus: 'unavailable', messages: [] }, ids));
+  }
+  for (const skipped of [
+    { skipped: true, affectDuring: 2 },
+    { skipped: true, meaningNote: 'Not answered' },
+    { skipped: false },
+  ]) {
+    assert.throws(() => parseReflectionActiveDraft({ day: '2026-12-01', phase: 'chat',
+      eventReflections: { ...eventReflections, d: skipped }, messages: [] }, ids));
+  }
+  assert.throws(() => parseReflectionActiveDraft({ day: '2026-12-01', phase: 'chat',
+    eventReflections: { a: rating, b: rating, c: { skipped: true }, d: { skipped: true } },
+    messages: [] }, ids));
+});

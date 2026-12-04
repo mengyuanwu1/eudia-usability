@@ -71,6 +71,11 @@ export function reflectionReferencedEventIds(
       }
     }
   }
+  if (Array.isArray(active?.['skippedEventIds'])) {
+    for (const id of active['skippedEventIds']) {
+      if (typeof id === 'string') used.add(id);
+    }
+  }
   if (activeDraft && typeof activeDraft === 'object' && !Array.isArray(activeDraft)) {
     const draft = activeDraft as Record<string, unknown>;
     const reflections = draft['eventReflections'];

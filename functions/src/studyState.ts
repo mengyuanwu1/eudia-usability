@@ -201,6 +201,7 @@ interface ReflectionActiveDraft {
   phase: ReflectionActivePhase;
   affectSkipped?: true;
   eventReflections: Record<string, {
+    skipped?: true;
     affectDuring?: number;
     arousalDuring?: number;
     alignment?: number;
@@ -1371,6 +1372,18 @@ export function parseReflectionActiveDraft(
       throw new HttpsError('invalid-argument', 'Rate events from the saved calendar date.');
     }
     const item: ReflectionActiveDraft['eventReflections'][string] = {};
+    if (value['skipped'] !== undefined && value['skipped'] !== true) {
+      throw new HttpsError('invalid-argument', 'The event skip choice is invalid.');
+    }
+    if (value['skipped'] === true) {
+      if (REFLECTION_RATING_FIELDS.some((field) => value[field] !== undefined) ||
+        value['meaningNote'] !== undefined) {
+        throw new HttpsError('invalid-argument',
+          'A skipped event cannot also contain ratings or meaning.');
+      }
+      eventReflections[eventId] = { skipped: true };
+      continue;
+    }
     for (const field of REFLECTION_RATING_FIELDS) {
       if (value[field] !== undefined) {
         if (affectSkipped && field !== 'alignment') {
@@ -1454,6 +1467,16 @@ export function validateActiveReflection(
       throw new HttpsError('invalid-argument', 'Complete all five ratings for each chosen event.');
     }
     if (item['meaningNote'] !== undefined) cleanText(item['meaningNote'], 1000, 'Meaning note');
+  }
+  const skippedEventIds = raw['skippedEventIds'];
+  if (skippedEventIds !== undefined) {
+    if (!Array.isArray(skippedEventIds) || skippedEventIds.length > 15 ||
+      skippedEventIds.some((id) => typeof id !== 'string' ||
+        !savedEventIds.has(id) || seen.has(id)) ||
+      new Set(skippedEventIds).size !== skippedEventIds.length) {
+      throw new HttpsError('invalid-argument',
+        'Skipped events must be distinct calendar events that were not rated.');
+    }
   }
   const status = raw['chatStatus'];
   const messages = parseReflectionChatMessages(raw['messages']);
@@ -2535,6 +2558,15 @@ export const studySaveSession = onCall({ region: REGION }, async (request) => {
         })) {
           throw new HttpsError('failed-precondition',
             'The reflection ratings changed. Return to the ratings step before continuing.');
+        }
+        const skippedInDraft = Object.entries(draft.eventReflections)
+          .filter(([, item]) => item.skipped === true)
+          .map(([eventId]) => eventId).sort();
+        const skippedSubmitted = Array.isArray(sessionData['skippedEventIds'])
+          ? [...sessionData['skippedEventIds'] as string[]].sort() : [];
+        if (JSON.stringify(skippedInDraft) !== JSON.stringify(skippedSubmitted)) {
+          throw new HttpsError('failed-precondition',
+            'The skipped events changed. Return to the ratings step before continuing.');
         }
       }
     }

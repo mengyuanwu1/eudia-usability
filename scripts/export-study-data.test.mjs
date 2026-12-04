@@ -175,6 +175,35 @@ test('active reflection export distinguishes skipped feeling ratings from answer
     session.session_key === 'reflection_active').reflection_affect_skipped, false);
 });
 
+test('per-event reflection skips export only a count unless responses are requested', () => {
+  const run = structuredClone(paid);
+  run.sessions.reflection_active = { completedAt: '2026-11-28T12:30:00Z', data: {
+    day: '2026-11-27', chatStatus: 'completed',
+    skippedEventIds: ['private-skip-one', 'private-skip-two'],
+    events: ['first', 'second', 'third'].map((eventId) => ({
+      eventId, eventTitle: 'PRIVATE EVENT TITLE',
+      affectDuring: 2, arousalDuring: 3, alignment: 4,
+      affectNow: 4, arousalNow: 3,
+    })), messages: [],
+  } };
+  const projected = projectRun(runPath, run, []);
+  const active = projected.sessions.find((session) => session.session_key === 'reflection_active');
+  assert.equal(active.reflection_event_skipped_count, 2);
+  assert.equal(active.reflection_affect_skipped, false);
+  assert.equal(JSON.stringify(projected).includes('private-skip-one'), false);
+
+  run.sessions.reflection_active.data.skippedEventIds = [];
+  assert.equal(projectRun(runPath, run, []).sessions.find((session) =>
+    session.session_key === 'reflection_active').reflection_event_skipped_count, 0);
+  delete run.sessions.reflection_active.data.skippedEventIds;
+  assert.equal(projectRun(runPath, run, []).sessions.find((session) =>
+    session.session_key === 'reflection_active').reflection_event_skipped_count, '');
+
+  run.sessions.reflection_active.data.skippedEventIds = ['private-skip-one'];
+  assert.deepEqual(projectRun(runPath, run, [], { includeResponses: true })
+    .responses.sessions.reflection_active.data.skippedEventIds, ['private-skip-one']);
+});
+
 test('dated calendar export separates automatic sleep markers from participant events', () => {
   const day = { events: [
     { id: 'system-wake:2026-11-26', title: 'Wake up' },

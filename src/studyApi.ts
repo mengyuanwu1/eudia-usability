@@ -134,6 +134,7 @@ export interface ReflectionActiveDraft {
   phase: ReflectionActivePhase;
   affectSkipped?: boolean;
   eventReflections: Record<string, {
+    skipped?: true;
     affectDuring?: number;
     arousalDuring?: number;
     alignment?: number;

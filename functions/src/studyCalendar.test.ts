@@ -12,14 +12,14 @@ test('calendar edits retain event IDs referenced by saved responses and an activ
       completedAt: '2026-12-01T11:00:00Z',
       data: { day: '2026-12-01', events: [
         { eventId: 'rated-one' }, { eventId: 'rated-two' },
-      ] },
+      ], skippedEventIds: ['skipped-one'] },
     },
   };
   const draft = { day: '2026-12-01', eventReflections: {
     'draft-only': { affectDuring: 4 },
   } };
   assert.deepEqual([...reflectionReferencedEventIds(sessions, draft, '2026-12-01')].sort(),
-    ['draft-only', 'old-baseline-event', 'rated-one', 'rated-two']);
+    ['draft-only', 'old-baseline-event', 'rated-one', 'rated-two', 'skipped-one']);
   assert.deepEqual([...reflectionReferencedEventIds(sessions, draft, '2026-12-02')], []);
 });
 
