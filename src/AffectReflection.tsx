@@ -2,6 +2,8 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { runReflectionTurn, trackEvent, type CalendarEvent, type ChatMessage } from './studyApi';
 import './AffectReflection.css';
 
+const eudiaAvatarUrl = `${import.meta.env.BASE_URL}eudia.png`;
+
 export type AffectPhase = 'during' | 'alignment' | 'now' | 'chat';
 
 export type AffectEventRatings = {
@@ -106,6 +108,7 @@ export function AffectReflection({ dateKey, dayText, events, draft, update, busy
   const [saveError, setSaveError] = useState('');
   const timelineRef = useRef<HTMLDivElement>(null);
   const chatLogRef = useRef<HTMLDivElement>(null);
+  const chatHeadingRef = useRef<HTMLHeadingElement>(null);
   const stored = draft.day && draft.day !== dateKey ? {} : draft.eventReflections;
   const reflections = stored && typeof stored === 'object' && !Array.isArray(stored)
     ? stored as Record<string, AffectEventRatings> : {};
@@ -146,6 +149,12 @@ export function AffectReflection({ dateKey, dayText, events, draft, update, busy
       chatLogRef.current.scrollTop = chatLogRef.current.scrollHeight;
     }
   }, [currentPhase, messages.length, chatBusy]);
+
+  useEffect(() => {
+    if (currentPhase !== 'chat') return;
+    window.scrollTo({ top: 0 });
+    chatHeadingRef.current?.focus({ preventScroll: true });
+  }, [currentPhase]);
 
   useEffect(() => {
     if (timelineRef.current) timelineRef.current.scrollTop = 0;
@@ -341,6 +350,48 @@ export function AffectReflection({ dateKey, dayText, events, draft, update, busy
     </div>;
   };
 
+  if (currentPhase === 'chat') return <div className="affect-chat-page">
+    <header className="affect-chat-header">
+      <img className="affect-chat-header-avatar" src={eudiaAvatarUrl} alt="" />
+      <div className="affect-chat-header-copy">
+        <p className="affect-chat-kicker">Reflection conversation</p>
+        <h2 id="affect-chat-title" ref={chatHeadingRef} tabIndex={-1}>Talk it through with Eudia</h2>
+        <p>{affectSkipped ? 'Explore what these moments mean to you and how they connect with what matters.' : 'Explore how your feelings changed as you considered what these moments mean to you.'}</p>
+      </div>
+      <button type="button" className="affect-edit affect-chat-edit" disabled={controlsDisabled}
+        onClick={() => void editPhase(affectSkipped ? 'alignment' : 'now')}>Edit ratings and restart chat</button>
+    </header>
+    <div className="affect-chat-log" ref={chatLogRef} role="log" aria-label="Conversation with Eudia" aria-live="polite">
+      {messages.map((message, index) => <div className={`affect-chat-turn is-${message.role}`} key={`${index}-${message.role}`}>
+        {message.role === 'assistant' && <img className="affect-chat-avatar" src={eudiaAvatarUrl} alt="" />}
+        <div className="affect-chat-message">
+          <strong>{message.role === 'assistant' ? 'Eudia' : 'You'}</strong><p>{message.content}</p>
+        </div>
+      </div>)}
+      {chatBusy && <div className="affect-chat-turn is-assistant">
+        <img className="affect-chat-avatar" src={eudiaAvatarUrl} alt="" />
+        <p className="affect-chat-pending" role="status">{affectSkipped ? 'Eudia is reflecting on what mattered…' : 'Eudia is reflecting on your ratings…'}</p>
+      </div>}
+      {!messages.length && !chatBusy && <p className="affect-chat-empty">Your conversation will appear here.</p>}
+    </div>
+    {chatFailed && <p className="affect-chat-error">Eudia could not respond. You can retry or continue without the chat.</p>}
+    {!chatBusy && (messages.length === 0 || waitingForEudia) && <div className="affect-chat-retry">
+      <button type="button" className="btn secondary" disabled={controlsDisabled} onClick={retryEudia}>{chatFailed ? 'Retry Eudia' : messages.length ? 'Ask Eudia to respond' : 'Start conversation'}</button>
+    </div>}
+    {!chatBusy && messages.at(-1)?.role === 'assistant' && userTurns < 3 && <div className="affect-chat-compose">
+      <label htmlFor="affect-chat-input">Your response to Eudia</label>
+      <textarea id="affect-chat-input" maxLength={1000} value={chatInput} disabled={controlsDisabled}
+        onChange={(event) => update({ chatInput: event.target.value })} placeholder={affectSkipped ? 'What stands out about what mattered to you?' : 'What do you notice about the difference?'} />
+      <button type="button" className="btn secondary" disabled={controlsDisabled || !chatInput.trim()} onClick={sendChat}>Send to Eudia</button>
+    </div>}
+    <div className="affect-chat-footer">
+      <span>{userTurns} of up to 3 replies</span>
+      {userTurns >= 1 && messages.at(-1)?.role === 'assistant' && <button type="button" className="btn" disabled={controlsDisabled} onClick={() => finish('completed')}>Finish reflection</button>}
+      {chatFailed && <button type="button" className="btn ghost" disabled={controlsDisabled} onClick={() => finish('unavailable')}>Continue without chat</button>}
+    </div>
+    {saveError && <p className="field-error" role="alert">{saveError}</p>}
+  </div>;
+
   return <div className="affect-flow">
     <h2>{affectSkipped ? 'What mattered on this day?' : `How did ${dayText} feel—and what mattered?`}</h2>
     <section className={`affect-stage${currentPhase === 'during' ? ' is-current' : ' is-folded'}`} aria-labelledby="affect-during-title">
@@ -360,7 +411,7 @@ export function AffectReflection({ dateKey, dayText, events, draft, update, busy
     {currentPhase !== 'during' && <section className={`affect-stage${currentPhase === 'alignment' ? ' is-current' : ' is-folded'}`} aria-labelledby="affect-alignment-title">
       <div className="affect-stage-heading"><span className="affect-stage-number">2</span>
         <div><h3 id="affect-alignment-title">How meaningful were these events to you?</h3><p>{affectSkipped ? 'Choose at least three calendar events and rate how meaningful each felt on a scale from 1 to 5.' : 'Rate how meaningful each selected event felt on a scale from 1 to 5.'}</p></div>
-        {(currentPhase === 'now' || currentPhase === 'chat') && <button type="button" className="affect-edit" disabled={controlsDisabled} onClick={() => editPhase('alignment')}>Edit</button>}
+        {currentPhase === 'now' && <button type="button" className="affect-edit" disabled={controlsDisabled} onClick={() => editPhase('alignment')}>Edit</button>}
       </div>
       {currentPhase === 'alignment' ? <>
         {affectSkipped && events.length < 3 && <><div className="affect-notice" role="alert">This calendar has fewer than three events. Add another event or choose a different calendar date to continue.</div>{recoveryControl}</>}
@@ -369,43 +420,12 @@ export function AffectReflection({ dateKey, dayText, events, draft, update, busy
       </> : <p className="affect-stage-summary">Meaning rated for {affectSkipped ? meaningEvents.length : ratedEvents.length} events</p>}
     </section>}
 
-    {!affectSkipped && (currentPhase === 'now' || currentPhase === 'chat') && <section className={`affect-stage${currentPhase === 'now' ? ' is-current' : ' is-folded'}`} aria-labelledby="affect-now-title">
+    {!affectSkipped && currentPhase === 'now' && <section className="affect-stage is-current" aria-labelledby="affect-now-title">
       <div className="affect-stage-heading"><span className="affect-stage-number">3</span>
         <div><h3 id="affect-now-title">How do those events feel now?</h3><p>Rate how each event feels after reflecting on its meaning.</p></div>
-        {currentPhase === 'chat' && <button type="button" className="affect-edit" disabled={controlsDisabled} onClick={() => void editPhase('now')}>Edit</button>}
       </div>
-      {currentPhase === 'now' ? <>
-        {renderCalendarQuestions('now')}
-        <div className="affect-stage-actions"><span>{ratedEvents.filter((event) => validRating(reflections[event.id]?.affectNow) && validRating(reflections[event.id]?.arousalNow)).length} of {ratedEvents.length} events rated</span><button type="button" className="btn" disabled={controlsDisabled || !nowRated} onClick={enterChat}>{chatBusy ? 'Opening Eudia…' : 'Continue to Eudia'}</button></div>
-      </> : <p className="affect-stage-summary">Feelings after reflection rated for {ratedEvents.length} events</p>}
-    </section>}
-
-    {currentPhase === 'chat' && <section className="affect-stage is-current" aria-labelledby="affect-chat-title">
-      <div className="affect-stage-heading"><span className="affect-stage-number">{affectSkipped ? '3' : '4'}</span>
-        <div><h3 id="affect-chat-title">Talk it through with Eudia</h3>
-          <p>{affectSkipped ? 'Explore what these moments mean to you and how they connect with what matters.' : 'Explore how your feelings changed as you considered what these moments mean to you.'}</p></div>
-      </div>
-      <div className="affect-chat-log" ref={chatLogRef} role="log" aria-label="Conversation with Eudia" aria-live="polite">
-        {messages.map((message, index) => <div className={`affect-chat-message is-${message.role}`} key={`${index}-${message.role}`}>
-          <strong>{message.role === 'assistant' ? 'Eudia' : 'You'}</strong><p>{message.content}</p>
-        </div>)}
-        {chatBusy && <p className="affect-chat-pending" role="status">{affectSkipped ? 'Eudia is reflecting on what mattered…' : 'Eudia is reflecting on your ratings…'}</p>}
-      </div>
-      {chatFailed && <p className="affect-chat-error">Eudia could not respond. You can retry or continue without the chat.</p>}
-      {!chatBusy && (messages.length === 0 || waitingForEudia) && <div className="affect-chat-retry">
-        <button type="button" className="btn secondary" disabled={controlsDisabled} onClick={retryEudia}>{chatFailed ? 'Retry Eudia' : messages.length ? 'Ask Eudia to respond' : 'Start conversation'}</button>
-      </div>}
-      {!chatBusy && messages.at(-1)?.role === 'assistant' && userTurns < 3 && <div className="affect-chat-compose">
-        <label htmlFor="affect-chat-input">Your response to Eudia</label>
-        <textarea id="affect-chat-input" maxLength={1000} value={chatInput} disabled={controlsDisabled}
-          onChange={(event) => update({ chatInput: event.target.value })} placeholder={affectSkipped ? 'What stands out about what mattered to you?' : 'What do you notice about the difference?'} />
-        <button type="button" className="btn secondary" disabled={controlsDisabled || !chatInput.trim()} onClick={sendChat}>Send to Eudia</button>
-      </div>}
-      <div className="affect-stage-actions">
-        <span>{userTurns} of up to 3 replies</span>
-        {userTurns >= 1 && messages.at(-1)?.role === 'assistant' && <button type="button" className="btn" disabled={controlsDisabled} onClick={() => finish('completed')}>Finish reflection</button>}
-        {chatFailed && <button type="button" className="btn ghost" disabled={controlsDisabled} onClick={() => finish('unavailable')}>Continue without chat</button>}
-      </div>
+      {renderCalendarQuestions('now')}
+      <div className="affect-stage-actions"><span>{ratedEvents.filter((event) => validRating(reflections[event.id]?.affectNow) && validRating(reflections[event.id]?.arousalNow)).length} of {ratedEvents.length} events rated</span><button type="button" className="btn" disabled={controlsDisabled || !nowRated} onClick={enterChat}>{chatBusy ? 'Opening Eudia…' : 'Continue to Eudia'}</button></div>
     </section>}
 
     {saveError && <p className="field-error" role="alert">{saveError}</p>}
