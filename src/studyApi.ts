@@ -137,6 +137,7 @@ export interface ReflectionActiveDraft {
     skipped?: true;
     affectDuring?: number;
     arousalDuring?: number;
+    meaningRating?: number;
     alignment?: number;
     affectNow?: number;
     arousalNow?: number;
@@ -1591,13 +1592,13 @@ export async function runReflectionTurn(input: {
       ? input.messages.at(-1)!.content : '';
     if (draft.affectSkipped) {
       const chosen = Object.entries(draft.eventReflections).find(([, item]) =>
-        typeof item.alignment === 'number' && item.alignment >= 1 && item.alignment <= 5);
+        typeof item.meaningRating === 'number' && item.meaningRating >= 1 && item.meaningRating <= 5);
       const event = state.onboarding?.calendarByDate?.[input.day]?.events.find((item) =>
         item.id === chosen?.[0]);
       const reply = lastUser
         ? 'What does that tell you about what you want to carry forward from this day?'
         : event
-          ? `You reflected on how “${event.title}” fits with what matters to you. What stands out about that moment?`
+          ? `You rated how meaningful “${event.title}” felt. What stands out about that moment?`
           : 'Which moment from this day says the most about what matters to you?';
       const messages: ChatMessage[] = [...input.messages, { role: 'assistant', content: reply }];
       saveDemoState({ ...state, reflectionActiveDraft: {

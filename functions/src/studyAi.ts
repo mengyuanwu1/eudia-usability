@@ -762,7 +762,7 @@ export const studyReflectionTurn = onCall({
   const events = reflectionChatEvents(draft['eventReflections'], calendarEvents, affectSkipped);
   if (events.length < 3) {
     throw new HttpsError('failed-precondition',
-      affectSkipped ? 'Choose value alignment for at least three calendar events.'
+      affectSkipped ? 'Rate meaning for at least three calendar events.'
         : 'Finish ratings for at least three calendar events.');
   }
   await reserveQuota(uid, 'reflection', isStudyAdmin(request));
@@ -778,7 +778,7 @@ export const studyReflectionTurn = onCall({
         },
         {
           role: 'user',
-          content: `${affectSkipped ? 'Saved events, value-alignment ratings, and optional meaning notes' : 'Saved event ratings and optional meaning notes'}: ${JSON.stringify(reflectionChatPromptEvents(events))}`,
+          content: `Saved events and participant ratings (meaningRating is the current numerical meaning score; valueAlignment and participantMeaning are legacy fields): ${JSON.stringify(reflectionChatPromptEvents(events))}`,
         },
         ...messages,
         ...(messages.length === 0 ? [{ role: 'user' as const,

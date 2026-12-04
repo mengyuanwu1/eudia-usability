@@ -204,6 +204,7 @@ interface ReflectionActiveDraft {
     skipped?: true;
     affectDuring?: number;
     arousalDuring?: number;
+    meaningRating?: number;
     alignment?: number;
     affectNow?: number;
     arousalNow?: number;
@@ -1330,13 +1331,20 @@ function parseSessionData(value: unknown): unknown {
 }
 
 const REFLECTION_RATING_FIELDS = [
-  'affectDuring', 'arousalDuring', 'alignment', 'affectNow', 'arousalNow',
+  'affectDuring', 'arousalDuring', 'meaningRating', 'alignment', 'affectNow', 'arousalNow',
 ] as const;
 type ReflectionRatingField = (typeof REFLECTION_RATING_FIELDS)[number];
+const REFLECTION_AFFECT_FIELDS = [
+  'affectDuring', 'arousalDuring', 'affectNow', 'arousalNow',
+] as const;
 
 function hasRatings(value: Record<string, unknown>, fields: readonly ReflectionRatingField[]): boolean {
   return fields.every((field) => Number.isInteger(value[field]) &&
     (value[field] as number) >= 1 && (value[field] as number) <= 5);
+}
+
+function hasMeaningRating(value: Record<string, unknown>): boolean {
+  return hasRatings(value, ['meaningRating']) || hasRatings(value, ['alignment']);
 }
 
 export function parseReflectionActiveDraft(
@@ -1357,7 +1365,7 @@ export function parseReflectionActiveDraft(
   }
   if (affectSkipped && phase === 'now') {
     throw new HttpsError('invalid-argument',
-      'Continue to the conversation after choosing value alignment.');
+      'Continue to the conversation after rating meaning.');
   }
   if (!plainRecord(raw['eventReflections'])) {
     throw new HttpsError('invalid-argument', 'Reflection ratings must be an object.');
@@ -1376,8 +1384,8 @@ export function parseReflectionActiveDraft(
       throw new HttpsError('invalid-argument', 'The event skip choice is invalid.');
     }
     if (value['skipped'] === true) {
-      if (REFLECTION_RATING_FIELDS.some((field) => value[field] !== undefined) ||
-        value['meaningNote'] !== undefined) {
+      if (REFLECTION_RATING_FIELDS.some((field) => value[field] != null) ||
+        value['meaningNote'] != null) {
         throw new HttpsError('invalid-argument',
           'A skipped event cannot also contain ratings or meaning.');
       }
@@ -1385,15 +1393,21 @@ export function parseReflectionActiveDraft(
       continue;
     }
     for (const field of REFLECTION_RATING_FIELDS) {
-      if (value[field] !== undefined) {
-        if (affectSkipped && field !== 'alignment') {
+      if (value[field] != null) {
+        if (affectSkipped && field !== 'alignment' && field !== 'meaningRating') {
           throw new HttpsError('invalid-argument',
             'Remove affect ratings when choosing to skip affect questions.');
         }
         item[field] = rating(value[field], field);
       }
     }
-    if (value['meaningNote'] !== undefined) {
+    if (item.meaningRating !== undefined && item.alignment !== undefined) {
+      throw new HttpsError('invalid-argument', 'Choose one meaning rating for each event.');
+    }
+    if (value['meaningNote'] != null) {
+      if (item.meaningRating !== undefined) {
+        throw new HttpsError('invalid-argument', 'Meaning notes belong to older reflections only.');
+      }
       const note = cleanText(value['meaningNote'], 1000, 'Meaning note');
       if (note) item.meaningNote = note;
     }
@@ -1406,12 +1420,12 @@ export function parseReflectionActiveDraft(
     throw new HttpsError('invalid-argument', 'Rate how at least three events felt first.');
   }
   if ((phase === 'now' || phase === 'chat') && values.filter((item) =>
-    hasRatings(item, affectSkipped ? ['alignment'] : [...duringFields, 'alignment'])).length < 3) {
+    hasMeaningRating(item) && (affectSkipped || hasRatings(item, duringFields))).length < 3) {
     throw new HttpsError('invalid-argument',
-      'Choose value alignment for at least three events.');
+      'Rate meaning for at least three events.');
   }
   if (!affectSkipped && phase === 'chat' && values.filter((item) =>
-    hasRatings(item, REFLECTION_RATING_FIELDS)).length < 3) {
+    hasMeaningRating(item) && hasRatings(item, REFLECTION_AFFECT_FIELDS)).length < 3) {
     throw new HttpsError('invalid-argument', 'Finish all ratings for at least three events.');
   }
   const messages = parseReflectionChatMessages(raw['messages']);
@@ -1446,7 +1460,7 @@ export function validateActiveReflection(
   const selected = raw['events'];
   if (!Array.isArray(selected) || selected.length < 3 || selected.length > 15) {
     throw new HttpsError('invalid-argument', affectSkipped
-      ? 'Choose value alignment for at least three calendar events.'
+      ? 'Rate meaning for at least three calendar events.'
       : 'Rate at least three calendar events.');
   }
   const seen = new Set<string>();
@@ -1457,16 +1471,27 @@ export function validateActiveReflection(
       throw new HttpsError('invalid-argument', 'Rate distinct events from the saved calendar date.');
     }
     seen.add(eventId);
+    for (const field of REFLECTION_RATING_FIELDS) {
+      if (item[field] != null) rating(item[field], field);
+    }
+    if (item['meaningRating'] != null && item['alignment'] != null) {
+      throw new HttpsError('invalid-argument', 'Choose one meaning rating for each event.');
+    }
     if (affectSkipped) {
-      if (!hasRatings(item, ['alignment']) || REFLECTION_RATING_FIELDS.some((field) =>
-        field !== 'alignment' && item[field] !== undefined)) {
+      if (!hasMeaningRating(item) || REFLECTION_AFFECT_FIELDS.some((field) =>
+        item[field] != null)) {
         throw new HttpsError('invalid-argument',
-          'Skip affect questions and rate value alignment for each chosen event.');
+          'Skip affect questions and rate meaning for each chosen event.');
       }
-    } else if (!hasRatings(item, REFLECTION_RATING_FIELDS)) {
+    } else if (!hasMeaningRating(item) || !hasRatings(item, REFLECTION_AFFECT_FIELDS)) {
       throw new HttpsError('invalid-argument', 'Complete all five ratings for each chosen event.');
     }
-    if (item['meaningNote'] !== undefined) cleanText(item['meaningNote'], 1000, 'Meaning note');
+    if (item['meaningNote'] != null) {
+      if (item['meaningRating'] != null) {
+        throw new HttpsError('invalid-argument', 'Meaning notes belong to older reflections only.');
+      }
+      cleanText(item['meaningNote'], 1000, 'Meaning note');
+    }
   }
   const skippedEventIds = raw['skippedEventIds'];
   if (skippedEventIds !== undefined) {
@@ -2534,7 +2559,7 @@ export const studySaveSession = onCall({ region: REGION }, async (request) => {
         if (!draft || draft.day !== dateKey || draft.phase !== 'chat') {
           throw new HttpsError('failed-precondition',
             sessionData['affectSkipped'] === true
-              ? 'Finish value alignment and the conversation first.'
+              ? 'Finish meaning ratings and the conversation first.'
               : 'Finish the reflection ratings and conversation first.');
         }
         if ((draft.affectSkipped === true) !== (sessionData['affectSkipped'] === true)) {
@@ -2553,7 +2578,7 @@ export const studySaveSession = onCall({ region: REGION }, async (request) => {
           const item = submitted.find((entry) => asRecord(entry)['eventId'] === event.eventId);
           const response = asRecord(item);
           return !item || REFLECTION_RATING_FIELDS.some((field) =>
-            response[field] !== event[field]) ||
+            (response[field] ?? undefined) !== (event[field] ?? undefined)) ||
             (response['meaningNote'] ?? '') !== (event.meaningNote ?? '');
         })) {
           throw new HttpsError('failed-precondition',

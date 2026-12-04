@@ -62,6 +62,33 @@ test('saved chat phase requires complete ratings and a completed session require
   ] }, ids);
 });
 
+test('new reflections use numerical meaning without a written note or value alignment', () => {
+  const ids = new Set(['a', 'b', 'c']);
+  const rating = { affectDuring: 2, arousalDuring: 3, meaningRating: 4,
+    affectNow: 3, arousalNow: 2 };
+  const eventReflections = { a: rating, b: rating, c: rating };
+  const draft = parseReflectionActiveDraft({ day: '2026-12-01', phase: 'chat',
+    eventReflections, messages: [] }, ids);
+  assert.equal(draft.eventReflections.a.meaningRating, 4);
+  const events = reflectionChatEvents(eventReflections, [...ids].map((id) =>
+    ({ id, title: `Event ${id}` })));
+  assert.equal(events.length, 3);
+  assert.deepEqual(reflectionChatPromptEvents(events)[0], {
+    event: 'Event a', valenceDuring: 2, valenceNow: 3, valenceChange: 1,
+    arousalDuring: 3, arousalNow: 2, arousalChange: -1, meaningRating: 4,
+  });
+  validateActiveReflection({ events: [...ids].map((eventId) => ({ eventId, ...rating })),
+    chatStatus: 'unavailable', messages: [] }, ids);
+  assert.throws(() => parseReflectionActiveDraft({ day: '2026-12-01', phase: 'chat',
+    eventReflections: { ...eventReflections, a: { ...rating, alignment: 4 } },
+    messages: [] }, ids));
+  assert.throws(() => validateActiveReflection({ events: [...ids].map((eventId) =>
+    ({ eventId, ...rating, alignment: 4 })), chatStatus: 'unavailable', messages: [] }, ids));
+  assert.throws(() => validateActiveReflection({ events: [...ids].map((eventId) =>
+    ({ eventId, ...rating, meaningNote: 'Legacy text' })),
+  chatStatus: 'unavailable', messages: [] }, ids));
+});
+
 test('explicit affect skip keeps meaning and alignment without inventing score changes', () => {
   const ids = new Set(['a', 'b', 'c']);
   const eventReflections = {
@@ -73,6 +100,13 @@ test('explicit affect skip keeps meaning and alignment without inventing score c
     affectSkipped: true, eventReflections, messages: [] }, ids);
   assert.equal(draft.affectSkipped, true);
   assert.equal(draft.eventReflections.a.meaningNote, 'I valued helping a friend.');
+  assert.doesNotThrow(() => parseReflectionActiveDraft({ day: '2026-12-01', phase: 'chat',
+    affectSkipped: true, eventReflections: { ...eventReflections,
+      b: { alignment: 4, meaningNote: null } }, messages: [] }, ids));
+  assert.throws(() => parseReflectionActiveDraft({ day: '2026-12-01', phase: 'chat',
+    affectSkipped: true, eventReflections: { ...eventReflections,
+      b: { alignment: 4, meaningNote: 4 } }, messages: [] }, ids),
+  /Meaning note must be text/);
   const events = reflectionChatEvents(eventReflections, [
     { id: 'a', title: 'Helped a friend' },
     { id: 'b', title: 'Walked home' },
@@ -91,6 +125,13 @@ test('explicit affect skip keeps meaning and alignment without inventing score c
   const finalEvents = [...ids].map((eventId) => ({ eventId, ...eventReflections[eventId as keyof typeof eventReflections] }));
   validateActiveReflection({ affectSkipped: true, events: finalEvents,
     chatStatus: 'unavailable', messages: [] }, ids);
+  validateActiveReflection({ affectSkipped: true, events: finalEvents.map((event) =>
+    ({ ...event, ...(event.eventId === 'b' ? { meaningNote: null } : {}) })),
+  chatStatus: 'unavailable', messages: [] }, ids);
+  assert.throws(() => validateActiveReflection({ affectSkipped: true,
+    events: finalEvents.map((event) => ({ ...event,
+      ...(event.eventId === 'b' ? { meaningNote: 4 } : {}) })),
+    chatStatus: 'unavailable', messages: [] }, ids), /Meaning note must be text/);
 });
 
 test('affect ratings remain required unless skip is explicit, and cannot be mixed into skip mode', () => {

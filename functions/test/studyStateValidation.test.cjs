@@ -54,7 +54,7 @@ test('active reflection checkpoints require three completed ratings per confirme
   }, ids));
   assert.throws(() => parseReflectionActiveDraft({ ...input,
     phase: 'now', eventReflections: during,
-  }, ids), /value alignment/);
+  }, ids), /meaning/);
   assert.deepEqual(parseReflectionActiveDraft({ day: input.day,
     phase: 'during', eventReflections: {},
   }, ids).eventReflections, {});

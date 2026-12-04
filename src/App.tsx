@@ -851,11 +851,20 @@ function draftFromSavedTestSession(key: SessionKey, data: unknown): Record<strin
     for (const item of Array.isArray(saved.events) ? saved.events : []) {
       const event = asRecord(item);
       if (typeof event.eventId !== 'string') continue;
+      const rated = (value: unknown): value is number =>
+        typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= 5;
       eventReflections[event.eventId] = {
-        ...(affectSkipped ? {} : { affectDuring: event.affectDuring,
-          arousalDuring: event.arousalDuring, affectNow: event.affectNow,
-          arousalNow: event.arousalNow }),
-        alignment: event.alignment, meaningNote: event.meaningNote,
+        ...(affectSkipped ? {} : {
+          ...(rated(event.affectDuring) ? { affectDuring: event.affectDuring } : {}),
+          ...(rated(event.arousalDuring) ? { arousalDuring: event.arousalDuring } : {}),
+          ...(rated(event.affectNow) ? { affectNow: event.affectNow } : {}),
+          ...(rated(event.arousalNow) ? { arousalNow: event.arousalNow } : {}),
+        }),
+        ...(rated(event.meaningRating) ? { meaningRating: event.meaningRating }
+          : rated(event.alignment) ? { alignment: event.alignment } : {}),
+        ...(rated(event.alignment) && !rated(event.meaningRating) &&
+          typeof event.meaningNote === 'string' && event.meaningNote.trim()
+          ? { meaningNote: event.meaningNote } : {}),
       };
     }
     for (const eventId of Array.isArray(saved.skippedEventIds) ? saved.skippedEventIds : []) {
@@ -1003,9 +1012,12 @@ function SavedStepReview({ step, state, onEditBaseline, baselineEditSaved }: {
             })}
           </div>}
         {events.map((event, index) => <div className="panel review-panel" key={index}><h3>{savedText(event.eventTitle) || `Event ${index + 1}`}</h3>
-          <ReviewItem label="Life area" value={event.domain} /><ReviewItem label="Alignment" value={event.alignment} />
+          <ReviewItem label="Life area" value={event.domain} />
+          <ReviewItem label="Meaning rating" value={event.meaningRating} />
+          <ReviewItem label="Value alignment" value={event.alignment} />
           {!(step.key === 'reflection_active' && data.affectSkipped === true) && <><ReviewItem label="Pleasantness during" value={event.affectDuring} /><ReviewItem label="Pleasantness looking back" value={event.affectNow} /><ReviewItem label="Activation during" value={event.arousalDuring} /><ReviewItem label="Activation looking back" value={event.arousalNow} /></>}
-          <ReviewItem label="Meaning" value={event.meaning} /><ReviewItem label="What made it meaningful" value={event.meaningNote} />
+          <ReviewItem label="Meaning" value={event.meaning} />
+          {typeof event.meaningNote === 'string' && <ReviewItem label="What made it meaningful" value={event.meaningNote} />}
         </div>)}
         {answers.map((answer, index) => <div className="panel review-panel" key={index}><h3>{savedText(questions[index]) || `Question ${index + 1}`}</h3><p className="body-copy">{savedText(answer)}</p></div>)}
         {messages.map((message, index) => <div className="panel review-panel" key={index}><ReviewItem label={message.role === 'user' ? 'You' : 'Eudia'} value={message.content} /></div>)}
