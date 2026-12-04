@@ -171,9 +171,6 @@ h3 { font: 800 18px/1.25 Manrope,sans-serif; letter-spacing: -.025em; color: #23
 .btn.small { min-height: 37px; padding: 7px 13px; font-size: 13px; }
 .inline-error { background: #fff1ef; border: 1px solid #eac1bb; color: #8c3c34; border-radius: 10px; padding: 12px 14px; font-size: 14px; margin: 16px 0; }
 .launch-warning { margin: 0 0 18px; }
-.admin-preview-note { border: 1px solid #bcdad8; border-radius: 12px; background: #eef9f7; padding: 15px 17px; margin-bottom: 24px; color: #245a5d; }
-.admin-preview-note strong { display: block; font-size: 14px; }
-.admin-preview-note p { margin: 5px 0 12px; font-size: 13px; line-height: 1.5; }
 .test-reset-control { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin: -7px 0 18px; }
 .test-reset-control > .btn { white-space: nowrap; }
 .test-reset-trigger { color: #9b4c45 !important; border-color: #e8bdb8 !important; }
@@ -218,9 +215,17 @@ h3 { font: 800 18px/1.25 Manrope,sans-serif; letter-spacing: -.025em; color: #23
 .calendar-sleep-times .field { margin-bottom: 0; }
 .calendar-time-hint { margin: 7px 0 0; color: #688387; font-size: 13px; }
 .reflection-calendar-panel { margin: 0 0 27px; padding: 17px 19px; border: 1px solid #c7e4e3; border-radius: 13px; background: #f1faf9; }
-.reflection-calendar-panel > .field { max-width: 350px; margin-bottom: 13px; }
+.reflection-calendar-toolbar { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px; }
+.reflection-calendar-toolbar .reflection-date-selector { flex: 1 1 230px; max-width: 350px; margin: 0; }
+.reflection-calendar-toolbar > .btn { min-height: 39px; }
+.reflection-calendar-toolbar > .body-copy { margin: 0; }
+.reflection-calendar-panel > .reflection-calendar-toolbar { margin-bottom: 13px; }
+.test-reset-control > .reflection-calendar-toolbar { flex: 1 1 430px; }
 .reflection-calendar-panel > .btn { min-height: 39px; }
 .reflection-calendar-panel > .btn + .btn { margin-left: 8px; }
+.reflection-min-counter { flex: none; align-self: center; color: #245a5d; font-size: 12px; font-weight: 800; white-space: nowrap; }
+.baseline-reflection-calendar .calendar-grid-heading { flex-wrap: wrap; }
+.baseline-reflection-calendar .calendar-scroll-controls { flex-wrap: wrap; align-items: center; margin-left: auto; }
 .baseline-event-reflections { margin-top: 27px; }
 .baseline-event-progress { display: flex; align-items: center; justify-content: space-between; gap: 18px; margin: 0 0 16px; }
 .baseline-event-progress h3 { margin-bottom: 4px; }

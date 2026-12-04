@@ -15,10 +15,11 @@
 .affect-recovery-controls { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
 .affect-recovery-controls .inline-calendar-editor { flex-basis: 100%; }
 .affect-event-timeline { margin-top: 19px; border: 1px solid #c9e1e1; border-radius: 16px; overflow: hidden; background: #fff; }
-.affect-timeline-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 17px; border-bottom: 1px solid #d6e9e8; background: #f2faf9; }
+.affect-timeline-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 17px; border-bottom: 1px solid #d6e9e8; background: #f2faf9; }
 .affect-timeline-heading h4 { margin: 0; padding: 7px 13px; border-radius: 999px; background: #ddf3f0; color: #21595a; font-size: 15px; white-space: nowrap; }
-.affect-timeline-nav { display: flex; gap: 6px; }
+.affect-timeline-nav { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-left: auto; }
 .affect-timeline-nav .btn { min-height: 34px; padding: 6px 10px; }
+.affect-timeline-counter { flex: none; color: #245a5d; font-size: 12px; font-weight: 800; white-space: nowrap; }
 .affect-timeline-scroll { max-height: 600px; overflow-y: auto; overscroll-behavior: contain; scrollbar-color: #9fcac8 #f0f7f7; }
 .affect-timeline-scroll:focus-visible { outline: 3px solid #0a8986; outline-offset: -3px; }
 .affect-timeline-row { display: grid; grid-template-columns: 64px minmax(130px,.9fr) minmax(0,1.3fr); align-items: stretch; gap: 10px; padding: 12px 14px 12px 0; border-bottom: 1px solid #dceaea; background: #fbfefe; }

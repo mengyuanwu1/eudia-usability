@@ -290,12 +290,14 @@ export function AffectReflection({ dateKey, dayText, events, draft, update, busy
       ? validRating(item.affectDuring) && validRating(item.arousalDuring)
       : view === 'alignment' ? validRating(item.meaningRating)
         : validRating(item.affectNow) && validRating(item.arousalNow);
+    const completedCount = selectable.filter((event) => completed(reflections[event.id] ?? {})).length;
     return <div className="affect-event-timeline">
       <div className="affect-timeline-heading">
         <h4>Your calendar</h4>
         <div className="affect-timeline-nav">
           <button type="button" className="btn ghost small" onClick={() => timelineRef.current?.scrollBy({ top: -400, behavior: 'smooth' })}>Earlier</button>
           <button type="button" className="btn ghost small" onClick={() => timelineRef.current?.scrollBy({ top: 400, behavior: 'smooth' })}>Later</button>
+          <span className="affect-timeline-counter" role="status" aria-live="polite" aria-label={`${Math.min(completedCount, 3)} of 3 events rated for this stage`}>{Math.min(completedCount, 3)} / 3 rated</span>
         </div>
       </div>
       <div className="affect-timeline-scroll" ref={timelineRef} role="region" tabIndex={0}
