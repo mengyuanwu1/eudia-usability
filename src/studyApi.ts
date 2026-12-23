@@ -321,6 +321,7 @@ export interface GeneratedChallenge {
 export interface ChallengeActiveDraft {
   phase: 'proposal' | 'chat';
   proposal: GeneratedChallenge;
+  actions?: QuadrantGapActions;
   action?: string;
   outcome?: 'done' | 'partly' | 'not_today';
   note?: string;
@@ -1016,9 +1017,11 @@ export async function trackEvent(
 export async function saveOnboarding(data: ParticipantProfile): Promise<StudyState> {
   if (backendMode === 'demo') {
     const state = demoState();
+    const legacy = state.onboarding?.quadrantGap?.actions ?? state.onboardingDraft?.quadrantGap?.actions;
     return saveDemoState({ ...state, onboardingDraft: undefined,
       onboardingSavedAt: new Date().toISOString(), onboarding: {
       ...data, calendarByDate: state.onboarding?.calendarByDate ?? {},
+      ...(legacy && data.quadrantGap ? { quadrantGap: { ...data.quadrantGap, actions: legacy } } : {}),
     } });
   }
   return cleanState(await callStudy<StudyState>('studySaveOnboarding', { data }));
@@ -1633,11 +1636,11 @@ export async function runReflectionTurn(input: {
   return callStudy<{ reply: string; messages: ChatMessage[] }>('studyReflectionTurn', input);
 }
 
-export async function generateChallenge(): Promise<GeneratedChallenge> {
+export async function generateChallenge(actions?: QuadrantGapActions): Promise<GeneratedChallenge> {
   if (backendMode === 'demo') {
     const state = demoState();
     const profile = state.onboarding;
-    const rankedAction = profile?.quadrantGap?.actions?.userInput
+    const rankedAction = (actions ?? profile?.quadrantGap?.actions)?.userInput
       ?.slice().sort((a, b) => a.rank - b.rank).find((item) => item.text.trim())?.text.trim();
     const topArea = profile?.quadrantGap?.importanceOrder?.[0];
     const proposal: GeneratedChallenge = {
@@ -1646,16 +1649,16 @@ export async function generateChallenge(): Promise<GeneratedChallenge> {
         ? `Set a five-minute timer and begin this step: ${rankedAction}`
         : `Spend five minutes planning one concrete step in ${topArea?.toLowerCase() ?? 'an area that matters to you'}.`,
       why: rankedAction
-        ? 'This follows an action you ranked during onboarding.'
+        ? 'This is a first step toward the action you put at the top of your list.'
         : 'A small action can make the direction you described during onboarding tangible today.',
       durationMinutes: 5,
     };
     saveDemoState({ ...state, challengeActiveDraft: {
-      phase: 'proposal', proposal, updatedAt: new Date().toISOString(),
+      phase: 'proposal', proposal, actions, updatedAt: new Date().toISOString(),
     } });
     return proposal;
   }
-  return callStudy<GeneratedChallenge>('studyGenerateChallenge', {});
+  return callStudy<GeneratedChallenge>('studyGenerateChallenge', actions ? { actions } : {});
 }
 
 export async function runChallengeTurn(input: ChallengeTurnInput): Promise<{
@@ -1673,7 +1676,7 @@ export async function runChallengeTurn(input: ChallengeTurnInput): Promise<{
       : 'What would be one practical next step you could take from here?';
     const messages: ChatMessage[] = [...input.messages, { role: 'assistant', content: reply }];
     saveDemoState({ ...state, challengeActiveDraft: {
-      phase: 'chat', ...input, messages, updatedAt: new Date().toISOString(),
+      phase: 'chat', ...input, actions: state.challengeActiveDraft?.actions, messages, updatedAt: new Date().toISOString(),
     } });
     return { reply, messages };
   }

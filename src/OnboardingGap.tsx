@@ -237,7 +237,7 @@ export function QuadrantGapScreen({ value, onChange, busy, onBack, onNext, sugge
       </div>
     </div>
     <div className="actions">
-      <button className="btn" disabled={!complete || busy} onClick={onNext}>{busy ? 'Saving…' : 'Save and continue to actions'}</button>
+      <button className="btn" disabled={!complete || busy} onClick={onNext}>{busy ? 'Saving…' : 'Save and continue to calendar'}</button>
       <button className="btn ghost" disabled={busy} onClick={onBack}>Back</button>
     </div>
   </>;

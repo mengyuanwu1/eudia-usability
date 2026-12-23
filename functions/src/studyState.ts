@@ -19,10 +19,12 @@ import {
 import { validateCompletedPhilosophySession } from './studyPhilosophy';
 import { validPhilosopherOptionIds } from './studyPhilosopherCatalog';
 import { canonicalProlificPid } from './studyParticipantLogin';
+import { cleanText, parseQuadrantActions, plainRecord, type QuadrantActions } from './studyInputs';
 import {
-  parseChallengeFinalResponse, parseStoredChallengeDraft,
+  isChallengeSaveRetry, parseStoredChallengeDraft,
   validateChallengeFinalResponse, type ChallengeDraft,
 } from './studyChallenge';
+export { parseQuadrantActions } from './studyInputs';
 
 const REGION = 'us-central1';
 const RUN_ID = PROTOCOL.id;
@@ -66,9 +68,6 @@ type AlignmentSection = {
   gapExisting: { userInput?: string; modelPredict?: string };
 };
 type AlignmentMap = Record<Domain, AlignmentSection>;
-type ModelAction = { id: string; text: string };
-type UserAction = ModelAction & { rank: number };
-type QuadrantActions = { modelPredict?: ModelAction[]; userInput?: UserAction[] };
 
 interface SelfReflection {
   writeup: string;
@@ -498,56 +497,6 @@ function storedValuesAlignment(gap: Record<string, unknown>): AlignmentMap {
   try { return parseValuesAlignment(gap); } catch { return {} as AlignmentMap; }
 }
 
-const ACTION_IDS = ['action-1', 'action-2', 'action-3', 'action-4', 'action-5'];
-
-function actionItems(value: unknown, user: boolean): ModelAction[] | UserAction[] {
-  if (!Array.isArray(value) || value.length !== ACTION_IDS.length) {
-    throw new HttpsError('invalid-argument', 'Provide exactly five aligned actions.');
-  }
-  const seen = new Set<string>();
-  const ranks = new Set<number>();
-  const items = value.map((item) => {
-    if (!plainRecord(item)) {
-      throw new HttpsError('invalid-argument', 'Each aligned action must be an object.');
-    }
-    const id = item['id'];
-    if (typeof id !== 'string' || !ACTION_IDS.includes(id) || seen.has(id)) {
-      throw new HttpsError('invalid-argument', 'Aligned actions need unique action IDs.');
-    }
-    seen.add(id);
-    const text = cleanText(item['text'], 500, `${id} text`);
-    if (!text) throw new HttpsError('invalid-argument', 'Write an action for each item.');
-    if (!user) return { id, text };
-    const rank = item['rank'];
-    if (typeof rank !== 'number' || !Number.isInteger(rank) || rank < 1 || rank > 5 ||
-      ranks.has(rank)) {
-      throw new HttpsError('invalid-argument', 'Rank each action from 1 to 5.');
-    }
-    ranks.add(rank);
-    return { id, text, rank };
-  });
-  return user ? (items as UserAction[]).sort((left, right) => left.rank - right.rank) : items;
-}
-
-export function parseQuadrantActions(value: unknown, requireUser = false): QuadrantActions {
-  if (!plainRecord(value)) {
-    throw new HttpsError('invalid-argument', 'Aligned actions must be an object.');
-  }
-  const modelPredict = value['modelPredict'] === undefined ? undefined
-    : Array.isArray(value['modelPredict']) && value['modelPredict'].length === 0
-      ? [] : actionItems(value['modelPredict'], false) as ModelAction[];
-  const userInput = value['userInput'] === undefined ? undefined
-    : Array.isArray(value['userInput']) && value['userInput'].length === 0 && !requireUser
-      ? [] : actionItems(value['userInput'], true) as UserAction[];
-  if (requireUser && (!userInput || userInput.length !== ACTION_IDS.length)) {
-    throw new HttpsError('invalid-argument', 'Rank five aligned actions before continuing.');
-  }
-  return {
-    ...(modelPredict !== undefined ? { modelPredict } : {}),
-    ...(userInput !== undefined ? { userInput } : {}),
-  };
-}
-
 function storedQuadrantActions(value: unknown): QuadrantActions | undefined {
   if (value === undefined) return undefined;
   try { return parseQuadrantActions(value); } catch { return undefined; }
@@ -817,11 +766,6 @@ function asRecord(value: unknown): Record<string, unknown> {
     ? value as Record<string, unknown> : {};
 }
 
-function plainRecord(value: unknown): value is Record<string, unknown> {
-  return !!value && typeof value === 'object' && !Array.isArray(value) &&
-    (Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null);
-}
-
 function mergedForSize(base: unknown, patch: unknown): unknown {
   if (!plainRecord(base) || !plainRecord(patch)) return patch;
   const next: Record<string, unknown> = { ...base };
@@ -845,17 +789,6 @@ export function ensureDocumentCapacity(
     throw new HttpsError('resource-exhausted',
       'Study record is full. Shorten a response or use fewer calendar notes.');
   }
-}
-
-function cleanText(value: unknown, max: number, name: string): string {
-  if (typeof value !== 'string') {
-    throw new HttpsError('invalid-argument', `${name} must be text.`);
-  }
-  const text = value.trim();
-  if (text.length > max) {
-    throw new HttpsError('invalid-argument', `${name} is too long.`);
-  }
-  return text;
 }
 
 export function parseBestPossibleSelfDraft(value: unknown): Omit<BestPossibleSelfDraft, 'updatedAt'> {
@@ -1170,7 +1103,7 @@ export function parseDemographics(value: unknown): Demographics {
   };
 }
 
-function parseProfile(value: unknown): Profile {
+export function parseOnboardingProfile(value: unknown, previousActions?: QuadrantActions): Profile {
   const raw = asRecord(value);
   if (raw['adminSkipped'] === true) {
     throw new HttpsError('failed-precondition', 'Refresh the study to use the current admin skip.');
@@ -1213,10 +1146,11 @@ function parseProfile(value: unknown): Profile {
     const alignment = parseValuesAlignment(gap, true);
     const importanceOrder = gap['importanceOrder'] === undefined
       ? undefined : parseImportanceOrder(gap['importanceOrder']);
-    const actions = parseQuadrantActions(gap['actions'], true);
+    // New clients rank actions in the challenge. Preserve an existing legacy ranking on edits.
+    const actions = gap['actions'] === undefined ? previousActions : parseQuadrantActions(gap['actions'], true);
     quadrantGap = { alignment,
       ...(importanceOrder ? { importanceOrder } : {}),
-      actions,
+      ...(actions ? { actions } : {}),
     };
   }
   return { bestPossibleSelf: { writeup, domains },
@@ -2146,12 +2080,14 @@ export const studySaveBestPossibleSelfDraft = onCall({ region: REGION }, async (
 
 export const studySaveOnboarding = onCall({ region: REGION }, async (request) => {
   const uid = uidOrThrow(request);
-  const profile = parseProfile(asRecord(request.data)['data']);
+  const input = asRecord(request.data)['data'];
   const ref = runRef(uid);
   return admin.firestore().runTransaction(async (tx) => {
     const snap = await tx.get(ref);
     const state = await stateFromSnapshot(tx, uid, snap);
     rejectAdminPaidRun(request, state);
+    const profile = parseOnboardingProfile(input,
+      state.onboarding?.quadrantGap?.actions ?? state.onboardingDraft?.quadrantGap?.actions);
     if (!isStudyAdmin(request) && state.protocol.assignmentStrategy !== 'legacy_fixed' &&
       !state.participant?.demographics) {
       throw new HttpsError('failed-precondition', 'Complete participant details first.');
@@ -2525,8 +2461,7 @@ export const studySaveSession = onCall({ region: REGION }, async (request) => {
       throw new HttpsError('invalid-argument', 'Use the admin skip control to skip this activity.');
     }
     if (key === 'challenge_active' && state.sessions[key]?.completedAt) {
-      if (JSON.stringify(state.sessions[key]?.data) ===
-        JSON.stringify(parseChallengeFinalResponse(sessionData))) return state;
+      if (isChallengeSaveRetry(state.sessions[key]?.data, sessionData)) return state;
       if (!editableAdmin) {
         throw new HttpsError('failed-precondition', 'Session already finished.');
       }

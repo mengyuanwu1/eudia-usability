@@ -1,6 +1,6 @@
 import { useState, type DragEvent } from 'react';
 import type { QuadrantGapActions, RankedActionItem } from './studyApi';
-import './OnboardingActions.css';
+import './ChallengeActions.css';
 
 const IDS = ['action-1', 'action-2', 'action-3', 'action-4', 'action-5'];
 
@@ -14,14 +14,13 @@ export function orderedActions(value: QuadrantGapActions | undefined): RankedAct
     .map((item, index) => ({ ...item, rank: index + 1 }));
 }
 
-export function OnboardingActionsScreen({ value, onChange, busy, suggesting, suggestionError, onRetry, onBack, onNext }: {
+export function ChallengeActionsScreen({ value, onChange, busy, suggesting, suggestionError, onRetry, onNext }: {
   value: QuadrantGapActions;
   onChange: (value: QuadrantGapActions) => void;
   busy: boolean;
   suggesting: boolean;
   suggestionError?: string;
   onRetry: () => void;
-  onBack: () => void;
   onNext: () => void;
 }) {
   const [draggingId, setDraggingId] = useState<string | null>(null);
@@ -59,12 +58,12 @@ export function OnboardingActionsScreen({ value, onChange, busy, suggesting, sug
   const endDrag = () => { setDraggingId(null); setDropTarget(null); };
 
   return <>
-    <p className="eyebrow">Onboarding · aligned actions</p>
-    <h2>Which actions fit the life you want to build?</h2>
-    <p className="lead">Put these five possibilities in the order you would most want to try. Double-click an action to edit it.</p>
+    <h2>What would you like to try first?</h2>
+    <p className="lead">Put the action you most want to try at the top. Eudia will turn your first choice into a five-minute challenge.</p>
     {suggesting && <p className="gap-suggestion-status" role="status">Eudia is drafting five possibilities from your reflections and values map…</p>}
     {suggestionError && <p className="gap-suggestion-error" role="alert">Eudia could not draft the actions. You can write five yourself. {suggestionError} <button type="button" className="gap-retry-button" disabled={busy || suggesting} onClick={onRetry}>Try again</button></p>}
-    <div className="action-list" role="list" aria-label="Actions in your preferred order">
+    {!suggesting && <p className="field-hint">Select any action to edit it. Drag or use the arrows to change the order.</p>}
+    {!suggesting && <div className="action-list" role="list" aria-label="Actions in your preferred order">
       {items.map((item, index) => <div key={item.id} role="listitem"
         className={`action-card${draggingId === item.id ? ' is-dragging' : ''}${dropTarget === item.id ? ' is-drop-target' : ''}`}
         onDragOver={(event) => {
@@ -73,6 +72,7 @@ export function OnboardingActionsScreen({ value, onChange, busy, suggesting, sug
         }}
         onDrop={(event) => { event.preventDefault(); if (draggingId) moveItem(draggingId, item.id); endDrag(); }}>
         <div className="action-card-content">
+          <span className="action-rank" aria-hidden="true">{index + 1}</span>
           {editingId === item.id ? <label className="action-text-label">
             <span className="sr-only">Edit action at rank {index + 1}</span>
             <textarea className="textarea" value={item.text} onChange={(event) => updateText(item.id, event.target.value)}
@@ -86,11 +86,9 @@ export function OnboardingActionsScreen({ value, onChange, busy, suggesting, sug
               autoFocus disabled={busy} maxLength={500} placeholder="Write an action that fits your direction" />
           </label> : <button type="button" className="action-text-preview"
             disabled={busy || suggesting}
-            aria-label={`Action at rank ${index + 1}: ${item.text || 'blank'}. Double-click or press Enter to edit.`}
-            onDoubleClick={() => editItem(item)}
-            onClick={(event) => { if (event.detail === 0) editItem(item); }}
-            onPointerUp={(event) => { if (event.pointerType === 'touch' || event.pointerType === 'pen') editItem(item); }}
-            title="Double-click to edit">{item.text || <span className="action-text-placeholder">Double-click to write an action</span>}</button>}
+            aria-label={`Edit action at rank ${index + 1}: ${item.text || 'blank'}`}
+            onClick={() => editItem(item)}
+            title="Edit action">{item.text || <span className="action-text-placeholder">Write an action</span>}</button>}
           <div className="gap-reorder-controls">
             <button type="button" className="gap-reorder-button gap-drag-handle" draggable={!busy && !suggesting}
               onDragStart={(event) => startDrag(event, item.id)} onDragEnd={endDrag}
@@ -102,11 +100,10 @@ export function OnboardingActionsScreen({ value, onChange, busy, suggesting, sug
           </div>
         </div>
       </div>)}
-    </div>
+    </div>}
     <p className="sr-only" role="status" aria-live="polite">{announcement}</p>
     <div className="actions">
-      <button className="btn" disabled={!complete || busy || suggesting} onClick={onNext}>{busy ? 'Saving…' : 'Save actions and continue to calendar'}</button>
-      <button className="btn ghost" disabled={busy} onClick={onBack}>Back</button>
+      <button type="button" className="btn" disabled={!complete || busy || suggesting} onClick={onNext}>{busy ? 'Creating your challenge…' : 'Create my five-minute challenge'}</button>
     </div>
   </>;
 }

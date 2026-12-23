@@ -203,8 +203,8 @@ function quadrantGapTextByDomain(gap) {
   }));
 }
 
-function quadrantActions(gap) {
-  const actions = object(gap.actions);
+function quadrantActions(source) {
+  const actions = object(source.actions);
   const predicted = Array.isArray(actions.modelPredict) ? actions.modelPredict.map(object) : [];
   const submitted = Array.isArray(actions.userInput) ? actions.userInput.map(object) : [];
   const byPredictedId = new Map(predicted.filter((item) => ACTION_IDS.includes(item.id))
@@ -228,6 +228,22 @@ function quadrantActions(gap) {
     modelPredict: predicted,
     userInput: submitted,
   };
+}
+
+function actionRankings(data, gap) {
+  const session = object(object(data.sessions).challenge_active);
+  const saved = object(session.data);
+  const draft = object(data.challengeActiveDraft);
+  // An admin can be editing a completed run. Prefer the newer complete ranking
+  // and keep the model suggestions paired with that same submission.
+  const draftIsNewer = iso(draft.updatedAt) > (iso(session.editedAt) || iso(session.completedAt));
+  const sources = draftIsNewer ? [draft, saved] : [saved, draft];
+  for (const source of sources) {
+    if (!source.actions) continue;
+    const actions = quadrantActions(source);
+    if (actions.ranked) return actions;
+  }
+  return quadrantActions(gap);
 }
 
 function importanceRanks(value) {
@@ -484,7 +500,7 @@ export function projectRun(runPath, rawData, eventDocs = [], options = {}) {
   const gapDetails = Object.fromEntries(GAP_DOMAINS.map((domain) =>
     [domain, domainGap(gap, domain)]));
   const importance = importanceRanks(gap.importanceOrder);
-  const actions = quadrantActions(gap);
+  const actions = actionRankings(data, gap);
   const startedAt = iso(data.startedAt || data.createdAt);
   const participantAgeYears = ageYearsAtStart(demographics.birthDate, startedAt);
   const run = {

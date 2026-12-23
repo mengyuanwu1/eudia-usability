@@ -371,6 +371,46 @@ test('schema 5 exports nested quadrant ratings and action ranks without private 
   assert.equal('insights' in sensitive.responses.onboarding.quadrantGap, false);
 });
 
+test('challenge rankings take precedence over onboarding without exposing text in the default export', () => {
+  const modelPredict = Array.from({ length: 5 }, (_, index) => ({
+    id: `action-${index + 1}`, text: `PRIVATE SUGGESTION ${index + 1}`,
+  }));
+  const legacy = modelPredict.map((item, index) => ({ ...item, rank: index + 1 }));
+  const submitted = modelPredict.map((item, index) => ({
+    ...item, rank: 5 - index, text: index === 0 ? 'PRIVATE REVISION' : item.text,
+  }));
+  const run = { ...paid, onboarding: { quadrantGap: { actions: { userInput: legacy } } },
+    sessions: { challenge_active: { completedAt: '2026-11-28T12:05:00Z',
+      data: { actions: { modelPredict, userInput: submitted } } } },
+  };
+  const check = (expected, predicted) => {
+    const normal = projectRun(runPath, run);
+    assert.equal(normal.run.actions_present, true);
+    assert.equal(normal.run.actions_ranked, true);
+    assert.equal(normal.run.action_rank_1, expected[0].rank);
+    assert.equal(normal.run.action_edited_1, true);
+    assert.equal(normal.run.action_edited_2, !predicted.length);
+    assert.equal(JSON.stringify(normal).includes('PRIVATE'), false);
+    const sensitive = projectRun(runPath, run, [], { includeResponses: true });
+    assert.deepEqual(sensitive.responses.quadrant_actions,
+      { model_predict: predicted, user_input: expected });
+  };
+  check(submitted, modelPredict);
+  const revised = submitted.map((item, index) => ({
+    ...item, text: `PRIVATE MANUAL ${index}`, rank: [2, 3, 4, 5, 1][index],
+  }));
+  run.challengeActiveDraft = { updatedAt: '2026-11-28T12:06:00Z', actions: { userInput: revised } };
+  check(revised, []);
+  run.sessions.challenge_active.editedAt = '2026-11-28T12:07:00Z';
+  check(submitted, modelPredict);
+  delete run.sessions.challenge_active;
+  delete run.onboarding.quadrantGap.actions;
+  check(revised, []);
+  run.challengeActiveDraft.actions.userInput = revised.slice(0, 3);
+  run.onboarding.quadrantGap.actions = { userInput: legacy };
+  check(legacy, []);
+});
+
 test('manual action fallback stays exportable when model predictions are absent', () => {
   const userInput = Array.from({ length: 5 }, (_, index) => ({
     id: `action-${index + 1}`, text: `PRIVATE MANUAL ACTION ${index + 1}`,

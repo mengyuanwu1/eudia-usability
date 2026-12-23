@@ -1,4 +1,5 @@
 import { HttpsError } from 'firebase-functions/v2/https';
+import { parseQuadrantActions, type QuadrantActions } from './studyInputs';
 
 export type ChallengeOutcome = 'done' | 'partly' | 'not_today';
 export type ChallengeChatStatus = 'completed' | 'unavailable';
@@ -20,6 +21,7 @@ export type ChallengeContext = {
 export type ChallengeDraft = {
   phase: 'proposal' | 'chat';
   proposal: ChallengeProposal;
+  actions?: QuadrantActions;
   action?: string;
   outcome?: ChallengeOutcome;
   note?: string;
@@ -28,6 +30,11 @@ export type ChallengeDraft = {
   messages?: ChallengeMessage[];
   chatUnavailableAt?: string;
   updatedAt: string;
+};
+type ChallengeResult = ChallengeContext & {
+  actions?: QuadrantActions;
+  messages: ChallengeMessage[];
+  chatStatus: ChallengeChatStatus;
 };
 
 export const MAX_CHALLENGE_USER_TURNS = 6;
@@ -107,16 +114,27 @@ export function sameChallengeContext(left: ChallengeContext, right: ChallengeCon
   return JSON.stringify(left) === JSON.stringify(right);
 }
 
+/** Retain the chosen priorities when the proposal becomes a chat and with each later reply. */
+export function challengeChatDraft(
+  draft: ChallengeDraft, context: ChallengeContext, messages: ChallengeMessage[],
+): ChallengeDraft {
+  return { phase: 'chat', ...context, ...(draft.actions ? { actions: draft.actions } : {}),
+    messages, updatedAt: new Date().toISOString() };
+}
+
 export function parseStoredChallengeDraft(value: unknown): ChallengeDraft | undefined {
   try {
     const raw = record(value);
     const proposal = parseChallengeProposal(raw['proposal']);
+    const actions = raw['actions'] === undefined ? undefined : parseQuadrantActions(raw['actions'], true);
     const updatedAt = timestamp(raw['updatedAt'], 'Challenge update time');
-    if (raw['phase'] === 'proposal') return { phase: 'proposal', proposal, updatedAt };
+    if (raw['phase'] === 'proposal') {
+      return { phase: 'proposal', proposal, ...(actions ? { actions } : {}), updatedAt };
+    }
     if (raw['phase'] !== 'chat') return undefined;
     const context = parseChallengeContext(raw);
     const messages = parseChallengeMessages(raw['messages']);
-    return { phase: 'chat', ...context, messages,
+    return { phase: 'chat', ...context, ...(actions ? { actions } : {}), messages,
       ...(raw['chatUnavailableAt'] ? { chatUnavailableAt: timestamp(raw['chatUnavailableAt'],
         'Challenge service failure time') } : {}), updatedAt };
   } catch {
@@ -126,12 +144,15 @@ export function parseStoredChallengeDraft(value: unknown): ChallengeDraft | unde
 
 export function validateChallengeFinalResponse(
   value: unknown, draft: ChallengeDraft | undefined,
-): ChallengeContext & { messages: ChallengeMessage[]; chatStatus: ChallengeChatStatus } {
+): ChallengeResult {
   const final = parseChallengeFinalResponse(value);
   const { messages, chatStatus } = final;
   const context = parseChallengeContext(final);
   if (!draft || JSON.stringify(draft.proposal) !== JSON.stringify(context.proposal)) {
     throw new HttpsError('failed-precondition', 'Generate this challenge again before finishing.');
+  }
+  if (final.actions && JSON.stringify(final.actions) !== JSON.stringify(draft.actions)) {
+    throw new HttpsError('failed-precondition', 'Your action ranking changed. Reopen the challenge before finishing.');
   }
   if (draft.phase === 'chat') {
     const savedContext = parseChallengeContext(draft);
@@ -149,13 +170,14 @@ export function validateChallengeFinalResponse(
   if (chatStatus === 'unavailable' && !draft.chatUnavailableAt) {
     throw new HttpsError('failed-precondition', 'Retry Eudia before finishing without chat.');
   }
-  return final;
+  // The ranking saved with the proposal is authoritative even when an older client omits it.
+  return draft.actions ? { ...final, actions: draft.actions } : final;
 }
 
 /** Parse a previously validated final payload for an idempotent save retry. */
 export function parseChallengeFinalResponse(
   value: unknown,
-): ChallengeContext & { messages: ChallengeMessage[]; chatStatus: ChallengeChatStatus } {
+): ChallengeResult {
   const raw = record(value);
   const context = parseChallengeContext(raw);
   const messages = parseChallengeMessages(raw['messages']);
@@ -163,5 +185,21 @@ export function parseChallengeFinalResponse(
   if (chatStatus !== 'completed' && chatStatus !== 'unavailable') {
     throw new HttpsError('invalid-argument', 'Challenge conversation status is invalid.');
   }
-  return { ...context, messages, chatStatus };
+  return { ...context, messages, chatStatus,
+    ...(raw['actions'] !== undefined ? { actions: parseQuadrantActions(raw['actions'], true) } : {}),
+  };
+}
+
+/** Normalize Firestore's map key order and allow retries from clients that omit the ranking. */
+export function isChallengeSaveRetry(saved: unknown, incoming: unknown): boolean {
+  const next = parseChallengeFinalResponse(incoming);
+  let previous: ChallengeResult;
+  try {
+    previous = parseChallengeFinalResponse(saved);
+  } catch {
+    // A skipped admin run or a legacy response can still be replaced by a new challenge.
+    return false;
+  }
+  if (!next.actions && previous.actions) next.actions = previous.actions;
+  return JSON.stringify(previous) === JSON.stringify(next);
 }

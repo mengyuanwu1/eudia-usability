@@ -3,7 +3,7 @@ import './App.css';
 import { AuthGate, type AuthMode } from './AuthGate';
 import { COUNTRY_OPTIONS } from './countries';
 import { CurrentSelfWriteScreen, CurrentSelfDomainsScreen, QuadrantGapScreen, orderedByImportance, rankedDomains, type CurrentSelfDraft, type QuadrantGapDraft } from './OnboardingGap';
-import { OnboardingActionsScreen, orderedActions } from './OnboardingActions';
+import { ChallengeActionsScreen, orderedActions } from './ChallengeActions';
 import { CalendarDayGrid } from './CalendarDayGrid';
 import { AffectReflection, type AffectCheckpoint } from './AffectReflection';
 import { PHILOSOPHER_INTRODUCTIONS } from './philosopherIntroductions';
@@ -122,11 +122,11 @@ function comparisonOptionLabel(exercise: ExerciseKind, condition: 'baseline' | '
   return `Version ${sessionVersion(key, order).versionNumber}: ${SESSION_LABELS[key]}`;
 }
 
-type OnboardingStage = 'intro' | 'imagery' | 'essay' | 'domains' | 'current_self' | 'current_self_domains' | 'quadrant_gap' | 'quadrant_actions';
+type OnboardingStage = 'intro' | 'imagery' | 'essay' | 'domains' | 'current_self' | 'current_self_domains' | 'quadrant_gap';
 const ADMIN_ONBOARDING_STAGES: Array<{ stage: OnboardingStage; label: string }> = [
   { stage: 'essay', label: 'Best possible self' },
   { stage: 'current_self', label: 'Current self' },
-  { stage: 'quadrant_actions', label: 'Action' },
+  { stage: 'quadrant_gap', label: 'Values map' },
 ];
 type MainStep =
   | { kind: 'details' }
@@ -223,11 +223,10 @@ function canonicalGapFromDraft(draft: QuadrantGapDraft): QuadrantGapRecord {
       }];
     })) as QuadrantGapRecord['alignment'],
     importanceOrder: orderedByImportance(draft.importanceOrder),
-    actions: draft.actions ?? { modelPredict: [], userInput: [] },
   };
 }
 
-function invalidateActionDraft(draft: OnboardingDraft): OnboardingDraft {
+function invalidateGapSuggestions(draft: OnboardingDraft): OnboardingDraft {
   return { ...draft, quadrantGap: {
     ...(draft.quadrantGap ?? emptyQuadrantGap()),
     suggestedAlignment: undefined, insights: undefined, actions: undefined,
@@ -301,9 +300,7 @@ function deriveStep(state: StudyState, isAdmin: boolean): MainStep {
   const details = state.participant?.demographics;
   const legacySessionStarted = Object.keys(state.sessions).length > 0;
   if (!isAdmin && !legacySessionStarted && (!details?.birthDate || !details.gender || !details.country || !details.education)) return { kind: 'details' };
-  if (state.onboardingDraft?.stage === 'quadrant_actions') return { kind: 'onboarding' };
-  if (!state.onboardingSavedAt || (!isAdmin && !legacySessionStarted &&
-    !state.onboarding?.quadrantGap?.actions?.userInput?.length)) return { kind: 'onboarding' };
+  if (!state.onboardingSavedAt) return { kind: 'onboarding' };
   if (!availableCalendarDates(state).length && !state.calendarSkippedAt) return { kind: 'calendar' };
   const order = state.protocol?.sessionOrder ?? SESSION_ORDER;
   for (let index = 0; index < order.length; index += 1) {
@@ -799,7 +796,8 @@ function SessionContent({
     case 'philosophy_baseline': return <PhilosophyBaseline draft={draft} update={update} busy={busy} onComplete={onComplete} />;
     case 'philosophy_active': return <PhilosophyActive profile={state.onboarding ?? { bestPossibleSelf: { writeup: '', domains: emptyDomains() } }} baselineAnswers={Array.isArray(asRecord(state.sessions.philosophy_baseline?.data).answers) ? (asRecord(state.sessions.philosophy_baseline?.data).answers as unknown[]).filter((answer): answer is string => typeof answer === 'string') : []} draft={draft} update={update} busy={busy} preview={preview} onComplete={onComplete} />;
     case 'challenge_baseline': return <ChallengeBaseline draft={draft} update={update} busy={busy} onComplete={onComplete} />;
-    case 'challenge_active': return <ChallengeActive draft={draft} update={update} busy={busy} onComplete={onComplete} />;
+    case 'challenge_active': return <ChallengeActive legacyActions={state.onboarding?.quadrantGap?.actions}
+      draft={draft} update={update} busy={busy} onComplete={onComplete} />;
   }
 }
 
@@ -884,6 +882,7 @@ function draftFromSavedTestSession(key: SessionKey, data: unknown): Record<strin
   };
   if (key === 'challenge_baseline' || key === 'challenge_active') return {
     goal: saved.goal, situation: saved.situation, action: saved.action,
+    ...(key === 'challenge_active' && saved.actions ? { actions: saved.actions } : {}),
     proposal: saved.proposal, outcome: saved.outcome, note: saved.note,
     phase: 'prepare',
   };
@@ -983,6 +982,8 @@ function SavedStepReview({ step, state, onEditBaseline, baselineEditSaved }: {
       { label: 'How it went', value: data.outcome }, { label: 'Your note', value: data.note },
     );
     if (step.key === 'challenge_active') rows.push(
+      ...orderedActions(data.actions as QuadrantGapActions | undefined)
+        .filter(item => item.text.trim()).map(item => ({ label: `Choice ${item.rank}`, value: item.text })),
       { label: 'Goal', value: data.goal }, { label: 'Situation', value: data.situation },
       { label: 'Eudia’s proposed challenge', value: asRecord(data.proposal).title },
       { label: 'Eudia’s suggested action', value: asRecord(data.proposal).action },
@@ -1052,7 +1053,9 @@ export default function App() {
   const [busy, setBusy] = useState(false);
   const [audioBusy, setAudioBusy] = useState(false);
   const [demographics, setDemographics] = useState<Demographics>({ birthDate: '', gender: '', country: '', education: '' });
-  const [onboardingStage, setOnboardingStage] = useStoredState<OnboardingStage>('eudia-study-onboarding-stage', 'intro');
+  const [storedStage, setOnboardingStage] = useStoredState<OnboardingStage | 'quadrant_actions'>('eudia-study-onboarding-stage', 'intro');
+  // Old browsers can still have the former action-ranking screen bookmarked in their draft.
+  const onboardingStage = storedStage === 'quadrant_actions' ? 'quadrant_gap' : storedStage;
   const [onboarding, setOnboarding] = useStoredState<OnboardingDraft>('eudia-study-onboarding-draft', {
     essay: '', domains: emptyDomains(), imageryEndsAt: null,
     currentSelf: emptyCurrentSelf(), quadrantGap: emptyQuadrantGap(),
@@ -1094,9 +1097,6 @@ export default function App() {
   const [gapSuggesting, setGapSuggesting] = useState(false);
   const [gapSuggestionError, setGapSuggestionError] = useState('');
   const gapSuggestionAttempted = useRef('');
-  const [actionsSuggesting, setActionsSuggesting] = useState(false);
-  const [actionsSuggestionError, setActionsSuggestionError] = useState('');
-  const actionsSuggestionAttempted = useRef('');
 
   const ensureDraftOwner = (uid: string) => {
     const prior = localStorage.getItem('eudia-study-draft-owner');
@@ -1142,17 +1142,18 @@ export default function App() {
         const next: DraftRecord = { ...previous,
           reflection_active: loaded.reflectionActiveDraft ? { ...loaded.reflectionActiveDraft } : {} };
         const saved = loaded.challengeActiveDraft;
+        const local = asRecord(previous.challenge_active);
         if (saved) {
-          const local = asRecord(previous.challenge_active);
           const localProposal = asRecord(local.proposal);
-          const keepLocalTimer = saved.phase === 'proposal' &&
-            (local.phase === 'doing' || local.phase === 'checkin') &&
+          const keepLocalProgress = saved.phase === 'proposal' &&
+            (local.phase === 'doing' || local.phase === 'checkin' || local.phase === 'prepare' || local.phase === 'proposal') &&
             localProposal.title === saved.proposal.title &&
             localProposal.action === saved.proposal.action &&
             localProposal.why === saved.proposal.why &&
             localProposal.durationMinutes === saved.proposal.durationMinutes;
-          if (!keepLocalTimer) next.challenge_active = {
+          if (!keepLocalProgress) next.challenge_active = {
             proposal: saved.proposal,
+            actions: saved.actions,
             action: saved.action ?? saved.proposal.action,
             phase: saved.phase,
             outcome: saved.outcome ?? '',
@@ -1163,6 +1164,13 @@ export default function App() {
             chatInput: local.chatInput ?? '',
             chatUnavailable: !!saved.chatUnavailableAt,
           };
+        } else if (local.phase === 'prepare' && local.actions &&
+          (!loaded.sessions.challenge_active?.completedAt || current.isAdmin)) {
+          next.challenge_active = { phase: 'prepare', actions: local.actions };
+        } else if (!changedDraftOwner && storedStage === 'quadrant_actions' &&
+          onboarding.quadrantGap?.actions?.userInput?.length && !loaded.sessions.challenge_active?.completedAt) {
+          // Carry in-progress edits from the previous onboarding flow into this user's challenge.
+          next.challenge_active = { phase: 'prepare', actions: onboarding.quadrantGap.actions };
         } else {
           delete next.challenge_active;
         }
@@ -1220,13 +1228,12 @@ export default function App() {
               ? previous.quadrantGap?.actions ?? savedGap.actions : undefined,
           },
         }));
-        if (changedDraftOwner) {
+        if (savedProgress.stage === 'quadrant_actions') setOnboardingStage('quadrant_gap');
+        else if (changedDraftOwner) {
           setOnboardingStage(savedProgress.stage ?? (savedBps?.domains ? 'domains' : savedBps?.writeup ? 'essay' : 'intro'));
         }
       } else if (savedProfile?.quadrantGap) {
         setOnboarding((previous) => ({ ...previous, quadrantGap: savedGap }));
-        if (!savedProfile.quadrantGap.actions?.userInput?.length &&
-          !Object.keys(loaded.sessions).length) setOnboardingStage('quadrant_actions');
       }
       if (loaded.onboarding || availableCalendarDates(loaded).length || Object.keys(loaded.sessions).length) trackSafe('study_resumed');
     } catch (cause) {
@@ -1342,67 +1349,6 @@ export default function App() {
       trackAi('suggest_quadrant_gap', 'error', startedAt);
     }).finally(() => setGapSuggesting(false));
   };
-  const savedGapForActions = study?.onboardingDraft?.quadrantGap ?? study?.onboarding?.quadrantGap;
-  const actionsSourceKey = savedGapForActions?.alignment && gapSourceKey
-    ? JSON.stringify([gapSourceKey, savedGapForActions.alignment, savedGapForActions.importanceOrder]) : '';
-  const actionsContext = `${authUser?.uid ?? ''}:${actionsSourceKey}`;
-  const actionsContextRef = useRef(actionsContext);
-  actionsContextRef.current = actionsContext;
-  useEffect(() => {
-    if (loading || step.kind !== 'onboarding' || onboardingStage !== 'quadrant_actions' ||
-      isReview || !actionsSourceKey ||
-      onboarding.quadrantGap?.actions?.modelPredict?.length === 5 ||
-      (onboarding.quadrantGap?.actions?.userInput?.length === 5 &&
-        onboarding.quadrantGap.actions.userInput.every((item) => item.text.trim()))) return;
-    if (actionsSuggestionAttempted.current === actionsSourceKey) return;
-    actionsSuggestionAttempted.current = actionsSourceKey;
-    let cancelled = false;
-    let settled = false;
-    const startedAt = performance.now();
-    setActionsSuggesting(true);
-    setActionsSuggestionError('');
-    void suggestAlignedActions().then((predicted) => {
-      if (cancelled) return;
-      setOnboarding((previous) => ({ ...previous, quadrantGap: {
-        ...(previous.quadrantGap ?? emptyQuadrantGap()),
-        actions: mergeActionSuggestion(previous.quadrantGap?.actions, predicted),
-      } }));
-      trackAi('suggest_aligned_actions', 'success', startedAt);
-    }).catch((cause) => {
-      if (cancelled) return;
-      setActionsSuggestionError(errorText(cause));
-      trackAi('suggest_aligned_actions', 'error', startedAt);
-    }).finally(() => {
-      settled = true;
-      if (!cancelled) setActionsSuggesting(false);
-    });
-    return () => {
-      cancelled = true;
-      if (!settled && actionsSuggestionAttempted.current === actionsSourceKey) {
-        actionsSuggestionAttempted.current = '';
-      }
-    };
-  }, [loading, step.kind, onboardingStage, isReview, actionsSourceKey]);
-  const retryActionSuggestions = () => {
-    if (!actionsSourceKey || actionsSuggesting || busy) return;
-    const context = actionsContext;
-    const startedAt = performance.now();
-    actionsSuggestionAttempted.current = actionsSourceKey;
-    setActionsSuggesting(true);
-    setActionsSuggestionError('');
-    void suggestAlignedActions().then((predicted) => {
-      if (actionsContextRef.current !== context) return;
-      setOnboarding((previous) => ({ ...previous, quadrantGap: {
-        ...(previous.quadrantGap ?? emptyQuadrantGap()),
-        actions: mergeActionSuggestion(previous.quadrantGap?.actions, predicted),
-      } }));
-      trackAi('suggest_aligned_actions', 'success', startedAt);
-    }).catch((cause) => {
-      if (actionsContextRef.current !== context) return;
-      setActionsSuggestionError(errorText(cause));
-      trackAi('suggest_aligned_actions', 'error', startedAt);
-    }).finally(() => setActionsSuggesting(false));
-  };
   const calendarDay = targetDay;
   const calendarSourceStudy = study;
   const savedCalendarDay = calendarSourceStudy ? calendarDates(calendarSourceStudy)[calendarDay] : undefined;
@@ -1503,7 +1449,7 @@ export default function App() {
     const startedAt = performance.now();
     try {
       const domains = await categorizeBps(essay);
-      setOnboarding((previous) => invalidateActionDraft({ ...previous, domains }));
+      setOnboarding((previous) => invalidateGapSuggestions({ ...previous, domains }));
       trackAi('categorize_bps', 'success', startedAt);
       try {
         setStudy(await saveOnboardingProgress({ stage: 'domains', bestPossibleSelf: { writeup: essay, domains } }));
@@ -1562,7 +1508,7 @@ export default function App() {
     const startedAt = performance.now();
     try {
       const domains = await categorizeCurrentSelf(essay);
-      setOnboarding((previous) => invalidateActionDraft({ ...previous, currentSelf: {
+      setOnboarding((previous) => invalidateGapSuggestions({ ...previous, currentSelf: {
         ...(previous.currentSelf ?? emptyCurrentSelf()), domains,
       } }));
       trackAi('categorize_current_self', 'success', startedAt);
@@ -1593,7 +1539,7 @@ export default function App() {
     });
   };
 
-  const handleContinueToActions = () => {
+  const handleSaveOnboarding = () => {
     const quadrantGap = onboarding.quadrantGap ?? emptyQuadrantGap();
     const record = canonicalGapFromDraft(quadrantGap);
     if (DOMAINS.some((domain) => !Number.isInteger(record.alignment[domain].gapRating.userInput) ||
@@ -1605,25 +1551,8 @@ export default function App() {
       setError('Describe the most important gap in each area before continuing.');
       return;
     }
-    void commit(() => saveOnboardingProgress({ stage: 'quadrant_actions', quadrantGap: record }),
-      () => setOnboardingStage('quadrant_actions'));
-  };
-
-  const handleSaveOnboarding = () => {
     const currentSelf = onboarding.currentSelf ?? emptyCurrentSelf();
-    const quadrantGap = onboarding.quadrantGap ?? emptyQuadrantGap();
     const savedProfile = study?.onboarding;
-    const actions = quadrantGap.actions;
-    const ordered = orderedActions(actions);
-    if (!actions || ordered.some((item) => !item.text.trim())) {
-      setError('Write or review all five actions before continuing.');
-      return;
-    }
-    const canonicalGap = canonicalGapFromDraft(quadrantGap);
-    canonicalGap.actions = {
-      modelPredict: actions.modelPredict ?? [],
-      userInput: ordered.map((item) => ({ ...item, text: item.text.trim() })),
-    };
     const profile: ParticipantProfile = {
       bestPossibleSelf: {
         writeup: onboarding.essay.trim() || savedProfile?.bestPossibleSelf?.writeup || '',
@@ -1637,12 +1566,9 @@ export default function App() {
           domain, currentSelf.domains[domain].trim() || savedProfile?.currentSelf?.domains[domain] || '',
         ])) as DomainSummaries,
       },
-      quadrantGap: canonicalGap,
+      quadrantGap: record,
     };
-    void commit(async () => {
-      await saveOnboardingProgress({ stage: 'quadrant_actions', quadrantGap: profile.quadrantGap });
-      return saveOnboarding(profile);
-    }, () => trackSafe('onboarding_saved'));
+    void commit(() => saveOnboarding(profile), () => trackSafe('onboarding_saved'));
   };
 
   const changeCalendarDay = (day: string) => {
@@ -2061,8 +1987,7 @@ export default function App() {
           quadrantGap: draftGapFromSaved(study.onboarding.quadrantGap),
         });
       }
-      setOnboardingStage(study.onboardingDraft?.stage ??
-        (study.onboarding?.quadrantGap?.actions?.userInput?.length ? 'quadrant_gap' : 'quadrant_actions'));
+      setOnboardingStage(study.onboardingDraft?.stage ?? 'quadrant_gap');
     }
     setViewOverride({ step: target, review });
   };
@@ -2075,10 +2000,10 @@ export default function App() {
     setCalendarEditorOpen(false);
     if (target.kind === 'session') {
       const saved = study.sessions[target.key];
-      if (saved?.completedAt) setSessionDrafts((previous) => ({
-        ...previous,
-        [target.key]: draftFromSavedTestSession(target.key, saved.data),
-      }));
+      if (saved?.completedAt) setSessionDrafts((previous) => {
+        if (target.key === 'challenge_active' && previous.challenge_active?.actions) return previous;
+        return { ...previous, [target.key]: draftFromSavedTestSession(target.key, saved.data) };
+      });
       setViewOverride({ step: target, review: false, testSessionEdit: true,
         editing: target.key === 'reflection_baseline' && !!saved?.completedAt && !saved.skippedAt });
       return;
@@ -2274,8 +2199,6 @@ export default function App() {
           quadrantGap: {
             alignment,
             importanceOrder: gap.importanceOrder ?? draftGap?.importanceOrder ?? profileGap?.importanceOrder,
-            actions: gap.actions?.userInput?.some((item) => item.text.trim())
-              ? gap.actions : draftGap?.actions ?? profileGap?.actions,
           },
         };
       })() : undefined;
@@ -2522,21 +2445,20 @@ export default function App() {
         <p className="eyebrow">Best possible self · write</p>
         <h2>Put that future into your own words.</h2>
         <p className="lead">Imagine life a few years from now. Describe what matters in your work, leisure, relationships, and growth.</p>
-        <label className="field"><span className="field-label">Your best possible self</span><span className="field-hint">Write as much as you need. Details help Eudia understand your direction.</span><textarea className="textarea lined" value={screenOnboarding.essay} onChange={(event) => setOnboarding((previous) => invalidateActionDraft({ ...previous, essay: event.target.value }))} placeholder="In the life I’m building, I…" /></label>
-        <BpsAudioRecorder onBusyChange={setAudioBusy} onTranscript={(text) => setOnboarding((previous) => invalidateActionDraft({ ...previous, essay: previous.essay.trim() ? `${previous.essay.trimEnd()}\n\n${text}` : text }))} />
+        <label className="field"><span className="field-label">Your best possible self</span><span className="field-hint">Write as much as you need. Details help Eudia understand your direction.</span><textarea className="textarea lined" value={screenOnboarding.essay} onChange={(event) => setOnboarding((previous) => invalidateGapSuggestions({ ...previous, essay: event.target.value }))} placeholder="In the life I’m building, I…" /></label>
+        <BpsAudioRecorder onBusyChange={setAudioBusy} onTranscript={(text) => setOnboarding((previous) => invalidateGapSuggestions({ ...previous, essay: previous.essay.trim() ? `${previous.essay.trimEnd()}\n\n${text}` : text }))} />
         <div className="actions"><button className="btn" disabled={!screenOnboarding.essay.trim() || busy || audioBusy} onClick={() => void handleCategorize()}>{busy ? 'Saving and organizing…' : 'Save and continue'}</button><button className="btn ghost" disabled={audioBusy} onClick={() => setOnboardingStage('imagery')}>Back</button></div>
       </>;
       case 'domains': return <>
         <p className="eyebrow">Best possible self · review</p>
         <h2>Shape your future across four areas.</h2>
         <p className="lead">Eudia grouped your writing. Edit each area until it sounds like you. Add anything that belongs.</p>
-        <div className="domain-grid">{DOMAINS.map((domain, index) => <div className="domain-card" key={domain}><span className="domain-number">{index + 1}</span><label className="field"><span className="field-label">{domain}</span><textarea className="textarea" value={screenOnboarding.domains[domain]} onChange={(event) => setOnboarding((previous) => invalidateActionDraft({ ...previous, domains: { ...previous.domains, [domain]: event.target.value } }))} placeholder={`What does your best possible self look like in ${domain.toLowerCase()}?`} /></label></div>)}</div>
+        <div className="domain-grid">{DOMAINS.map((domain, index) => <div className="domain-card" key={domain}><span className="domain-number">{index + 1}</span><label className="field"><span className="field-label">{domain}</span><textarea className="textarea" value={screenOnboarding.domains[domain]} onChange={(event) => setOnboarding((previous) => invalidateGapSuggestions({ ...previous, domains: { ...previous.domains, [domain]: event.target.value } }))} placeholder={`What does your best possible self look like in ${domain.toLowerCase()}?`} /></label></div>)}</div>
         <div className="actions"><button className="btn" disabled={busy || DOMAINS.some((domain) => !screenOnboarding.domains[domain].trim())} onClick={() => void handleContinueFromBpsDomains()}>{busy ? 'Saving…' : 'Save and continue to your current self'}</button><button className="btn ghost" disabled={busy} onClick={() => setOnboardingStage('essay')}>Back</button></div>
       </>;
-      case 'current_self': return <CurrentSelfWriteScreen value={screenOnboarding.currentSelf ?? emptyCurrentSelf()} onChange={(value) => setOnboarding((previous) => invalidateActionDraft({ ...previous, currentSelf: value }))} busy={busy} onBack={() => setOnboardingStage('domains')} onNext={() => void handleCategorizeCurrentSelf()} />;
-      case 'current_self_domains': return <CurrentSelfDomainsScreen value={screenOnboarding.currentSelf ?? emptyCurrentSelf()} onChange={(value) => setOnboarding((previous) => invalidateActionDraft({ ...previous, currentSelf: value }))} busy={busy} onBack={() => setOnboardingStage('current_self')} onNext={() => void handleContinueFromCurrentSelfDomains()} />;
-      case 'quadrant_gap': return <QuadrantGapScreen value={screenOnboarding.quadrantGap ?? emptyQuadrantGap()} onChange={(value) => setOnboarding((previous) => ({ ...previous, quadrantGap: value }))} busy={busy} suggesting={gapSuggesting} suggestionError={gapSuggestionError} onRefreshSuggestions={refreshGapSuggestions} onBack={() => setOnboardingStage('current_self_domains')} onNext={handleContinueToActions} />;
-      case 'quadrant_actions': return <OnboardingActionsScreen value={screenOnboarding.quadrantGap?.actions ?? { modelPredict: [], userInput: [] }} onChange={(actions) => setOnboarding((previous) => ({ ...previous, quadrantGap: { ...(previous.quadrantGap ?? emptyQuadrantGap()), actions } }))} busy={busy} suggesting={actionsSuggesting} suggestionError={actionsSuggestionError} onRetry={retryActionSuggestions} onBack={() => setOnboardingStage('quadrant_gap')} onNext={handleSaveOnboarding} />;
+      case 'current_self': return <CurrentSelfWriteScreen value={screenOnboarding.currentSelf ?? emptyCurrentSelf()} onChange={(value) => setOnboarding((previous) => invalidateGapSuggestions({ ...previous, currentSelf: value }))} busy={busy} onBack={() => setOnboardingStage('domains')} onNext={() => void handleCategorizeCurrentSelf()} />;
+      case 'current_self_domains': return <CurrentSelfDomainsScreen value={screenOnboarding.currentSelf ?? emptyCurrentSelf()} onChange={(value) => setOnboarding((previous) => invalidateGapSuggestions({ ...previous, currentSelf: value }))} busy={busy} onBack={() => setOnboardingStage('current_self')} onNext={() => void handleContinueFromCurrentSelfDomains()} />;
+      case 'quadrant_gap': return <QuadrantGapScreen value={screenOnboarding.quadrantGap ?? emptyQuadrantGap()} onChange={(value) => setOnboarding((previous) => ({ ...previous, quadrantGap: value }))} busy={busy} suggesting={gapSuggesting} suggestionError={gapSuggestionError} onRefreshSuggestions={refreshGapSuggestions} onBack={() => setOnboardingStage('current_self_domains')} onNext={handleSaveOnboarding} />;
     }
   }
 
@@ -3077,13 +2999,20 @@ function ChallengeBaseline({ draft, update, busy, onComplete }: {
   </>;
 }
 
-function ChallengeActive({ draft, update, busy, onComplete }: {
+function ChallengeActive({ legacyActions, draft, update, busy, onComplete }: {
+  legacyActions?: QuadrantGapActions;
   draft: Record<string, unknown>; update: (patch: Record<string, unknown>) => void;
   busy: boolean; onComplete: (data: unknown) => void;
 }) {
   const proposal = draft.proposal && typeof draft.proposal === 'object' ? draft.proposal as GeneratedChallenge : null;
   const requestedPhase = typeof draft.phase === 'string' ? draft.phase : 'prepare';
   const phase = requestedPhase !== 'prepare' && !proposal ? 'prepare' : requestedPhase;
+  const savedRanking = draft.actions as QuadrantGapActions | undefined;
+  const ranking = savedRanking ?? legacyActions;
+  const [suggestionError, setSuggestionError] = useState('');
+  const [attempt, setAttempt] = useState(0);
+  const suggestionRequest = useRef<ReturnType<typeof suggestAlignedActions> | null>(null);
+  const needsSuggestions = phase === 'prepare' && !ranking?.modelPredict?.length && !ranking?.userInput?.length;
   const action = typeof draft.action === 'string' ? draft.action : proposal?.action ?? '';
   const outcome = draft.outcome === 'done' || draft.outcome === 'partly' || draft.outcome === 'not_today'
     ? draft.outcome : undefined;
@@ -3101,19 +3030,55 @@ function ChallengeActive({ draft, update, busy, onComplete }: {
   const [localError, setLocalError] = useState('');
   const chatEnd = useRef<HTMLDivElement>(null);
   useEffect(() => { if (phase === 'chat') chatEnd.current?.scrollIntoView({ block: 'nearest' }); }, [phase, messages.length, chatBusy]);
+  useEffect(() => {
+    if (phase === 'prepare' || phase === 'proposal') {
+      window.scrollTo({ top: 0 });
+      document.getElementById('main')?.focus({ preventScroll: true });
+    }
+  }, [phase]);
+  useEffect(() => {
+    if (phase !== 'prepare' || (!needsSuggestions && !attempt)) return;
+    // Reuse an in-flight call if React replays this effect before the first reply.
+    let cancelled = false;
+    const started = performance.now();
+    suggestionRequest.current ??= suggestAlignedActions();
+    void suggestionRequest.current.then(predicted => {
+      if (cancelled) return;
+      update({ phase: 'prepare', actions: mergeActionSuggestion(ranking, predicted) });
+      setAttempt(0);
+      trackAi('suggest_aligned_actions', 'success', started);
+    }).catch(cause => {
+      if (cancelled) return;
+      setSuggestionError(errorText(cause));
+      trackAi('suggest_aligned_actions', 'error', started);
+    });
+    return () => { cancelled = true; };
+  }, [phase, attempt]);
+  const retrySuggestions = () => {
+    suggestionRequest.current = null;
+    setSuggestionError('');
+    setAttempt(previous => previous + 1);
+  };
   const requestChallenge = async () => {
+    const ordered = orderedActions(ranking);
+    const actions = phase === 'prepare' ? {
+      modelPredict: ranking?.modelPredict ?? [],
+      userInput: ordered.map(item => ({ ...item, text: item.text.trim() })),
+    } : savedRanking;
+    if (busy || generating || actions?.userInput?.some(item => !item.text)) return;
     setGenerating(true); setLocalError('');
     const requestStarted = performance.now();
     try {
-      const generated = await generateChallenge();
+      const generated = await generateChallenge(actions);
       trackAi('generate_challenge', 'success', requestStarted);
-      update({ proposal: generated, action: generated.action, phase: 'proposal',
+      update({ proposal: generated, actions, action: generated.action, phase: 'proposal',
         outcome: '', startedAt: 0, returnedAt: 0, messages: [], chatInput: '', chatUnavailable: false });
     } catch (cause) {
       trackAi('generate_challenge', 'error', requestStarted);
       const saved = (await getStudy().catch(() => null))?.challengeActiveDraft;
-      if (saved?.phase === 'proposal' && (!proposal || JSON.stringify(saved.proposal) !== JSON.stringify(proposal))) {
-        update({ proposal: saved.proposal, action: saved.proposal.action, phase: 'proposal',
+      if (saved?.phase === 'proposal' && JSON.stringify(orderedActions(saved.actions)) === JSON.stringify(orderedActions(actions)) &&
+        (!proposal || JSON.stringify(saved.proposal) !== JSON.stringify(proposal))) {
+        update({ proposal: saved.proposal, actions: saved.actions, action: saved.proposal.action, phase: 'proposal',
           outcome: '', startedAt: 0, returnedAt: 0, messages: [], chatInput: '', chatUnavailable: false });
         setLocalError('Eudia’s saved challenge has been restored.');
       } else setLocalError(errorText(cause));
@@ -3163,17 +3128,23 @@ function ChallengeActive({ draft, update, busy, onComplete }: {
     if (!proposal || !outcome || !startedAt || !returnedAt || busy || chatBusy) return;
     if (chatStatus === 'completed' && !conversationComplete) return;
     if (chatStatus === 'unavailable' && !chatUnavailable) return;
-    onComplete({ proposal, action: action.trim(), startedAt: new Date(startedAt).toISOString(),
+    onComplete({ proposal, ...(savedRanking ? { actions: savedRanking } : {}),
+      action: action.trim(), startedAt: new Date(startedAt).toISOString(),
       returnedAt: new Date(returnedAt).toISOString(), outcome, messages, chatStatus });
   };
   return <>
-    <h2>Make one meaningful move now.</h2>
-    <p className="lead">Eudia will use what you shared during onboarding to suggest a challenge you can try in the next five minutes.</p>
+    {phase !== 'prepare' && <h2>Make one meaningful move now.</h2>}
     {localError && <div className="inline-error" role="alert">{localError}</div>}
-    {phase === 'prepare' && <>
-      <div className="actions"><button className="btn" disabled={busy || generating} onClick={() => void requestChallenge()}>{generating ? 'Creating your challenge…' : 'Ask Eudia for a challenge'}</button></div>
-    </>}
+    {phase === 'prepare' && <ChallengeActionsScreen
+      value={ranking ?? {}} onChange={actions => update({ phase: 'prepare', actions })}
+      busy={busy || generating} suggesting={(needsSuggestions || attempt > 0) && !suggestionError}
+      suggestionError={suggestionError} onRetry={retrySuggestions} onNext={() => void requestChallenge()} />}
     {phase === 'proposal' && proposal && <>
+      {savedRanking && <div className="challenge-first-choice">
+        <div><span className="prompt-meta">YOUR FIRST CHOICE</span><p>{orderedActions(savedRanking)[0].text}</p></div>
+        <button type="button" className="btn ghost small" disabled={busy || generating}
+          onClick={() => { setLocalError(''); update({ phase: 'prepare' }); }}>Edit ranking</button>
+      </div>}
       <div className="challenge-card"><p className="prompt-meta">EUDIA’S CHALLENGE FOR YOU</p><h3>{proposal.title}</h3><p>{proposal.action}</p><div className="callout"><span className="callout-icon">✦</span><span>{proposal.why}</span></div></div>
       <label className="field"><span className="field-label">Make it fit your moment</span><span className="field-hint">You can adjust the action before you begin.</span><textarea className="textarea" maxLength={500} value={action} onChange={(event) => update({ action: event.target.value })} /></label>
       <div className="actions"><button className="btn" disabled={!action.trim() || busy || generating} onClick={() => { update({ phase: 'doing', startedAt: Date.now() }); trackSafe('challenge_started', { sessionKey: 'challenge_active' }); }}>Start five minutes</button><button className="btn secondary" disabled={busy || generating} onClick={() => void requestChallenge()}>Try another idea</button></div>
