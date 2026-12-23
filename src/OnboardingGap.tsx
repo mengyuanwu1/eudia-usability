@@ -113,7 +113,7 @@ export function QuadrantGapScreen({ value, onChange, busy, onBack, onNext, sugge
     const alignment = { ...value.alignment, [domain]: rating };
     onChange({ ...value, alignment, largestGap: rankedDomains(alignment)[0] ?? '', actions: undefined });
   };
-  const moveDomain = (source: Domain, target: Domain) => {
+  const moveDomain = (source: Domain, target: Domain, control?: HTMLButtonElement) => {
     const oldIndex = importanceOrder.indexOf(source);
     const newIndex = importanceOrder.indexOf(target);
     if (oldIndex < 0 || newIndex < 0 || oldIndex === newIndex) return;
@@ -121,13 +121,26 @@ export function QuadrantGapScreen({ value, onChange, busy, onBack, onNext, sugge
     nextOrder.splice(oldIndex, 1);
     nextOrder.splice(newIndex, 0, source);
     onChange({ ...value, importanceOrder: nextOrder, actions: undefined });
-    setMoveAnnouncement(`${source} is now importance priority ${newIndex + 1} of ${DOMAINS.length}.`);
+    setMoveAnnouncement(`${source} is now priority ${newIndex + 1} of ${DOMAINS.length}.`);
+    if (control) requestAnimationFrame(() => {
+      const card = control.closest('.gap-rating-card');
+      if (!card?.isConnected) return;
+      const nextControl = control.disabled ? card.querySelector<HTMLButtonElement>('button:enabled') : control;
+      nextControl?.focus({ preventScroll: true });
+      card.scrollIntoView({ block: 'nearest' });
+    });
   };
-  const startDrag = (event: DragEvent<HTMLButtonElement>, domain: Domain) => {
+  const startDrag = (event: DragEvent<HTMLSpanElement>, domain: Domain) => {
     if (busy) { event.preventDefault(); return; }
     event.dataTransfer.effectAllowed = 'move';
     event.dataTransfer.setData('text/plain', domain);
     setDraggingDomain(domain);
+  };
+  const allowDrop = (event: DragEvent<HTMLDivElement>, domain: Domain) => {
+    if (!draggingDomain || draggingDomain === domain) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = 'move';
+    setDropTarget(domain);
   };
   const endDrag = () => {
     setDraggingDomain(null);
@@ -137,11 +150,11 @@ export function QuadrantGapScreen({ value, onChange, busy, onBack, onNext, sugge
     onChange({ ...value, editedGaps: { ...value.editedGaps, [domain]: gap }, actions: undefined });
   };
   return <>
-    <p className="eyebrow">Onboarding · ACT values bullseye</p>
-    <h2>See the space between now and your best possible self.</h2>
+    <p className="eyebrow gap-map-label">Onboarding · ACT values bullseye</p>
+    <h2 className="gap-map-title">See the space between now and your best possible self.</h2>
     <div className="gap-importance-heading">
-      <strong>What matters most to you?</strong>
-      <span>Drag the areas or use the arrows. Top means most important; the 1–5 ratings show alignment.</span>
+      <strong>Put what matters most to you first.</strong>
+      <span>Use the arrows to reorder the areas. Your 1–5 ratings stay with each area.</span>
     </div>
     {suggesting && <p className="gap-suggestion-status" role="status">Eudia is preparing your values map…</p>}
     {suggestionError && <p className="gap-suggestion-error" role="alert">Eudia could not prepare the values map. You can fill it yourself. {suggestionError}{onRefreshSuggestions && <button type="button" className="gap-retry-button" disabled={busy || suggesting} onClick={onRefreshSuggestions}>Try again</button>}</p>}
@@ -181,12 +194,9 @@ export function QuadrantGapScreen({ value, onChange, busy, onBack, onNext, sugge
           className={`gap-rating-card${draggingDomain === domain ? ' is-dragging' : ''}${dropTarget === domain ? ' is-drop-target' : ''}`}
           key={domain}
           role="listitem"
-          onDragOver={(event) => {
-            if (!draggingDomain || draggingDomain === domain) return;
-            event.preventDefault();
-            event.dataTransfer.dropEffect = 'move';
-            setDropTarget(domain);
-          }}
+          onDragEnter={(event) => allowDrop(event, domain)}
+          onDragOver={(event) => allowDrop(event, domain)}
+          onDragLeave={() => setDropTarget((target) => target === domain ? null : target)}
           onDrop={(event) => {
             event.preventDefault();
             const source = draggingDomain;
@@ -195,42 +205,43 @@ export function QuadrantGapScreen({ value, onChange, busy, onBack, onNext, sugge
           }}
         >
           <div className="gap-rating-card-head">
-            <span className="gap-importance-number" aria-label={`Importance priority ${index + 1}`}>{index + 1}</span>
+            <span className="gap-importance-number">Priority {index + 1}</span>
             <strong className="gap-rating-title"><span className="gap-domain-dot" style={{ background: DOMAIN_DETAILS[domain].color }} />{domain}</strong>
-            <div className="gap-reorder-controls">
-              <button type="button" className="gap-reorder-button gap-drag-handle" draggable={!busy}
-                onDragStart={(event) => startDrag(event, domain)} onDragEnd={endDrag}
-                disabled={busy} aria-label={`Drag ${domain} to change its importance`} title="Drag to reorder">⠿</button>
-              <button type="button" className="gap-reorder-button" disabled={busy || index === 0}
-                onClick={() => moveDomain(domain, importanceOrder[index - 1])}
-                aria-label={`Move ${domain} higher in importance`} title="Move up">↑</button>
-              <button type="button" className="gap-reorder-button" disabled={busy || index === importanceOrder.length - 1}
-                onClick={() => moveDomain(domain, importanceOrder[index + 1])}
-                aria-label={`Move ${domain} lower in importance`} title="Move down">↓</button>
-            </div>
-            <details className="gap-details">
-              <summary>
-                <strong>Most important gap in this area<span className="sr-only"> for {domain}</span></strong>
-                <span className="gap-details-preview">{value.editedGaps?.[domain] ?? value.insights?.[domain]?.gap ?? (suggesting ? 'Preparing a draft…' : 'Add your own description')}</span>
-              </summary>
-              <label className="gap-details-edit">
-                <span className="sr-only">Most important gap in {domain}</span>
-                <textarea className="textarea" value={value.editedGaps?.[domain] ?? value.insights?.[domain]?.gap ?? ''}
-                  onChange={(event) => changeGap(domain, event.target.value)} disabled={busy}
-                  placeholder={`What is the most important gap in ${domain.toLowerCase()}?`} maxLength={500} />
-              </label>
-            </details>
+          </div>
+          <div className="gap-reorder-controls" role="group" aria-label={`Reorder ${domain}`}>
+            <span className="gap-drag-handle" draggable={!busy} aria-hidden="true"
+              onDragStart={(event) => startDrag(event, domain)} onDragEnd={endDrag}>
+              <span>⠿</span> Drag
+            </span>
+            <button type="button" className="gap-reorder-button" disabled={busy || index === 0}
+              onClick={(event) => moveDomain(domain, importanceOrder[index - 1], event.currentTarget)}
+              aria-label={`Move up ${domain}`}><span aria-hidden="true">↑</span> Move up</button>
+            <button type="button" className="gap-reorder-button" disabled={busy || index === importanceOrder.length - 1}
+              onClick={(event) => moveDomain(domain, importanceOrder[index + 1], event.currentTarget)}
+              aria-label={`Move down ${domain}`}><span aria-hidden="true">↓</span> Move down</button>
           </div>
           <fieldset className="gap-rating">
-          <legend>How aligned does this area feel?</legend>
-          <div className="gap-scale" role="group" aria-label={`${domain} alignment rating`}>
-            {[1, 2, 3, 4, 5].map((rating) => <label key={rating}>
-              <input type="radio" name={`gap-${domain}`} value={rating} checked={value.alignment[domain] === rating} onChange={() => changeRating(domain, rating)} />
-              <span>{rating}</span>
-            </label>)}
-          </div>
-          <div className="gap-scale-ends"><span>Far away</span><span>Very close</span></div>
+            <legend>How aligned does this area feel?</legend>
+            <div className="gap-scale" role="group" aria-label={`${domain} alignment rating`}>
+              {[1, 2, 3, 4, 5].map((rating) => <label key={rating}>
+                <input type="radio" name={`gap-${domain}`} value={rating} checked={value.alignment[domain] === rating} onChange={() => changeRating(domain, rating)} />
+                <span>{rating}</span>
+              </label>)}
+            </div>
+            <div className="gap-scale-ends"><span>Far away</span><span>Very close</span></div>
           </fieldset>
+          <details className="gap-details">
+            <summary>
+              <strong>Most important gap in this area<span className="sr-only"> for {domain}</span></strong>
+              <span className="gap-details-preview">{value.editedGaps?.[domain] ?? value.insights?.[domain]?.gap ?? (suggesting ? 'Preparing a draft…' : 'Add your own description')}</span>
+            </summary>
+            <label className="gap-details-edit">
+              <span className="sr-only">Most important gap in {domain}</span>
+              <textarea className="textarea" value={value.editedGaps?.[domain] ?? value.insights?.[domain]?.gap ?? ''}
+                onChange={(event) => changeGap(domain, event.target.value)} disabled={busy}
+                placeholder={`What is the most important gap in ${domain.toLowerCase()}?`} maxLength={500} />
+            </label>
+          </details>
         </div>)}
         </div>
         <p className="sr-only" role="status" aria-live="polite">{moveAnnouncement}</p>
