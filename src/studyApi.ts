@@ -128,6 +128,7 @@ export interface CalendarSetupDraft {
 }
 
 export type ReflectionActivePhase = 'during' | 'alignment' | 'now' | 'chat';
+export type ReflectionFocus = { eventId: string; view: 'pleasantness' | 'energy' | 'day' };
 
 export interface ReflectionActiveDraft {
   day: string;
@@ -1575,6 +1576,7 @@ export async function runPhilosophy(input: {
 export async function runReflectionTurn(input: {
   day: string;
   messages: ChatMessage[];
+  focus?: ReflectionFocus;
 }): Promise<{ reply: string; messages: ChatMessage[] }> {
   if (backendMode === 'demo') {
     const state = demoState();
@@ -1611,7 +1613,12 @@ export async function runReflectionTurn(input: {
       change: (item.affectNow ?? 0) - (item.affectDuring ?? 0),
     })).sort((left, right) => Math.abs(right.change) - Math.abs(left.change));
     const notable = ratings[0];
-    const opening = notable?.event && notable.change
+    const selected = ratings.find(({ event }) => event && event.id === input.focus?.eventId);
+    const opening = selected?.event
+      ? input.focus?.view === 'day'
+        ? `Looking at “${selected.event.title}” alongside the rest of your day, what stands out about how it felt and what it meant to you?`
+        : `What stands out about ${input.focus?.view === 'energy' ? 'your energy' : 'how pleasant it felt'} during “${selected.event.title}” and as you think about it now?`
+      : notable?.event && notable.change
       ? `You rated “${notable.event.title}” differently while it happened and while looking back. What feels meaningful about that change to you?`
       : 'Looking back, some moments may feel different from how they felt at the time. What stands out to you about that difference?';
     const reply = lastUser

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { runReflectionTurn, trackEvent, type CalendarEvent, type ChatMessage } from './studyApi';
+import { runReflectionTurn, trackEvent, type CalendarEvent, type ChatMessage, type ReflectionFocus } from './studyApi';
+import { ReflectionCharts } from './ReflectionCharts';
 import './AffectReflection.css';
 
 const eudiaAvatarUrl = `${import.meta.env.BASE_URL}eudia.png`;
@@ -105,6 +106,10 @@ export function AffectReflection({ dateKey, dayText, events, draft, update, busy
   const [confirming, setConfirming] = useState(false);
   const [chatBusy, setChatBusy] = useState(false);
   const [chatFailed, setChatFailed] = useState(false);
+  const [chartMetric, setChartMetric] = useState<Exclude<ReflectionFocus['view'], 'day'>>('pleasantness');
+  const [showDay, setShowDay] = useState(false);
+  const [selectedEventId, setSelectedEventId] = useState<string>();
+  const [viewingRatings, setViewingRatings] = useState(false);
   const [saveError, setSaveError] = useState('');
   const timelineRef = useRef<HTMLDivElement>(null);
   const chatLogRef = useRef<HTMLDivElement>(null);
@@ -125,7 +130,7 @@ export function AffectReflection({ dateKey, dayText, events, draft, update, busy
   const waitingForEudia = messages.at(-1)?.role === 'user';
   const ratedEvents = events.filter((event) => {
     const item = reflections[event.id];
-    return validRating(item?.affectDuring) && validRating(item?.arousalDuring);
+    return !item?.skipped && validRating(item?.affectDuring) && validRating(item?.arousalDuring);
   });
   const meaningEvents = events.filter((event) => validRating(reflections[event.id]?.meaningRating));
   const meaningRatedEvents = ratedEvents.filter((event) => validRating(reflections[event.id]?.meaningRating));
@@ -143,18 +148,21 @@ export function AffectReflection({ dateKey, dayText, events, draft, update, busy
       : (phase === 'now' || phase === 'chat') && !meaningRated ? 'alignment'
         : phase === 'chat' && !nowRated ? 'now' : phase;
   const controlsDisabled = busy || confirming || chatBusy;
+  // A saved chat checkpoint with no messages resumes at the charts, before the first AI turn.
+  const showCharts = currentPhase === 'chat' && !affectSkipped &&
+    (viewingRatings || (!messages.length && !chatBusy && !chatFailed));
 
   useEffect(() => {
     if (currentPhase === 'chat' && chatLogRef.current) {
       chatLogRef.current.scrollTop = chatLogRef.current.scrollHeight;
     }
-  }, [currentPhase, messages.length, chatBusy]);
+  }, [currentPhase, showCharts, messages.length, chatBusy]);
 
   useEffect(() => {
     if (currentPhase !== 'chat') return;
     window.scrollTo({ top: 0 });
     chatHeadingRef.current?.focus({ preventScroll: true });
-  }, [currentPhase]);
+  }, [currentPhase, showCharts]);
 
   useEffect(() => {
     if (timelineRef.current) timelineRef.current.scrollTop = 0;
@@ -211,6 +219,10 @@ export function AffectReflection({ dateKey, dayText, events, draft, update, busy
       update({ phase: target, affectSkipped: affectSkipped && !restoreAffect,
         messages: [], chatInput: '' });
       setChatFailed(false);
+      setViewingRatings(false);
+      setSelectedEventId(undefined);
+      setChartMetric('pleasantness');
+      setShowDay(false);
     } catch (cause) {
       setSaveError(cause instanceof Error ? cause.message : 'Could not reopen these ratings. Try again.');
     } finally {
@@ -252,7 +264,10 @@ export function AffectReflection({ dateKey, dayText, events, draft, update, busy
       const startedAt = performance.now();
       let result: { reply: string; messages: ChatMessage[] };
       try {
-        result = await runReflectionTurn({ day: dateKey, messages: pending });
+        const focus: ReflectionFocus | undefined = !pending.length && !affectSkipped && selectedEventId &&
+          ratedEvents.some(event => event.id === selectedEventId)
+          ? { eventId: selectedEventId, view: showDay ? 'day' : chartMetric } : undefined;
+        result = await runReflectionTurn({ day: dateKey, messages: pending, ...(focus ? { focus } : {}) });
         void trackEvent('ai_request', { operation: 'reflection_turn', outcome: 'success',
           latencyMs: Math.min(120000, Math.round(performance.now() - startedAt)) }).catch(() => {});
       } catch (cause) {
@@ -350,16 +365,45 @@ export function AffectReflection({ dateKey, dayText, events, draft, update, busy
     </div>;
   };
 
+  if (showCharts) {
+    const chartEvents = ratedEvents.map(({ id, title, start }) => {
+      const item = reflections[id];
+      return { id, title, start, affectDuring: item.affectDuring!, affectNow: item.affectNow!,
+        arousalDuring: item.arousalDuring!, arousalNow: item.arousalNow!, meaningRating: item.meaningRating! };
+    });
+    return <div>
+      <header className="reflection-review-heading">
+        <div><h2 ref={chatHeadingRef} tabIndex={-1}>Explore your ratings</h2><p>{dayText}</p></div>
+        {!viewingRatings && <button className="affect-edit" type="button" disabled={controlsDisabled}
+          onClick={() => void editPhase('now')}>Edit ratings</button>}
+      </header>
+      <ReflectionCharts events={chartEvents} metricKey={chartMetric} showDay={showDay}
+        onMetric={setChartMetric} onShowDay={setShowDay} selectedId={selectedEventId}
+        onSelect={setSelectedEventId} reviewing={viewingRatings} />
+      <div className="reflection-review-actions">
+        <button className="btn" type="button" disabled={controlsDisabled}
+          onClick={() => viewingRatings ? setViewingRatings(false) : void requestEudiaReply([], false)}>
+          {viewingRatings ? 'Back to conversation' : 'Continue to Eudia'}
+        </button>
+      </div>
+      {saveError && <p className="field-error" role="alert">{saveError}</p>}
+    </div>;
+  }
+
   if (currentPhase === 'chat') return <div className="affect-chat-page">
     <header className="affect-chat-header">
       <img className="affect-chat-header-avatar" src={eudiaAvatarUrl} alt="" />
       <div className="affect-chat-header-copy">
         <p className="affect-chat-kicker">Reflection conversation</p>
         <h2 id="affect-chat-title" ref={chatHeadingRef} tabIndex={-1}>Talk it through with Eudia</h2>
-        <p>{affectSkipped ? 'Explore what these moments mean to you and how they connect with what matters.' : 'Explore how your feelings changed as you considered what these moments mean to you.'}</p>
+        <p>{affectSkipped ? 'Explore what these moments mean to you and how they connect with what matters.' : 'Talk about what stood out in your ratings.'}</p>
       </div>
-      <button type="button" className="affect-edit affect-chat-edit" disabled={controlsDisabled}
-        onClick={() => void editPhase(affectSkipped ? 'alignment' : 'now')}>Edit ratings and restart chat</button>
+      <div className="reflection-chat-actions affect-chat-edit">
+        {!affectSkipped && messages.length > 0 && <button type="button" className="affect-edit"
+          disabled={controlsDisabled} onClick={() => setViewingRatings(true)}>View ratings</button>}
+        <button type="button" className="affect-edit" disabled={controlsDisabled}
+          onClick={() => void editPhase(affectSkipped ? 'alignment' : 'now')}>Edit ratings and restart chat</button>
+      </div>
     </header>
     <div className="affect-chat-log" ref={chatLogRef} role="log" aria-label="Conversation with Eudia" aria-live="polite">
       {messages.map((message, index) => <div className={`affect-chat-turn is-${message.role}`} key={`${index}-${message.role}`}>
@@ -381,7 +425,7 @@ export function AffectReflection({ dateKey, dayText, events, draft, update, busy
     {!chatBusy && messages.at(-1)?.role === 'assistant' && userTurns < 3 && <div className="affect-chat-compose">
       <label htmlFor="affect-chat-input">Your response to Eudia</label>
       <textarea id="affect-chat-input" maxLength={1000} value={chatInput} disabled={controlsDisabled}
-        onChange={(event) => update({ chatInput: event.target.value })} placeholder={affectSkipped ? 'What stands out about what mattered to you?' : 'What do you notice about the difference?'} />
+        onChange={(event) => update({ chatInput: event.target.value })} placeholder={affectSkipped ? 'What stands out about what mattered to you?' : 'What do you notice looking back?'} />
       <button type="button" className="btn secondary" disabled={controlsDisabled || !chatInput.trim()} onClick={sendChat}>Send to Eudia</button>
     </div>}
     <div className="affect-chat-footer">
@@ -425,7 +469,7 @@ export function AffectReflection({ dateKey, dayText, events, draft, update, busy
         <div><h3 id="affect-now-title">How do those events feel now?</h3><p>Rate how each event feels after reflecting on its meaning.</p></div>
       </div>
       {renderCalendarQuestions('now')}
-      <div className="affect-stage-actions"><span>{ratedEvents.filter((event) => validRating(reflections[event.id]?.affectNow) && validRating(reflections[event.id]?.arousalNow)).length} of {ratedEvents.length} events rated</span><button type="button" className="btn" disabled={controlsDisabled || !nowRated} onClick={enterChat}>{chatBusy ? 'Opening Eudia…' : 'Continue to Eudia'}</button></div>
+      <div className="affect-stage-actions"><span>{ratedEvents.filter((event) => validRating(reflections[event.id]?.affectNow) && validRating(reflections[event.id]?.arousalNow)).length} of {ratedEvents.length} events rated</span><button type="button" className="btn" disabled={controlsDisabled || !nowRated} onClick={() => void confirm('chat')}>{confirming ? 'Saving…' : 'Explore your ratings'}</button></div>
     </section>}
 
     {saveError && <p className="field-error" role="alert">{saveError}</p>}

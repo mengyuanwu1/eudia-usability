@@ -785,7 +785,7 @@ export const studyReflectionTurn = onCall({
         },
         ...messages,
         ...(messages.length === 0 ? [{ role: 'user' as const,
-          content: reflectionChatOpeningPrompt(affectSkipped) }] : []),
+          content: reflectionChatOpeningPrompt(affectSkipped, events, input['focus']) }] : []),
       ],
     });
     const reply = completion.choices[0]?.message.content?.trim().slice(0, 1200);
