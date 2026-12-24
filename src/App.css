@@ -326,17 +326,43 @@ h3 { font: 800 18px/1.25 Manrope,sans-serif; letter-spacing: -.025em; color: #23
 .challenge-card p { color: #476e71; line-height: 1.55; }
 .outcome-options { display: flex; flex-wrap: wrap; gap: 9px; margin: 12px 0 18px; }
 
-.survey-intro { margin-bottom: 28px; }
-.survey-question { border-top: 1px solid #e0eeee; padding: 20px 0 4px; }
-.survey-question:first-of-type { border-top: 0; }
-.survey-question p { color: #244f53; font-weight: 700; margin: 0 0 12px; }
-.survey-scale { display: grid; grid-template-columns: repeat(7,minmax(0,1fr)); gap: 7px; }
-.survey-scale label { cursor: pointer; }
-.survey-scale input { position: absolute; opacity: 0; }
-.survey-scale span { display: grid; place-items: center; height: 46px; background: #fff; border: 1px solid #c5dfe0; border-radius: 9px; color: #57797c; font-weight: 800; }
-.survey-scale input:checked + span { background: #d2f2ef; color: #0b6662; border-color: #53bcb6; }
-.survey-scale input:focus-visible + span { outline: 3px solid #0a8986; outline-offset: 3px; }
-.survey-scale-ends { display: flex; justify-content: space-between; font-size: 12px; color: #779196; margin-top: 6px; }
+.exit-survey .eyebrow { margin-bottom: 8px; }
+.survey-header { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; margin-bottom: 18px; }
+.survey-header h2 { font-size: clamp(23px, 3vw, 29px); margin: 0; }
+.survey-versions { display: flex; gap: 3px; padding: 3px; border: 1px solid #c6e0de; border-radius: 11px; background: #eef8f7; }
+.survey-versions button { min-width: 46px; min-height: 35px; padding: 5px 12px; color: #356567; border: 0; border-radius: 8px; background: transparent; font-size: 14px; font-weight: 700; }
+.survey-versions button[aria-pressed=true] { color: white; background: #116c69; }
+.survey-versions button:focus-visible, .survey-clear:focus-visible { outline: 2px solid #156764; outline-offset: 2px; }
+.survey-items { min-width: 0; border: 0; padding: 0; margin: 0; }
+.survey-items h3 { font: 700 15px/1.5 "DM Sans",sans-serif; color: #206765; margin: 0; background: #e8f7f5; padding: 11px 14px; border-radius: 10px; }
+.survey-row + .survey-row { border-top: 1px solid #dcebea; }
+.survey-row:has(h3) { border: 0; }
+.survey-question { display: block; padding: 17px 0; }
+.survey-question p, .survey-question .field-label { color: #244f53; font-size: 15px; line-height: 1.5; font-weight: 700; margin: 0 0 10px; }
+.survey-question .textarea { min-height: 82px; }
+.survey-optional, .survey-note { font-size: 13px; font-weight: 500; color: #527174; line-height: 1.5; }
+.survey-optional { display: inline-block; margin-left: 7px; }
+.survey-clear { background: transparent; border: 0; color: #146d6a; font-size: 13px; padding: 6px 0; font-weight: 700; }
+.survey-scale { display: grid; gap: 7px; }
+.survey-scale label { position: relative; cursor: pointer; }
+.survey-scale input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.survey-scale span { display: grid; place-items: center; min-height: 44px; height: 100%; background: #fff; border: 1px solid #b5d6d6; border-radius: 9px; color: #41696c; font-weight: 700; }
+.survey-scale label:hover span { border-color: #56b6ae; }
+.survey-scale input:checked + span { background: #c9efeb; color: #095b58; border-color: #36a8a0; }
+.survey-scale input:focus-visible + span { outline: 3px solid #0a8986; outline-offset: 2px; }
+.survey-scale-ends { display: flex; justify-content: space-between; font-size: 12px; color: #567478; margin-top: 6px; gap: 4px; }
+.survey-scale-ends span { flex: 1; text-align: center; }
+.survey-scale-ends span:first-child { text-align: left; }
+.survey-scale-ends span:last-child { text-align: right; }
+.survey-frequency { grid-template-columns: repeat(3, minmax(0,1fr)); }
+.survey-frequency span { padding: 8px; font-size: 14px; text-align: center; }
+.exit-survey .actions { margin-top: 10px; }
+@media (max-width: 540px) {
+  .survey-scale { gap: 4px; }
+  .survey-frequency { grid-template-columns: repeat(2, minmax(0,1fr)); }
+  .survey-versions button { min-width: 40px; min-height: 38px; padding: 4px 9px; }
+  .survey-optional { margin-left: 5px; }
+}
 
 .comparison-group { min-width: 0; margin: 23px 0; padding: 17px 18px 20px; border: 1px solid #d2e7e9; border-radius: 12px; background: #f8fcfc; }
 .comparison-group legend { padding: 0 7px; color: #234f52; font: 800 16px Manrope,sans-serif; }

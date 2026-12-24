@@ -4,6 +4,7 @@
     "target": "es2022",
     "lib": ["es2022"],
     "moduleResolution": "node",
+    "resolveJsonModule": true,
     "outDir": "lib",
     "strict": true,
     "noImplicitReturns": true,

@@ -82,6 +82,8 @@ test('default paid export is joinable and contains only metadata and ratings', (
   assert.equal(projected.run.surveys_expected, 6);
   assert.equal(projected.sessions[0].reflection_day, '2026-11-27');
   assert.equal(projected.sessions[0].helpful, 7);
+  assert.equal(projected.sessions[0].survey_instrument, 'legacy');
+  assert.equal(projected.sessions[0].exit_reflection_emotion_confusion, '');
   assert.equal(projected.sessions[0].survey_submitted_at, '2026-11-28T12:03:00.000Z');
   assert.equal(projected.events[0].session_key, 'reflection_baseline');
   assert.equal(projected.events[0].screen, '');
@@ -90,6 +92,56 @@ test('default paid export is joinable and contains only metadata and ratings', (
     'disposableAnonymousUid']) {
     assert.equal(serialized.includes(secret), false, `${secret} leaked`);
   }
+});
+
+test('exit survey exports use each exercise’s scale and keep written responses private', () => {
+  const run = structuredClone(paid);
+  const timestamp = '2026-11-28T12:03:00Z';
+  const answers = {
+    reflection_baseline: { emotionConfusion: 5, emotionUncertainty: 6, futureApproach: 7,
+      newRealization: 'PRIVATE INSIGHT', challengeDifficulty: 3, helpful: 4 },
+    philosophy_active: { alternativePaths: 4, differentOutcomes: 7, aspirationOrApproach: 6,
+      intendedChanges: 'PRIVATE CHANGE' },
+    challenge_baseline: { challengeFrequency: 'Weekly', actionAchievable: 7, challengeDifficulty: 4 },
+    challenge_active: { challengeFrequency: 'PRIVATE VALUE', actionAchievable: '7',
+      challengeDifficulty: 8, challengeImprovement: 'PRIVATE IDEA' },
+  };
+  for (const [key, items] of Object.entries(answers)) {
+    run.sessions[key] ??= { completedAt: timestamp };
+    run.surveys.postIntervention[key] = { answers: { instrument: 'exit-v1', ...items }, submittedAt: timestamp };
+  }
+  const projected = projectRun(runPath, run);
+  const [reflection, philosophy, first, second] = projected.sessions;
+  assert.equal(projected.run.surveys_submitted, 4);
+  assert.equal(reflection.survey_instrument, 'exit-v1');
+  assert.equal(reflection.helpful, '');
+  assert.equal(reflection.exit_reflection_emotion_confusion, 5);
+  assert.equal(reflection.exit_reflection_emotion_uncertainty, '');
+  assert.equal(reflection.exit_reflection_future_approach, 7);
+  assert.equal(reflection.exit_reflection_new_perspective, '');
+  assert.equal(reflection.exit_challenge_difficulty, '');
+  assert.equal(philosophy.exit_philosophy_alternative_paths, 4);
+  assert.equal(philosophy.exit_philosophy_different_outcomes, '');
+  assert.equal(philosophy.exit_philosophy_aspiration_or_approach, 6);
+  assert.equal(first.exit_challenge_frequency, 'Weekly');
+  assert.equal(first.exit_challenge_difficulty, 4);
+  assert.equal(first.exit_challenge_action_achievable, 7);
+  assert.equal(second.exit_challenge_frequency, '');
+  assert.equal(second.exit_challenge_difficulty, '');
+  assert.equal(second.exit_challenge_action_achievable, '');
+  assert.equal(JSON.stringify(projected).includes('PRIVATE'), false);
+  const full = projectRun(runPath, run, [], { includeResponses: true });
+  assert.deepEqual(full.responses.surveys.postIntervention, run.surveys.postIntervention);
+});
+
+test('an empty skipped survey does not reintroduce earlier ratings', () => {
+  const run = structuredClone(paid);
+  const canonical = run.surveys.postIntervention.reflection_baseline;
+  canonical.answers = {};
+  canonical.skippedAt = canonical.submittedAt;
+  const [row] = projectRun(runPath, run).sessions;
+  assert.equal(row.helpful, '');
+  assert.equal(row.survey_instrument, '');
 });
 
 test('baseline day reflection without its newly required survey remains visible as incomplete', () => {

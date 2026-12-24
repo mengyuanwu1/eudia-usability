@@ -1,0 +1,64 @@
+{
+  "scales": {
+    "agreement": {
+      "max": 7,
+      "low": "Strongly disagree",
+      "high": "Strongly agree"
+    },
+    "difficulty": {
+      "max": 7,
+      "low": "Much too easy",
+      "middle": "About right",
+      "high": "Much too difficult"
+    },
+    "feeling": {
+      "max": 5,
+      "low": "Not at all",
+      "high": "Completely"
+    },
+    "extent": {
+      "max": 5,
+      "low": "Not at all",
+      "middle": "Somewhat",
+      "high": "Very much"
+    }
+  },
+  "frequencyOptions": [
+    "Daily",
+    "Several times a week",
+    "Weekly",
+    "Less than weekly",
+    "As needed",
+    "Never"
+  ],
+  "exercises": {
+    "challenge": [
+      { "key": "actionAchievable", "label": "The action was achievable within the time available.", "type": "agreement" },
+      { "key": "challengeDifficulty", "label": "How challenging was the action for you?", "type": "difficulty" },
+      { "key": "willingDespiteDiscomfort", "label": "I would be willing to do similar actions even if they were uncomfortable or frustrating.", "type": "agreement" },
+      { "key": "stepTowardIdealSelf", "label": "Through this action, I felt I was taking a step toward becoming the person I want to be.", "type": "agreement" },
+      { "key": "challengeFrequency", "label": "How often would you like this challenge?", "type": "frequency" },
+      { "key": "challengeImprovement", "label": "How to make it better for you?", "type": "text", "optional": true }
+    ],
+    "reflection": [
+      { "key": "emotionConfusion", "label": "I am confused about how I feel.", "type": "feeling" },
+      { "key": "emotionUncertainty", "label": "I have no idea how I am feeling.", "type": "feeling" },
+      { "key": "newPerspective", "label": "This reflection helped me see my everyday experiences from a new perspective.", "type": "agreement", "optional": true },
+      { "key": "feelingMeaningConnection", "label": "This reflection helped me better understand the relationship between how an activity makes me feel and how meaningful it is to me.", "type": "agreement" },
+      { "key": "activitiesAndAspirations", "label": "This reflection helped me evaluate whether my everyday activities contribute to becoming the person I want to be.", "type": "agreement" },
+      { "key": "futureApproach", "label": "I have a clearer idea of how I want to approach similar activities in the future.", "type": "agreement" },
+      { "key": "reflectionRelevance", "label": "The reflection was relevant to my personal experiences and circumstances.", "type": "agreement" },
+      { "key": "newRealization", "label": "What, if anything, did you realize through this reflection that you had not considered before?", "type": "text", "optional": true }
+    ],
+    "philosophy": [
+      { "key": "alternativePaths", "label": "I explored different ways of pursuing what matters to me.", "type": "extent" },
+      { "key": "changingAspirations", "label": "I considered how my aspirations might change in light of my experiences.", "type": "extent" },
+      { "key": "differentOutcomes", "label": "I recognized that pursuing my aspirations could lead to different outcomes.", "type": "extent" },
+      { "key": "unexpectedFeelings", "label": "This reflection helped me understand why pursuing what matters to me may not always feel the way I expect.", "type": "agreement" },
+      { "key": "reconsideredExpectations", "label": "This reflection helped me reconsider how I expect to feel when pursuing my aspirations.", "type": "agreement" },
+      { "key": "aspirationOrApproach", "label": "I feel better equipped to decide whether to reconsider an aspiration or change how I pursue it.", "type": "agreement" },
+      { "key": "perspectiveRelevance", "label": "What, if anything, made the perspective feel particularly relevant or irrelevant to you?", "type": "text", "optional": true },
+      { "key": "intendedChanges", "label": "After this reflection, would you change anything about what you aspire to, how you expect to feel when pursuing it, or how you pursue it? Why?", "type": "text", "optional": true }
+    ]
+  }
+}

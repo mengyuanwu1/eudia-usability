@@ -1,6 +1,8 @@
 import * as admin from 'firebase-admin';
 import { randomBytes } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import { CallableRequest, HttpsError, onCall } from 'firebase-functions/v2/https';
+import { EXIT_INSTRUMENT, validateExitSurvey, type SurveyAnswers } from './exitSurvey';
 import {
   EXERCISES, PROTOCOL, SESSION_ORDER,
   buildProtocol, protocolForStorage, sessionCompleteForProgress, summarizeSession,
@@ -133,14 +135,6 @@ interface CalendarDay {
   editedAt?: string;
   wakeTime?: string;
   bedTime?: string;
-}
-
-interface SurveyAnswers {
-  helpful: number;
-  relevant: number;
-  clarity: number;
-  motivation: number;
-  comment?: string;
 }
 
 interface Demographics {
@@ -1541,8 +1535,21 @@ export function parseBaselineReflectionEdit(
   return parseBaselineReflection(value, savedEventIds);
 }
 
-function parseSurvey(value: unknown): SurveyAnswers {
+function parseSurvey(key: SessionKey, value: unknown): SurveyAnswers {
   const raw = asRecord(value);
+  if (raw['instrument'] === EXIT_INSTRUMENT) {
+    try {
+      return validateExitSurvey(key.split('_')[0] as Intervention, raw);
+    } catch (error) {
+      throw new HttpsError('invalid-argument',
+        error instanceof Error ? error.message : 'Invalid exit survey.');
+    }
+  }
+  // Older tabs can still finish the original four-item check-in.
+  const legacyFields = ['helpful', 'relevant', 'clarity', 'motivation', 'comment'];
+  if (Object.keys(raw).some((field) => !legacyFields.includes(field))) {
+    throw new HttpsError('invalid-argument', 'Unknown survey format.');
+  }
   const rating = (name: keyof SurveyAnswers): number => {
     const result = raw[name];
     if (typeof result !== 'number' || !Number.isInteger(result) || result < 1 || result > 7) {
@@ -1753,13 +1760,16 @@ export const studyAdminSkipStep = onCall({ region: REGION }, async (request) => 
           throw new HttpsError('failed-precondition', 'Finish the previous activity first.');
         }
       }
-      const saved: Session = { data: {}, completedAt: now, skippedAt: now };
+      const survey = state.surveys.postIntervention[key];
+      const saved: Session = { data: {}, completedAt: now, skippedAt: now,
+        ...(survey ? { survey: survey.answers, surveySubmittedAt: survey.submittedAt } : {}),
+      };
       const sessions = { ...state.sessions, [key]: saved };
       const patch = {
         sessions,
         sessionAnalysis: {
           ...asRecord(snap.data()?.['sessionAnalysis']),
-          [key]: summarizeSession(key, now, {}, undefined, undefined, now),
+          [key]: summarizeSession(key, now, {}, saved.survey, saved.surveySubmittedAt, now),
         },
         ...metadata,
         updatedAt: admin.firestore.FieldValue.serverTimestamp(),
@@ -2557,10 +2567,10 @@ export const studySaveSession = onCall({ region: REGION }, async (request) => {
       JSON.stringify(previous.data) === JSON.stringify(data)) return state;
     const now = new Date().toISOString();
     const completedAt = previous?.completedAt ?? now;
+    const survey = state.surveys.postIntervention[key];
     const saved: Session = editableAdmin ? {
       data, completedAt,
-      ...(previous?.survey ? { survey: previous.survey } : {}),
-      ...(previous?.surveySubmittedAt ? { surveySubmittedAt: previous.surveySubmittedAt } : {}),
+      ...(survey ? { survey: survey.answers, surveySubmittedAt: survey.submittedAt } : {}),
       ...(previous?.completedAt ? { editedAt: now } : {}),
     } : { data, completedAt };
     const sessions = {
@@ -2607,7 +2617,7 @@ export const studySaveSurvey = onCall({ region: REGION }, async (request) => {
   const uid = uidOrThrow(request);
   const raw = asRecord(request.data);
   const key = parseSessionKey(raw['key']);
-  const answers = parseSurvey(raw['answers']);
+  const answers = parseSurvey(key, raw['answers']);
   const ref = runRef(uid);
   return admin.firestore().runTransaction(async (tx) => {
     const snap = await tx.get(ref);
@@ -2615,16 +2625,36 @@ export const studySaveSurvey = onCall({ region: REGION }, async (request) => {
     rejectAdminPaidRun(request, state);
     const editableAdmin = isEditableAdminRun(request, state);
     const session = state.sessions[key];
-    if (!session) {
+    if (!session?.completedAt && !editableAdmin) {
       throw new HttpsError('failed-precondition', 'Finish this session before its survey.');
     }
-    if (session.surveySubmittedAt) {
-      if (JSON.stringify(session.survey) === JSON.stringify(answers)) return state;
+    const previous = state.surveys.postIntervention[key];
+    if (previous) {
+      if (isDeepStrictEqual(previous.answers, answers)) return state;
       if (!editableAdmin) throw new HttpsError('failed-precondition', 'Survey already submitted.');
+      if (previous.answers.instrument === EXIT_INSTRUMENT && !answers.instrument) {
+        throw new HttpsError('failed-precondition', 'Reload the study to edit this exit survey.');
+      }
     }
-    const submittedAt = editableAdmin && session.surveySubmittedAt
-      ? session.surveySubmittedAt : new Date().toISOString();
+    const submittedAt = previous && !previous.skippedAt && previous.answers.instrument === answers.instrument
+      ? previous.submittedAt : new Date().toISOString();
     const canonicalSurvey: SubmittedSurvey<SurveyAnswers> = { answers, submittedAt };
+    const surveys: StudySurveys = {
+      ...state.surveys,
+      postIntervention: { ...state.surveys.postIntervention, [key]: canonicalSurvey },
+    };
+    const metadata = analysisMetadata(snap.data()).patch;
+    // An admin can inspect and save a survey before doing its activity. Only
+    // create session completion and analysis records when the activity exists.
+    if (!session?.completedAt) {
+      ensureDocumentCapacity(snap.data(), { surveys, ...metadata });
+      tx.update(ref, {
+        [`surveys.postIntervention.${key}`]: canonicalSurvey,
+        ...metadata,
+        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+      });
+      return { ...state, surveys };
+    }
     const saved: Session = {
       ...session, survey: answers, surveySubmittedAt: submittedAt,
     };
@@ -2632,16 +2662,11 @@ export const studySaveSurvey = onCall({ region: REGION }, async (request) => {
       ...state.sessions,
       [key]: saved,
     };
-    const surveys: StudySurveys = {
-      ...state.surveys,
-      postIntervention: { ...state.surveys.postIntervention, [key]: canonicalSurvey },
-    };
     const next = { ...state, sessions, surveys };
     const summary: SessionAnalysis = summarizeSession(
       key, saved.completedAt, saved.data, answers, saved.surveySubmittedAt,
       saved.skippedAt,
     );
-    const metadata = analysisMetadata(snap.data()).patch;
     const patch = {
       ...(editableAdmin ? { sessions: { [key]: saved } } : {}),
       surveys: { postIntervention: { [key]: canonicalSurvey } },

@@ -1,3 +1,5 @@
+import { validateExitSurvey, type SurveyAnswers } from '../functions/src/exitSurvey';
+export type { SurveyAnswers } from '../functions/src/exitSurvey';
 import { FirebaseError, getApp, getApps, initializeApp } from 'firebase/app';
 import {
   getAuth,
@@ -155,14 +157,6 @@ export interface Demographics {
   education: string;
 }
 
-export interface SurveyAnswers {
-  helpful: number;
-  relevant: number;
-  clarity: number;
-  motivation: number;
-  comment?: string;
-}
-
 export type ExerciseKind = 'reflection' | 'philosophy' | 'challenge';
 export type ConditionPreference = 'baseline' | 'active' | 'same';
 
@@ -212,7 +206,7 @@ export interface StudySession {
   data: unknown;
   completedAt: string;
   editedAt?: string;
-  survey?: Partial<SurveyAnswers>;
+  survey?: SurveyAnswers;
   surveySubmittedAt?: string;
   skippedAt?: string;
 }
@@ -240,7 +234,7 @@ export interface StudyState {
   calendarEvents: CalendarEvent[];
   sessions: Partial<Record<SessionKey, StudySession>>;
   surveys?: {
-    postIntervention?: Partial<Record<SessionKey, { answers: Partial<SurveyAnswers>; submittedAt: string; skippedAt?: string }>>;
+    postIntervention?: Partial<Record<SessionKey, { answers: SurveyAnswers; submittedAt: string; skippedAt?: string }>>;
     comparative?: { answers: Partial<ComparativeFeedbackInput>; submittedAt: string; skippedAt?: string };
   };
   comparativeFeedback?: ComparativeFeedback;
@@ -1178,7 +1172,7 @@ export async function adminSkipStep(input: AdminSkipInput): Promise<StudyState> 
         ...(key === 'reflection_active' ? { reflectionActiveDraft: undefined } : {}),
         ...(key === 'challenge_active' ? { challengeActiveDraft: undefined } : {}),
         sessions: {
-        ...state.sessions, [key]: { data: {}, completedAt: skippedAt, skippedAt },
+          ...state.sessions, [key]: { data: {}, completedAt: skippedAt, skippedAt, ...demoSavedSurvey(state, key) },
         } });
     }
     if (step === 'survey' && key) {
@@ -1291,6 +1285,11 @@ export async function updateReflectionCalendarDate(
     { dateKey, events, ...timing }));
 }
 
+function demoSavedSurvey(state: StudyState, key: SessionKey) {
+  const saved = state.surveys?.postIntervention?.[key];
+  return saved ? { survey: saved.answers, surveySubmittedAt: saved.submittedAt } : {};
+}
+
 export async function saveSession(key: SessionKey, data: unknown): Promise<StudyState> {
   if (backendMode === 'demo') {
     const state = demoState();
@@ -1301,7 +1300,7 @@ export async function saveSession(key: SessionKey, data: unknown): Promise<Study
       ...(key === 'challenge_active' ? { challengeActiveDraft: undefined } : {}),
       sessions: {
         ...state.sessions,
-        [key]: { ...previous, data, completedAt: previous?.completedAt ?? new Date().toISOString() },
+        [key]: { ...previous, ...demoSavedSurvey(state, key), data, completedAt: previous?.completedAt ?? new Date().toISOString() },
       },
     });
   }
@@ -1364,8 +1363,11 @@ export async function saveSurvey(key: SessionKey, answers: SurveyAnswers): Promi
   if (backendMode === 'demo') {
     const state = demoState();
     const session = state.sessions[key];
-    if (!session) throw new Error('Finish the session before its survey.');
-    const submittedAt = new Date().toISOString();
+    const admin = (await getCurrentUser())?.isAdmin;
+    if (!admin && !session?.completedAt) throw new Error('Finish the session before its survey.');
+    if (!admin && session?.surveySubmittedAt) throw new Error('Survey already submitted.');
+    answers = validateExitSurvey(key.split('_')[0] as ExerciseKind, answers);
+    const submittedAt = state.surveys?.postIntervention?.[key]?.submittedAt ?? new Date().toISOString();
     return saveDemoState({
       ...state,
       surveys: {
@@ -1375,10 +1377,10 @@ export async function saveSurvey(key: SessionKey, answers: SurveyAnswers): Promi
           [key]: { answers, submittedAt },
         },
       },
-      sessions: {
+      sessions: session ? {
         ...state.sessions,
         [key]: { ...session, survey: answers, surveySubmittedAt: submittedAt },
-      },
+      } : state.sessions,
     });
   }
   return cleanState(await callStudy<StudyState>('studySaveSurvey', { key, answers }));

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import './App.css';
+import { ExitSurvey, surveyReviewRows } from './ExitSurvey';
 import { AuthGate, type AuthMode } from './AuthGate';
 import { COUNTRY_OPTIONS } from './countries';
 import { CurrentSelfWriteScreen, CurrentSelfDomainsScreen, QuadrantGapScreen, orderedByImportance, rankedDomains, type CurrentSelfDraft, type QuadrantGapDraft } from './OnboardingGap';
@@ -74,12 +75,6 @@ const FIXED_PHILOSOPHY_QUESTIONS = [
   'What does it mean to live a good life?',
   'Can a difficult experience still be meaningful? Why?',
   'How should someone decide what matters most when values conflict?',
-];
-const SURVEY_QUESTIONS: Array<{ key: keyof Omit<SurveyAnswers, 'comment'>; label: string }> = [
-  { key: 'helpful', label: 'How helpful was this version of the exercise for you?' },
-  { key: 'relevant', label: 'How relevant did it feel to your life?' },
-  { key: 'clarity', label: 'How much clarity do you have about what matters to you right now?' },
-  { key: 'motivation', label: 'How ready do you feel to take a small next step?' },
 ];
 const SESSION_LABELS: Record<SessionKey, string> = {
   reflection_baseline: 'Day reflection',
@@ -675,49 +670,6 @@ function BpsAudioRecorder({ onTranscript, onBusyChange }: {
   </div>;
 }
 
-function SurveyScreen({ sessionKey, sessionOrder, initial, busy, onChange, onSubmit }: {
-  sessionKey: SessionKey;
-  sessionOrder: readonly SessionKey[];
-  initial: Partial<SurveyAnswers>;
-  busy: boolean;
-  onChange: (answers: Partial<SurveyAnswers>) => void;
-  onSubmit: (answers: SurveyAnswers) => void;
-}) {
-  const [answers, setAnswers] = useState<Partial<SurveyAnswers>>(initial);
-  const change = (next: Partial<SurveyAnswers>) => { setAnswers(next); onChange(next); };
-  const ready = SURVEY_QUESTIONS.every(({ key }) => typeof answers[key] === 'number');
-  const submit = () => {
-    if (!ready) return;
-    onSubmit(answers as SurveyAnswers);
-  };
-  return (
-    <>
-      <p className="eyebrow">Version survey · {sessionVersionLabel(sessionKey, sessionOrder)}</p>
-      <h2>How was Version {sessionVersion(sessionKey, sessionOrder).versionNumber}?</h2>
-      <p className="lead survey-intro">Four short questions about this version of the exercise.</p>
-      {SURVEY_QUESTIONS.map(({ key, label }) => (
-        <div className="survey-question" key={key}>
-          <p id={`survey-${key}`}>{label}</p>
-          <div className="survey-scale" role="group" aria-labelledby={`survey-${key}`}>
-            {[1, 2, 3, 4, 5, 6, 7].map((number) => (
-              <label key={number}>
-                <input type="radio" name={`survey-${key}`} value={number} checked={answers[key] === number} onChange={() => change({ ...answers, [key]: number })} />
-                <span>{number}</span>
-              </label>
-            ))}
-          </div>
-          <div className="survey-scale-ends"><span>Not at all</span><span>Very much</span></div>
-        </div>
-      ))}
-      <label className="field" style={{ marginTop: 22 }}>
-        <span className="field-label">Anything else? <span className="muted small">Optional</span></span>
-        <textarea className="textarea" value={answers.comment ?? ''} onChange={(event) => change({ ...answers, comment: event.target.value })} placeholder="What stood out to you?" />
-      </label>
-      <div className="actions"><button className="btn" disabled={!ready || busy} onClick={submit}>{busy ? 'Saving…' : sessionVersion(sessionKey, sessionOrder).versionNumber === 1 ? 'Continue to Version 2' : 'Continue'}</button></div>
-    </>
-  );
-}
-
 function ComparativeFeedbackScreen({ order, sessionOrder, draft, busy, onChange, onSubmit }: {
   order: ExerciseKind[];
   sessionOrder: readonly SessionKey[];
@@ -1026,10 +978,16 @@ function SavedStepReview({ step, state, onEditBaseline, baselineEditSaved }: {
     </>;
   }
   if (step.kind === 'survey') {
-    const answers = state.sessions[step.key]?.survey ?? state.surveys?.postIntervention?.[step.key]?.answers;
-    return <><p className="eyebrow">Saved survey · {sessionVersionLabel(step.key, order)}</p><h2>{SESSION_LABELS[step.key]}</h2><p className="lead">{state.surveys?.postIntervention?.[step.key]?.skippedAt ? 'This survey was skipped.' : 'Your answers to the version survey have been saved.'}</p><div className="panel review-panel">
-      {SURVEY_QUESTIONS.map(({ key, label }) => <ReviewItem key={key} label={label} value={answers?.[key] ? `${answers[key]} / 7` : ''} />)}<ReviewItem label="Anything else" value={answers?.comment} />
-    </div></>;
+    const saved = state.surveys?.postIntervention?.[step.key];
+    const answers = saved?.answers ?? state.sessions[step.key]?.survey;
+    return <><p className="eyebrow">Saved survey · {sessionVersionLabel(step.key, order)}</p>
+      <h2>{SESSION_LABELS[step.key]}</h2>
+      {saved?.skippedAt ? <p className="lead">This survey was skipped.</p> :
+        answers && <div className="panel review-panel">
+          {surveyReviewRows(exerciseForSession(step.key), answers).map(({ key, label, value }) =>
+            <ReviewItem key={key} label={label} value={value} />)}
+        </div>}
+    </>;
   }
   if (step.kind === 'comparative') {
     const feedback = state.comparativeFeedback ?? state.surveys?.comparative?.answers;
@@ -1069,7 +1027,7 @@ export default function App() {
   const [calendarEditSaved, setCalendarEditSaved] = useState(false);
   const [eventEditorOpen, setEventEditorOpen] = useState(false);
   const [sessionDrafts, setSessionDrafts] = useStoredState<DraftRecord>('eudia-study-session-drafts', {});
-  const [surveyDrafts, setSurveyDrafts] = useStoredState<Record<string, Partial<SurveyAnswers>>>('eudia-study-survey-drafts', {});
+  const [surveyDrafts, setSurveyDrafts] = useStoredState<Partial<Record<SessionKey, SurveyAnswers>>>('eudia-study-survey-drafts', {});
   const [resetConfirmKey, setResetConfirmKey] = useState<SessionKey | null>(null);
   const [resetNonce, setResetNonce] = useState(0);
   const resetEpochRef = useRef(0);
@@ -1866,9 +1824,18 @@ export default function App() {
     requestAnimationFrame(() => eventTitleRef.current?.focus());
   };
 
+  const standaloneSurvey = testSessionEdit && step.kind === 'survey' &&
+    (progressStep.kind !== 'survey' || step.key !== progressStep.key);
   const handleSurvey = (key: SessionKey, answers: SurveyAnswers) => {
-    setSurveyDrafts((previous) => ({ ...previous, [key]: answers }));
-    void commit(() => saveSurvey(key, answers), () => trackSafe('survey_submitted', { sessionKey: key }));
+    void commit(() => saveSurvey(key, answers), () => {
+      setSurveyDrafts(previous => {
+        const drafts = { ...previous };
+        delete drafts[key];
+        return drafts;
+      });
+      if (standaloneSurvey) setViewOverride({ step, review: false, testSessionEdit: true });
+      trackSafe('survey_submitted', { sessionKey: key });
+    });
   };
 
   const completeSession = (key: SessionKey, data: unknown) => {
@@ -1889,8 +1856,9 @@ export default function App() {
           });
           if (next.day !== previousDay) setSessionDrafts((previous) => ({ ...previous, reflection_active: {} }));
           setBaselineEditSaved(true);
-          setViewOverride({ step: { kind: 'session', key: 'reflection_baseline', index: sessionOrder.indexOf('reflection_baseline') },
-            review: !authUser?.isAdmin, editing: authUser?.isAdmin, testSessionEdit: authUser?.isAdmin });
+          setViewOverride(authUser?.isAdmin
+            ? { step: { kind: 'survey', key, index: sessionOrder.indexOf(key) }, review: false, testSessionEdit: true }
+            : { step: { kind: 'session', key, index: sessionOrder.indexOf(key) }, review: true });
         } catch (cause) {
           setError(errorText(cause));
         } finally {
@@ -1911,9 +1879,7 @@ export default function App() {
       trackSafe('activity_completed', { sessionKey: key, ...(validOutcome ? { outcome: validOutcome } : {}) });
       if (testSessionEdit) {
         setViewOverride({
-          step: study?.sessions[key]?.surveySubmittedAt
-            ? { kind: 'session', key, index: sessionOrder.indexOf(key) }
-            : { kind: 'survey', key, index: sessionOrder.indexOf(key) },
+          step: { kind: 'survey', key, index: sessionOrder.indexOf(key) },
           review: false, testSessionEdit: true,
         });
       }
@@ -2007,10 +1973,6 @@ export default function App() {
       setViewOverride({ step: target, review: false, testSessionEdit: true,
         editing: target.key === 'reflection_baseline' && !!saved?.completedAt && !saved.skippedAt });
       return;
-    }
-    if (target.kind === 'survey') {
-      const saved = study.surveys?.postIntervention?.[target.key]?.answers ?? study.sessions[target.key]?.survey;
-      if (saved) setSurveyDrafts((previous) => ({ ...previous, [target.key]: saved }));
     }
     if (target.kind === 'comparative') {
       const saved = study.comparativeFeedback ?? study.surveys?.comparative?.answers;
@@ -2273,7 +2235,11 @@ export default function App() {
       (target.kind !== 'calendar' || visibleCalendarStage === preview.calendarStage);
     return <button type="button" key={description} className={`path-chip${active ? ' active' : ''}`}
       aria-label={description} aria-current={active ? 'step' : undefined}
-      disabled={busy || audioBusy} onClick={() => openAdminStep(target, preview)}>{label}</button>;
+      disabled={busy || audioBusy} onClick={event => {
+        const menu = event.currentTarget.closest('details.admin-mobile-path');
+        menu?.removeAttribute('open');
+        openAdminStep(target, preview);
+      }}>{label}</button>;
   };
   const renderAdminPath = () => <ul className="side-list admin-path-list">
     <li className={step.kind === 'details' || step.kind === 'onboarding' || step.kind === 'calendar' ? 'current' : 'done'}>
@@ -2286,7 +2252,12 @@ export default function App() {
     </li>
     {exerciseOrder.map((exercise, index) => {
       const keys = sessionsForExercise(exercise, sessionOrder);
-      const done = !!study.sessions[keys[keys.length - 1]]?.surveySubmittedAt;
+      const done = keys.every(key => sessionCompleteForProgress(key, study.sessions[key]));
+      const surveyKey = (step.kind === 'session' || step.kind === 'survey') && keys.includes(step.key)
+        ? step.key
+        : keys.find(key => study.sessions[key]?.completedAt && !study.sessions[key]?.surveySubmittedAt)
+          ?? keys.find(key => !study.surveys?.postIntervention?.[key] && !study.sessions[key]?.surveySubmittedAt)
+          ?? keys[0];
       return <li key={exercise} className={done ? 'done' : currentGroup === index ? 'current' : ''}>
         <span className="side-dot">{done ? '✓' : index + 2}</span>
         <span className="side-item-copy"><strong>Eudaimonic Exercise {index + 1}</strong><span className="path-chips">
@@ -2294,6 +2265,8 @@ export default function App() {
             const session = { kind: 'session', key, index: sessionOrder.indexOf(key) } as const;
             return pathButton(`V${versionIndex + 1}`, `Exercise ${index + 1} version ${versionIndex + 1}: ${SESSION_LABELS[key]}`, session);
           })}
+          {pathButton('Exit survey', `Exercise ${index + 1} exit survey`,
+            { kind: 'survey', key: surveyKey, index: sessionOrder.indexOf(surveyKey) })}
         </span></span>
       </li>;
     })}
@@ -2336,11 +2309,9 @@ export default function App() {
               {error && <div className="inline-error" role="alert">{error}</div>}
               {testSessionEdit && step.kind === 'session' && (step.key === 'reflection_baseline' || step.key === 'reflection_active') && !availableCalendarDates(study).length &&
                 <div className="panel tint"><p className="body-copy">Save a calendar date before completing this reflection.</p><button type="button" className="btn secondary small" onClick={() => openAdminStep({ kind: 'calendar' }, { calendarStage: 'setup' })}>Open calendar</button></div>}
-              {testSessionEdit && step.kind === 'survey' && !study.sessions[step.key]?.completedAt &&
-                <div className="panel tint"><p className="body-copy">Save this version’s activity before submitting its survey.</p><button type="button" className="btn secondary small" onClick={() => openAdminStep({ kind: 'session', key: step.key, index: step.index })}>Open Version {sessionVersion(step.key, sessionOrder).versionNumber}</button></div>}
               {authUser.uid === 'study-admin-eudia-test' && (step.kind === 'session' || step.kind === 'survey') && <div className="test-reset-control">
                 {resetConfirmKey === step.key ? <div className="test-reset-confirm" role="group" aria-label={`Reset ${sessionVersionLabel(step.key, sessionOrder)}`}>
-                  <p>Reset {sessionVersionLabel(step.key, sessionOrder)}? This clears its activity, version survey, and any final comparison. Your onboarding, calendar, and the other five versions stay saved.</p>
+                  <p>Reset {sessionVersionLabel(step.key, sessionOrder)}? This clears its activity, exit survey, and any final comparison. Your onboarding, calendar, and the other five versions stay saved.</p>
                   <div className="test-reset-actions">
                     <button type="button" className="btn secondary small" disabled={busy} onClick={() => setResetConfirmKey(null)}>Cancel</button>
                     <button type="button" className="btn small test-reset-danger" disabled={busy} onClick={() => void handleResetTestSession(step.key)}>{busy ? 'Resetting…' : 'Reset this version'}</button>
@@ -2361,7 +2332,17 @@ export default function App() {
                 {step.key === 'reflection_active' && study.sessions.reflection_baseline?.completedAt && <button type="button" className="btn ghost small version-review-button" onClick={() => authUser.isAdmin ? openAdminStep({ kind: 'session', key: 'reflection_baseline', index: sessionOrder.indexOf('reflection_baseline') }) : navigateToStep({ kind: 'session', key: 'reflection_baseline', index: sessionOrder.indexOf('reflection_baseline') })}>Review or edit Version {sessionVersion('reflection_baseline', sessionOrder).versionNumber}</button>}
                 <SessionContent key={`${step.key}:${testSessionEdit ? 'admin-edit' : 'live'}:${resetNonce}`} sessionKey={step.key} state={study} draft={sessionDrafts[step.key] ?? {}} update={(patch) => { if (resetEpochRef.current === resetNonce) updateSessionDraft(step.key, patch); }} busy={busy} preview={false} editingBaseline={editingBaseline} editingCalendar={editingSavedCalendar && calendarEditorOpen} reflectionRecovery={step.key === 'reflection_active' ? renderActiveCalendarRecovery() : undefined} calendarControls={step.key === 'reflection_baseline' ? renderReflectionCalendarPicker() : undefined} onConfirmReflection={async (checkpoint) => { setBusy(true); try { setStudy(await saveReflectionActiveDraft(checkpoint)); } finally { setBusy(false); } }} onComplete={(data) => completeSession(step.key, data)} />
               </>)}
-              {!isReview && step.kind === 'survey' && <SurveyScreen key={`${step.key}:live`} sessionKey={step.key} sessionOrder={sessionOrder} initial={surveyDrafts[step.key] ?? {}} busy={busy} onChange={(answers) => setSurveyDrafts((previous) => ({ ...previous, [step.key]: answers }))} onSubmit={(answers) => handleSurvey(step.key, answers)} />}
+              {!isReview && step.kind === 'survey' && <ExitSurvey key={step.key}
+                exercise={exerciseForSession(step.key)} version={sessionVersion(step.key, sessionOrder).versionNumber}
+                sessionLabel={sessionVersionLabel(step.key, sessionOrder)} busy={busy} standalone={standaloneSurvey}
+                saved={study.surveys?.postIntervention?.[step.key]?.answers ?? study.sessions[step.key]?.survey}
+                draft={surveyDrafts[step.key]}
+                onSelectVersion={authUser.isAdmin ? version => {
+                  const key = sessionsForExercise(exerciseForSession(step.key), sessionOrder)[version - 1];
+                  if (key && key !== step.key) openAdminStep({ kind: 'survey', key, index: sessionOrder.indexOf(key) });
+                } : undefined}
+                onChange={answers => setSurveyDrafts(previous => ({ ...previous, [step.key]: answers }))}
+                onSubmit={answers => handleSurvey(step.key, answers)} />}
               {!isReview && step.kind === 'comparative' && <ComparativeFeedbackScreen order={exerciseOrder} sessionOrder={sessionOrder} draft={comparativeDraft} busy={busy} onChange={setComparativeDraft} onSubmit={(data) => void commit(() => saveComparativeFeedback(data), () => trackSafe('comparative_feedback_submitted'))} />}
               {!isReview && step.kind === 'complete' && <><div className="complete-mark"><IconCheck /></div><p className="eyebrow">Journey complete</p><h1>Thank you for exploring with Eudia.</h1><p className="lead">You completed all six experiences and the study feedback. Your responses have been saved.</p>{launchError ? <div className="panel tint"><p className="body-copy">Completion return is blocked because this link is invalid. Reopen the study from Prolific or contact the study team.</p></div> : prolificParticipant ? completionUrl ? <a className="btn completion-link" href={completionUrl} onClick={(event) => void handleCompletionClick(event)} aria-disabled={redirecting}>{redirecting ? 'Returning to Prolific…' : 'Return to Prolific'}</a> : <div className="panel tint"><p className="body-copy">Prolific completion link is not configured yet. Keep this page open and contact the study team for completion instructions.</p></div> : <div className="panel tint"><p className="body-copy">Preview complete. This run is not linked to a Prolific submission.</p></div>}</>}
               </fieldset>

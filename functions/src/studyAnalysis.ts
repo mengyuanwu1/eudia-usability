@@ -1,3 +1,5 @@
+import { quantitativeSurvey, type SurveyAnswers } from './exitSurvey';
+
 // Persisted study design and text-free analysis summaries. Exercise types are
 // assigned once per run; each exercise always keeps baseline before active.
 export const EXERCISES = ['reflection', 'philosophy', 'challenge'] as const;
@@ -69,20 +71,13 @@ export function buildProtocol(
 
 export const PROTOCOL = buildProtocol(EXERCISES, 'legacy_fixed');
 
-export interface RatingSummary {
-  helpful: number;
-  relevant: number;
-  clarity: number;
-  motivation: number;
-}
-
 export interface SessionAnalysis {
   sessionKey: SessionKey;
   intervention: Intervention;
   condition: Condition;
   completedAt: string;
   surveySubmittedAt?: string;
-  survey?: RatingSummary;
+  survey?: SurveyAnswers;
   skippedAt?: string;
   reflectedEventCount?: number;
   skippedEventCount?: number;
@@ -103,11 +98,12 @@ export function summarizeSession(
   key: SessionKey,
   completedAt: string,
   data: unknown,
-  survey?: RatingSummary,
+  survey?: SurveyAnswers,
   surveySubmittedAt?: string,
   skippedAt?: string,
 ): SessionAnalysis {
   const [intervention, condition] = key.split('_') as [Intervention, Condition];
+  const ratings = survey && quantitativeSurvey(intervention, survey);
   return {
     sessionKey: key,
     intervention,
@@ -116,11 +112,6 @@ export function summarizeSession(
     ...(surveySubmittedAt ? { surveySubmittedAt } : {}),
     ...(skippedAt ? { skippedAt } : {}),
     ...(key === 'reflection_baseline' ? baselineEventCounts(data) : {}),
-    ...(survey ? { survey: {
-      helpful: survey.helpful,
-      relevant: survey.relevant,
-      clarity: survey.clarity,
-      motivation: survey.motivation,
-    } } : {}),
+    ...(ratings && Object.keys(ratings).length ? { survey: ratings } : {}),
   };
 }

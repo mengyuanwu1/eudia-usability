@@ -1,0 +1,122 @@
+const assert = require('node:assert/strict');
+const test = require('node:test');
+const admin = require('firebase-admin');
+const { studyAdminSkipStep, studySaveSession, studySaveSurvey } = require('../lib/studyState.js');
+
+// Exercise the callable handlers against an in-memory snapshot. No Firestore reads or writes.
+const app = admin.initializeApp({ projectId: 'demo-exit-survey' });
+test.after(() => app.delete());
+const preview = {
+  uid: 'study-admin-eudia-test',
+  token: { firebase: { sign_in_provider: 'custom' }, studyAdmin: true,
+    studyAdminUsername: 'eudia-test', auth_time: Date.now() / 1000 },
+};
+const participant = {
+  uid: 'study-participant-' + 'a'.repeat(64),
+  token: { firebase: { sign_in_provider: 'custom' }, studyParticipant: true },
+};
+const answers = {
+  instrument: 'exit-v1', actionAchievable: 7, challengeDifficulty: 4,
+  willingDespiteDiscomfort: 6, stepTowardIdealSelf: 3,
+  challengeFrequency: 'Weekly', challengeImprovement: 'A private answer.',
+};
+const key = 'challenge_baseline';
+const legacy = { helpful: 4, relevant: 3, clarity: 6, motivation: 7, comment: 'Private.' };
+
+function mockRun(t, initial = {}) {
+  const doc = { participant: { source: 'preview' }, sessions: {}, ...initial };
+  const tx = {
+    get: async () => ({ exists: true, data: () => doc }),
+    update: (_ref, patch) => {
+      for (const [path, value] of Object.entries(patch)) {
+        const segments = path.split('.');
+        const leaf = segments.pop();
+        const target = segments.reduce((obj, field) => obj[field] ??= {}, doc);
+        target[leaf] = value;
+      }
+    },
+    set: (_ref, patch) => Object.assign(doc, patch),
+  };
+  t.mock.method(admin.firestore(), 'runTransaction', fn => fn(tx));
+  return doc;
+}
+
+test('preview survey saves separately before the activity and follows its later edits', async t => {
+  const doc = mockRun(t);
+  const initial = await studySaveSurvey.run({ auth: preview, data: { key, answers } });
+  assert.deepEqual(initial.sessions, {});
+  assert.deepEqual(doc.sessions, {});
+  assert.equal(doc.sessionAnalysis, undefined);
+  const { submittedAt } = doc.surveys.postIntervention[key];
+  assert.ok(submittedAt);
+  const edited = { ...answers, challengeDifficulty: 6 };
+  await studySaveSurvey.run({ auth: preview, data: { key, answers: edited } });
+  for (const action of ['Write a note', 'Write a letter']) {
+    const saved = await studySaveSession.run({ auth: preview, data: { key, data: { action } } });
+    assert.deepEqual(saved.sessions[key].survey, edited);
+    assert.equal(saved.sessions[key].surveySubmittedAt, submittedAt);
+    const summary = doc.sessionAnalysis[key];
+    assert.equal(summary.survey.challengeDifficulty, 6);
+    assert.equal(summary.survey.challengeFrequency, 'Weekly');
+    assert.equal('challengeImprovement' in summary.survey, false);
+    assert.equal(Object.values(summary.survey).includes(undefined), false);
+  }
+  await assert.rejects(studySaveSurvey.run({ auth: preview, data: { key, answers: legacy } }),
+    { code: 'failed-precondition' });
+});
+
+test('skipping the activity keeps an admin’s preexisting survey and its timestamp', async t => {
+  const key = 'reflection_baseline';
+  const answers = { instrument: 'exit-v1', emotionConfusion: 1, emotionUncertainty: 2,
+    feelingMeaningConnection: 3, activitiesAndAspirations: 4, futureApproach: 5,
+    reflectionRelevance: 6, newRealization: 'Private.' };
+  const doc = mockRun(t, { calendarSkippedAt: '2026-12-01T00:00:00Z' });
+  await studySaveSurvey.run({ auth: preview, data: { key, answers } });
+  const saved = await studyAdminSkipStep.run({ auth: preview, data: { step: 'session', key } });
+  assert.ok(saved.sessions[key].skippedAt);
+  assert.equal(saved.sessions[key].surveySubmittedAt, doc.surveys.postIntervention[key].submittedAt);
+  assert.deepEqual(saved.sessions[key].survey, answers);
+  assert.equal(doc.sessionAnalysis[key].survey.emotionUncertainty, 2);
+  assert.equal('newRealization' in doc.sessionAnalysis[key].survey, false);
+});
+
+test('participants must finish the activity and can only submit its matching survey once', async t => {
+  const doc = mockRun(t);
+  const send = (key, answers) => studySaveSurvey.run({ auth: participant, data: { key, answers } });
+  await assert.rejects(send(key, answers), { code: 'failed-precondition' });
+  await assert.rejects(send('philosophy_active', answers), { code: 'invalid-argument' });
+  await assert.rejects(send(key, { ...legacy, ...answers }), { code: 'invalid-argument' });
+  doc.sessions[key] = { completedAt: '2026-12-01T00:00:00Z', data: {} };
+  await send(key, answers);
+  assert.deepEqual(doc.surveys.postIntervention[key].answers, answers);
+  await send(key, answers);
+  await assert.rejects(send(key, { ...answers, actionAchievable: 1 }), { code: 'failed-precondition' });
+});
+
+test('an older client can still finish its original check-in without exporting its comment', async t => {
+  const doc = mockRun(t, { sessions: { [key]: { completedAt: '2026-12-01T00:00:00Z', data: {} } } });
+  await studySaveSurvey.run({ auth: participant, data: { key, answers: legacy } });
+  assert.deepEqual(doc.surveys.postIntervention[key].answers, legacy);
+  assert.equal(doc.sessionAnalysis[key].survey.clarity, 6);
+  assert.equal('comment' in doc.sessionAnalysis[key].survey, false);
+});
+
+test('a preview admin can replace a skipped survey without changing the activity or another version', async t => {
+  const completedAt = '2026-12-01T00:00:00Z';
+  const other = { answers: legacy, submittedAt: completedAt };
+  const doc = mockRun(t, {
+    sessions: { [key]: { completedAt, data: {} } },
+    surveys: { postIntervention: { challenge_active: other } },
+  });
+  const auth = { uid: 'study-admin-eudia-grace',
+    token: { ...preview.token, studyAdminUsername: 'eudia-grace' } };
+  await studyAdminSkipStep.run({ auth, data: { step: 'survey', key } });
+  assert.ok(doc.surveys.postIntervention[key].skippedAt);
+  await studySaveSurvey.run({ auth, data: { key, answers } });
+  const edited = { ...answers, challengeImprovement: '' };
+  await studySaveSurvey.run({ auth, data: { key, answers: edited } });
+  assert.equal(doc.sessions[key].completedAt, completedAt);
+  assert.equal(doc.surveys.postIntervention[key].skippedAt, undefined);
+  assert.equal('challengeImprovement' in doc.surveys.postIntervention[key].answers, false);
+  assert.deepEqual(doc.surveys.postIntervention.challenge_active, other);
+});

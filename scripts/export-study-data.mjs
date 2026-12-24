@@ -12,6 +12,15 @@ export const SESSION_ORDER = [
   'challenge_baseline', 'challenge_active',
 ];
 const EXERCISES = ['reflection', 'philosophy', 'challenge'];
+const exitSurveys = createRequire(import.meta.url)('../functions/src/exitSurveys.json');
+const EXIT_FREQUENCIES = new Set(exitSurveys.frequencyOptions);
+const EXIT_ITEMS = EXERCISES.flatMap((exercise) => exitSurveys.exercises[exercise]
+  .filter(({ type }) => type === 'frequency' || Object.hasOwn(exitSurveys.scales, type))
+  .map(({ key, type }) => {
+    const name = key.replace(/[A-Z]/g, '_$&').toLowerCase();
+    const column = name.startsWith(`${exercise}_`) ? `exit_${name}` : `exit_${exercise}_${name}`;
+    return { exercise, key, type, column };
+  }));
 const GAP_DOMAINS = [
   'Work & Learning', 'Leisure & Enjoyment', 'Relationships', 'Growth & Well-being',
 ];
@@ -77,8 +86,9 @@ const SESSION_COLUMNS = [
   'condition', 'order_index', 'reflection_day', 'completed_at', 'response_edited_at',
   'reflection_affect_skipped', 'reflection_event_skipped_count',
   'reflection_chat_status', 'reflection_chat_user_turns',
-  'survey_expected', 'survey_submitted_at',
+  'survey_expected', 'survey_submitted_at', 'survey_instrument',
   'helpful', 'relevant', 'clarity', 'motivation',
+  ...EXIT_ITEMS.map(({ column }) => column),
 ];
 const CALENDAR_DAY_COLUMNS = [
   'analysis_run_id', 'calendar_date', 'date_source', 'event_count',
@@ -149,8 +159,26 @@ function iso(value) {
   return '';
 }
 
-function rating(value) {
-  return Number.isInteger(value) && value >= 1 && value <= 7 ? value : '';
+function rating(value, max = 7) {
+  return Number.isInteger(value) && value >= 1 && value <= max ? value : '';
+}
+
+function surveyFields(survey, intervention) {
+  const legacy = survey.instrument === undefined ? survey : {};
+  const fields = {
+    helpful: rating(legacy.helpful),
+    relevant: rating(legacy.relevant),
+    clarity: rating(legacy.clarity),
+    motivation: rating(legacy.motivation),
+  };
+  const isExit = survey.instrument === 'exit-v1';
+  fields.survey_instrument = isExit ? 'exit-v1' : Object.values(fields).some(Boolean) ? 'legacy' : '';
+  for (const { exercise, key, type, column } of EXIT_ITEMS) {
+    const value = isExit && exercise === intervention ? survey[key] : undefined;
+    fields[column] = type === 'frequency' ? allowed(value, EXIT_FREQUENCIES)
+      : rating(value, exitSurveys.scales[type].max);
+  }
+  return fields;
 }
 
 function alignmentRating(value) {
@@ -401,8 +429,9 @@ function sessionRows(analysisRunId, data, sessionOrder) {
     const summary = object(summaries[key]);
     const canonical = object(postIntervention[key]);
     const canonicalAnswers = object(canonical.answers ?? canonical.survey ?? canonical);
-    const survey = Object.keys(canonicalAnswers).length ? canonicalAnswers :
-      object(Object.keys(object(summary.survey)).length ? summary.survey : session.survey);
+    // An explicit empty answer set (admin skip) supersedes older saved scores.
+    const survey = Object.hasOwn(canonical, 'answers') || Object.keys(canonicalAnswers).length
+      ? canonicalAnswers : object(Object.keys(object(summary.survey)).length ? summary.survey : session.survey);
     const [intervention, condition] = key.split('_');
     const raw = object(session.data);
     const affectRatingsPresent = Array.isArray(raw.events) && raw.events.filter((entry) =>
@@ -434,10 +463,7 @@ function sessionRows(analysisRunId, data, sessionOrder) {
       survey_expected: true,
       survey_submitted_at: iso(canonical.submittedAt || canonical.surveySubmittedAt ||
         summary.surveySubmittedAt || session.surveySubmittedAt),
-      helpful: rating(survey.helpful),
-      relevant: rating(survey.relevant),
-      clarity: rating(survey.clarity),
-      motivation: rating(survey.motivation),
+      ...surveyFields(survey, intervention),
       admin_skipped: summary.adminSkipped === true || raw.adminSkipped === true || raw.preview === true,
     }];
   });
