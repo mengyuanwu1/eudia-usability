@@ -1,6 +1,6 @@
 import { reflectionEvidence, TAKEAWAY_LIMIT, type ReflectionComparison, type ReflectionFocus } from '../functions/src/reflectionEvidence';
 import { validateExitSurvey, type SurveyAnswers } from '../functions/src/exitSurvey';
-import type { ChallengeDiscovery } from '../functions/src/studyChallenge';
+import type { ChallengeDiscovery } from '../functions/src/challengeDiscovery';
 export type { SurveyAnswers } from '../functions/src/exitSurvey';
 import { FirebaseError, getApp, getApps, initializeApp } from 'firebase/app';
 import {
@@ -303,7 +303,7 @@ export interface GeneratedChallenge {
   durationMinutes: 5;
 }
 
-export type { ChallengeDiscovery } from '../functions/src/studyChallenge';
+export type { ChallengeDiscovery } from '../functions/src/challengeDiscovery';
 
 export interface ChallengeActiveDraft {
   discovery?: ChallengeDiscovery;

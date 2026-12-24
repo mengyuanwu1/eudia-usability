@@ -1,20 +1,13 @@
 import { HttpsError } from 'firebase-functions/v2/https';
 import { isDeepStrictEqual } from 'node:util';
 import { parseQuadrantActions, type QuadrantActions } from './studyInputs';
+import { challengeDomains, type ChallengeDiscovery } from './challengeDiscovery';
+
+export type { ChallengeDiscovery } from './challengeDiscovery';
 
 export type ChallengeOutcome = 'done' | 'partly' | 'not_today';
 export type ChallengeChatStatus = 'completed' | 'unavailable';
 export type ChallengeMessage = { role: 'user' | 'assistant'; content: string };
-const challengeDomains = [
-  'Work & Learning', 'Leisure & Enjoyment', 'Relationships', 'Growth & Well-being',
-] as const;
-export type ChallengeDiscovery = {
-  gap: string;
-  gapSource: 'confirmed' | 'edited' | 'own';
-  domain?: (typeof challengeDomains)[number];
-  barrier: string;
-  feeling: string;
-};
 export type ChallengeProposal = {
   title: string;
   action: string;
