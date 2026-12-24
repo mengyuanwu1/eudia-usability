@@ -327,6 +327,7 @@ h3 { font: 800 18px/1.25 Manrope,sans-serif; letter-spacing: -.025em; color: #23
 .survey-versions button:focus-visible, .survey-clear:focus-visible { outline: 2px solid #156764; outline-offset: 2px; }
 .survey-items { min-width: 0; border: 0; padding: 0; margin: 0; }
 .survey-items h3 { font: 700 15px/1.5 "DM Sans",sans-serif; color: #206765; margin: 0; background: #e8f7f5; padding: 11px 14px; border-radius: 10px; }
+.survey-subtitle { display: block; margin-top: 3px; font-size: 13px; font-weight: 500; line-height: 1.45; letter-spacing: normal; color: #3e6869; }
 .survey-row + .survey-row { border-top: 1px solid #dcebea; }
 .survey-row:has(h3) { border: 0; }
 .survey-question { display: block; padding: 17px 0; }

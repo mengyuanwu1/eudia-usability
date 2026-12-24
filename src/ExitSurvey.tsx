@@ -4,6 +4,39 @@ import {
 } from '../functions/src/exitSurvey';
 import type { ExerciseKind } from './studyApi';
 
+// Key each section to its first question. A change in rating scale (e.g.
+// difficulty) need not change the source or purpose of the questions.
+const agreementPrompt = 'Thinking about this reflection, how much do you agree?';
+const sectionStarts: Partial<Record<string, { heading: string; adminSubtitle: string }>> = {
+  emotionConfusion: {
+    heading: 'How do you feel right now?',
+    adminSubtitle: 'Published subscale · S-DERS (lack of emotional clarity)',
+  },
+  newPerspective: {
+    heading: agreementPrompt,
+    adminSubtitle: 'Eudia-specific · Action–Experience gap (recognition)',
+  },
+  reflectionRelevance: { heading: 'How well did this reflection fit you?', adminSubtitle: 'Personalization' },
+  newRealization: { heading: 'In your own words', adminSubtitle: 'Open-ended feedback · New insights' },
+
+  alternativePaths: {
+    heading: 'During this reflection, how much did each statement apply to you?',
+    adminSubtitle: 'Adapted from SWIS · Change and possible outcomes',
+  },
+  unexpectedFeelings: {
+    heading: agreementPrompt,
+    adminSubtitle: 'Eudia-specific · Aspiration–Experience gap (reconsideration)',
+  },
+  perspectiveRelevance: { heading: 'Personal relevance', adminSubtitle: 'Personalization' },
+  intendedChanges: { heading: 'Looking ahead', adminSubtitle: 'Open-ended feedback · Possible changes' },
+
+  actionAchievable: {
+    heading: 'Think about the action you chose, even if you didn’t finish it.',
+    adminSubtitle: 'Eudia-specific · Aspiration–Action gap (enactment)',
+  },
+  challengeFrequency: { heading: 'Your preferences', adminSubtitle: 'Personalization and feedback' },
+};
+
 function SurveyQuestion({ item, value, change }: {
   item: SurveyItem;
   value?: number | string;
@@ -73,11 +106,6 @@ export function ExitSurvey({ exercise, version, sessionLabel, saved, draft, busy
   const submit = () => {
     if (!remaining && !busy) onSubmit(validateExitSurvey(exercise, answers));
   };
-  const intro = {
-    reflection: 'How do you feel right now?',
-    philosophy: 'During this reflection, how much did each statement apply to you?',
-    challenge: 'Think about the action you chose, even if you didn’t finish it.',
-  };
   return <div className="exit-survey">
     <p className="eyebrow">{sessionLabel}</p>
     <div className="survey-header">
@@ -91,12 +119,16 @@ export function ExitSurvey({ exercise, version, sessionLabel, saved, draft, busy
       <p className="survey-note">Saving these answers will replace the earlier four-question survey for this version in your admin run.</p>}
     <fieldset className="survey-items" disabled={busy}>
       <legend className="sr-only">{sessionLabel} exit survey</legend>
-      <h3>{intro[exercise]}</h3>
-      {items.map((item, index) => <div key={item.key} className="survey-row">
-        {item.type === 'agreement' && ['feeling', 'extent'].includes(items[index - 1]?.type) &&
-          <h3>Thinking about this reflection, how much do you agree?</h3>}
-        <SurveyQuestion item={item} value={answers[item.key]} change={value => update(item.key, value)} />
-      </div>)}
+      {items.map(item => {
+        const section = sectionStarts[item.key];
+        return <div key={item.key} className="survey-row">
+          {section && <h3>
+            {section.heading}
+            {onSelectVersion && <span className="survey-subtitle">{section.adminSubtitle}</span>}
+          </h3>}
+          <SurveyQuestion item={item} value={answers[item.key]} change={value => update(item.key, value)} />
+        </div>;
+      })}
     </fieldset>
     <div className="actions">
       <button type="button" className="btn" disabled={!!remaining || busy || unchanged}

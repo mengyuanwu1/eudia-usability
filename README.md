@@ -16,6 +16,8 @@ Each exercise in the admin path has V1, V2 and Exit survey shortcuts. The survey
 
 The highlighted items in the study questionnaire are defined in `functions/src/exitSurveys.json`. Challenge has six prompts, reflection has eight and philosophy has eight. Written answers and the reflection item about seeing a new perspective are optional. Emotion and perspective-taking ratings use five points. Agreement and challenge difficulty use seven points. Frequency is a single choice. The two versions keep separate answers under their session keys and share one question set.
 
+Participants see plain-language section headings. Admins also see subtitles identifying each section's source or purpose. Reflection opens with the two-item [S-DERS clarity subscale](https://doi.org/10.1037/t60317-000). Philosophy opens with three items adapted from [SWIS](https://uwaterloo.ca/wisdom-and-culture-lab/measures) on change and possible outcomes. Challenge starts directly with Eudia-specific questions. These labels are display text only and do not affect scoring or exports.
+
 New answers carry `instrument: "exit-v1"`. Earlier four-item surveys retain their original labels. The session export identifies the instrument and writes numeric ratings and frequency to exercise-specific columns. Missing answers remain blank. Only the restricted `--include-responses` export includes written answers.
 
 ## Firebase project and data
