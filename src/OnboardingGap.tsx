@@ -1,4 +1,4 @@
-import { useState, type DragEvent } from 'react';
+import { useId, useRef, useState, type DragEvent } from 'react';
 import { DOMAINS, type Domain, type DomainSummaries, type QuadrantGapActions } from './studyApi';
 import './OnboardingGap.css';
 
@@ -95,6 +95,59 @@ export function CurrentSelfDomainsScreen({ value, onChange, busy, onBack, onNext
   </>;
 }
 
+function GapField({ domain, answer, suggestion, suggesting, busy, onChange, onRequest }: {
+  domain: Domain;
+  answer: string;
+  suggestion?: string;
+  suggesting: boolean;
+  busy: boolean;
+  onChange: (answer: string) => void;
+  onRequest?: () => void;
+}) {
+  const [view, setView] = useState<'write' | 'suggestion' | 'collapsed'>('write');
+  const editor = useRef<HTMLTextAreaElement>(null);
+  const id = useId();
+  const showing = view === 'suggestion';
+  return <div className="gap-details">
+    <div className="gap-details-head">
+      <button type="button" className="gap-details-toggle" aria-expanded={view !== 'collapsed'}
+        aria-controls={id} onClick={() => setView(view === 'collapsed' ? 'write' : 'collapsed')}>
+        <span>Most important gap in this area<span className="sr-only"> for {domain}</span></span>
+      </button>
+      <button type="button" className="gap-help" aria-expanded={showing}
+        aria-controls={`${id}-suggestion`} disabled={busy || (!suggestion && !suggesting && !onRequest)}
+        onClick={() => {
+          if (!showing && !suggestion && !suggesting) onRequest?.();
+          setView(showing ? 'write' : 'suggestion');
+        }}>
+        {showing ? 'Hide' : 'Ask Eudia'}
+        <span className="sr-only">{showing ? ' suggestion' : ' to suggest a gap'} for {domain}</span>
+      </button>
+    </div>
+    {view === 'collapsed' && <div className="gap-details-preview">{answer.trim() || 'Add your own description'}</div>}
+    <div id={id} hidden={view === 'collapsed'}>
+      <div id={`${id}-suggestion`} className="gap-help-preview" hidden={!showing} aria-live="polite">
+        {showing && (suggestion ? <>
+          <strong>Eudia’s suggestion</strong>
+          <p>{suggestion}</p>
+          {answer !== suggestion && <button type="button" className="gap-help" disabled={busy}
+            onClick={() => {
+              onChange(suggestion);
+              setView('write');
+              editor.current?.focus();
+            }}>{answer.trim() ? 'Replace my text' : 'Use suggestion'}</button>}
+        </> : suggesting ? 'Eudia is looking at your reflections…' : 'No suggestion available. You can still write your own.')}
+      </div>
+      <label className="gap-details-edit">
+        <span className="sr-only">Most important gap in {domain}</span>
+        <textarea ref={editor} className="textarea" value={answer} required
+          onChange={(event) => onChange(event.target.value)} disabled={busy}
+          placeholder="What feels missing?" maxLength={500} />
+      </label>
+    </div>
+  </div>;
+}
+
 export function QuadrantGapScreen({ value, onChange, busy, onBack, onNext, suggesting = false, suggestionError, onRefreshSuggestions }: SharedProps & {
   value: QuadrantGapDraft;
   onChange: (value: QuadrantGapDraft) => void;
@@ -106,7 +159,7 @@ export function QuadrantGapScreen({ value, onChange, busy, onBack, onNext, sugge
   const [dropTarget, setDropTarget] = useState<Domain | null>(null);
   const [moveAnnouncement, setMoveAnnouncement] = useState('');
   const ranking = rankedDomains(value.alignment);
-  const complete = ranking.length === DOMAINS.length;
+  const complete = ranking.length === DOMAINS.length && DOMAINS.every((domain) => value.editedGaps?.[domain]?.trim());
   const summary = DOMAINS.map((domain) => `${domain}: ${value.alignment[domain] || 'not rated'} out of 5`).join('; ');
   const importanceOrder = orderedByImportance(value.importanceOrder);
   const changeRating = (domain: Domain, rating: number) => {
@@ -230,23 +283,15 @@ export function QuadrantGapScreen({ value, onChange, busy, onBack, onNext, sugge
             </div>
             <div className="gap-scale-ends"><span>Far away</span><span>Very close</span></div>
           </fieldset>
-          <details className="gap-details">
-            <summary>
-              <strong>Most important gap in this area<span className="sr-only"> for {domain}</span></strong>
-              <span className="gap-details-preview">{value.editedGaps?.[domain] ?? value.insights?.[domain]?.gap ?? (suggesting ? 'Preparing a draft…' : 'Add your own description')}</span>
-            </summary>
-            <label className="gap-details-edit">
-              <span className="sr-only">Most important gap in {domain}</span>
-              <textarea className="textarea" value={value.editedGaps?.[domain] ?? value.insights?.[domain]?.gap ?? ''}
-                onChange={(event) => changeGap(domain, event.target.value)} disabled={busy}
-                placeholder={`What is the most important gap in ${domain.toLowerCase()}?`} maxLength={500} />
-            </label>
-          </details>
+          <GapField domain={domain} answer={value.editedGaps?.[domain] ?? ''}
+            suggestion={value.insights?.[domain]?.gap} suggesting={suggesting} busy={busy}
+            onChange={(answer) => changeGap(domain, answer)} onRequest={onRefreshSuggestions} />
         </div>)}
         </div>
         <p className="sr-only" role="status" aria-live="polite">{moveAnnouncement}</p>
       </div>
     </div>
+    {!complete && <p className="gap-completion-hint">Rate each area and describe its most important gap to continue.</p>}
     <div className="actions">
       <button className="btn" disabled={!complete || busy} onClick={onNext}>{busy ? 'Saving…' : 'Save and continue to calendar'}</button>
       <button className="btn ghost" disabled={busy} onClick={onBack}>Back</button>

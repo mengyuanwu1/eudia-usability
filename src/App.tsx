@@ -188,9 +188,8 @@ function draftGapFromSaved(saved?: Partial<QuadrantGapRecord>): QuadrantGapDraft
     return typeof gap === 'string' && gap.trim() ? [[domain, { gap }]] : [];
   })) as Partial<QuadrantGapInsights>;
   const editedGaps = Object.fromEntries(DOMAINS.flatMap((domain) => {
-    const area = saved.alignment?.[domain];
-    return area && area.gapExisting.userInput !== area.gapExisting.modelPredict
-      ? [[domain, area.gapExisting.userInput]] : [];
+    const answer = saved.alignment?.[domain]?.gapExisting.userInput;
+    return typeof answer === 'string' ? [[domain, answer]] : [];
   })) as Partial<Record<Domain, string>>;
   return {
     alignment,
@@ -208,8 +207,7 @@ function canonicalGapFromDraft(draft: QuadrantGapDraft): QuadrantGapRecord {
     alignment: Object.fromEntries(DOMAINS.map((domain) => {
       const modelRating = draft.suggestedAlignment?.[domain];
       const modelGap = draft.insights?.[domain]?.gap;
-      const userGap = Object.prototype.hasOwnProperty.call(draft.editedGaps ?? {}, domain)
-        ? draft.editedGaps![domain]! : modelGap ?? '';
+      const userGap = draft.editedGaps?.[domain] ?? '';
       return [domain, {
         gapRating: { userInput: draft.alignment[domain] || 0,
           ...(modelRating !== undefined ? { modelPredict: modelRating } : {}) },
@@ -1178,8 +1176,7 @@ export default function App() {
               ? previous.quadrantGap?.suggestedAlignment ?? savedGap.suggestedAlignment : undefined,
             insights: savedProgress.stage === 'quadrant_actions'
               ? completeGapInsights(previous.quadrantGap?.insights) ?? savedGap.insights : undefined,
-            editedGaps: previous.quadrantGap?.editedGaps ??
-              savedGap.editedGaps,
+            editedGaps: { ...savedGap.editedGaps, ...previous.quadrantGap?.editedGaps },
             importanceOrder: previous.quadrantGap?.importanceOrder ??
               savedGap.importanceOrder,
             actions: savedProgress.stage === 'quadrant_actions'
