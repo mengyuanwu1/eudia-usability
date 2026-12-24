@@ -1,0 +1,21 @@
+.challenge-discovery h2 { font-size: clamp(24px, 4vw, 31px); }
+.challenge-discovery fieldset { min-width: 0; border: none; padding: 0; margin: 0; }
+.discovery-messages { display: grid; gap: 12px; margin: 19px 0; }
+.discovery-messages .chat-line { min-width: 0; overflow-wrap: anywhere; }
+.discovery-messages .chat-speaker { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+.discovery-edit { background: transparent; border: 0; padding: 4px 0 4px 8px; color: #146969; font-size: 13px; text-decoration: underline; }
+.discovery-source { display: block; color: #356b6a; font-size: 13px; }
+.discovery-gap { display: block; color: #164c50; font-size: 17px; font-weight: 700; margin: 5px 0 13px; }
+.challenge-discovery .textarea, .challenge-plan .textarea { min-height: 76px; }
+.challenge-discovery .actions { margin-top: 14px; }
+.discovery-topics { margin-top: 22px; font-size: 14px; color: #246260; }
+.discovery-topics summary { cursor: pointer; padding: 9px 0; font-weight: 700; }
+.discovery-topics button { background: transparent; text-align: left; padding: 12px 0; display: block; width: 100%; border: 0; border-top: 1px solid #d5e9e8; color: #355f65; overflow-wrap: anywhere; line-height: 1.5; }
+.discovery-topics button strong { display: block; color: #116864; }
+.discovery-topics button:hover strong { text-decoration: underline; }
+.challenge-focus { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; }
+.challenge-focus > div { flex: 1 1 220px; min-width: 0; overflow-wrap: anywhere; color: #315c60; }
+.challenge-focus .prompt-meta { margin: 0 0 6px; }
+.challenge-plan { margin: 18px 0; }
+.challenge-plan summary { cursor: pointer; color: #166865; font-weight: 700; padding: 10px 0; }
+.challenge-plan .field { margin-top: 8px; }

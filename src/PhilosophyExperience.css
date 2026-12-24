@@ -1,0 +1,12 @@
+.philosophy-experience, .philosophy-stance { border: 0; margin: 0; padding: 0; min-width: 0; }
+.philosophy-experience .textarea { min-height: 76px; }
+.philosophy-feelings { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.philosophy-feelings .field { margin-bottom: 6px; }
+.philosophy-stance { margin: 16px 0; }
+.philosophy-stance legend { padding: 0; }
+.philosophy-stance legend span { font-weight: 400; font-size: 13px; color: #527174; }
+.philosophy-stance button { margin: 4px 6px 2px 0; padding: 8px 12px; min-height: 40px; border: 1px solid #b5d6d6; border-radius: 10px; color: #285c5d; background: white; font-size: 14px; }
+.philosophy-stance button[aria-pressed=true] { color: #075b57; background: #c9efeb; border-color: #36a8a0; }
+@media (max-width: 640px) {
+  .philosophy-feelings { grid-template-columns: minmax(0, 1fr); }
+}

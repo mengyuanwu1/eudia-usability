@@ -61,6 +61,18 @@ test('gap suggestions use a bounded daily quota', () => {
     'suggestGap', false), { suggestGap: 1 });
 });
 
+test('asking about a barrier leaves the challenge generation allowance intact', () => {
+  let counts = { challenge: 1 };
+  assert.equal(aiLimit('discovery', true), 20);
+  for (let i = 0; i < 5; i += 1) {
+    counts = nextQuotaCounts({ day: DAY, counts }, DAY, 'discovery', false);
+  }
+  assert.throws(() => nextQuotaCounts({ day: DAY, counts }, DAY, 'discovery', false),
+    { code: 'resource-exhausted' });
+  assert.deepEqual(nextQuotaCounts({ day: DAY, counts }, DAY, 'challenge', false),
+    { discovery: 5, challenge: 2 });
+});
+
 test('aligned action suggestions have a separate bounded daily quota', () => {
   assert.equal(aiLimit('suggestActions', false), 4);
   assert.equal(aiLimit('suggestActions', true), 20);

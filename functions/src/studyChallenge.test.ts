@@ -4,6 +4,7 @@ import { actionSuggestionSource, challengeContextFromDocument } from './studyAi'
 import { parseOnboardingProfile, parseQuadrantActions } from './studyState';
 import {
   challengeChatDraft, isChallengeSaveRetry, parseChallengeFinalResponse, parseChallengeMessages,
+  parseChallengeDiscovery, challengeCoachingPrompt, challengeSuggestionPrompt,
   parseStoredChallengeDraft, validateChallengeFinalResponse,
   type ChallengeContext, type ChallengeDraft,
 } from './studyChallenge';
@@ -39,6 +40,81 @@ const userInput = modelPredict.map(({ id }, index) => ({
   id, rank: 5 - index, text: 'Edited choice ' + (5 - index),
 }));
 const actions = parseQuadrantActions({ modelPredict, userInput }, true);
+const discovery = parseChallengeDiscovery({
+  gap: 'I want to write but keep waiting for a free afternoon.',
+  gapSource: 'edited', domain: 'Work & Learning',
+  barrier: 'I only have a few minutes.', feeling: 'Overwhelmed.',
+});
+
+test('discovery accepts uncertainty without inventing a barrier or emotion', () => {
+  assert.deepEqual(parseChallengeDiscovery({ gap: ' Write a story. ', gapSource: 'own' }),
+    { gap: 'Write a story.', gapSource: 'own', barrier: '', feeling: '' });
+  assert.equal(parseChallengeDiscovery({ ...discovery, barrier: ' ', feeling: 'Unsure' }).feeling, 'Unsure');
+  for (const change of [{ gap: '' }, { gap: 'x'.repeat(1001) }, { domain: 'Other' },
+    { gapSource: 'predicted' }, { barrier: {} }, { feeling: 'x'.repeat(501) }]) {
+    assert.throws(() => parseChallengeDiscovery({ ...discovery, ...change }), { code: 'invalid-argument' });
+  }
+});
+
+test('challenge uses one chosen area and avoids the previous action on regeneration', () => {
+  const saved = { onboarding: { ...profile, quadrantGap: { ...profile.quadrantGap, actions } } };
+  const result = challengeContextFromDocument(saved, undefined, discovery, 'List story titles.');
+  assert.deepEqual(JSON.parse(result.context), {
+    discovery, bestPossibleSelf: summaries['Work & Learning'],
+    currentRealisticSelf: summaries['Work & Learning'], previousActionToAvoid: 'List story titles.',
+  });
+  assert.equal(result.hasBestPossibleSelf, true);
+  assert.match(challengeSuggestionPrompt(true, true), /previousActionToAvoid/);
+  assert.doesNotMatch(challengeSuggestionPrompt(true, false), /rankedActions|previousActionToAvoid/);
+  const own = parseChallengeDiscovery({ gap: 'A different goal.', gapSource: 'own' });
+  const withoutArea = JSON.parse(challengeContextFromDocument(saved, actions, own).context);
+  assert.equal(withoutArea.bestPossibleSelf, profile.bestPossibleSelf.writeup);
+  assert.equal(withoutArea.currentRealisticSelf, profile.currentSelf.writeup);
+  assert.equal(withoutArea.rankedActions, undefined);
+});
+
+test('an unconfirmed gap or suggested ranking never becomes participant evidence', () => {
+  const saved = { onboarding: { ...profile, quadrantGap: { alignment: { Relationships: {
+    gapExisting: { userInput: '', modelPredict: 'Model-only gap' }, gapRating: { userInput: 4 },
+  } }, actions: { modelPredict } } } };
+  const legacy = JSON.parse(challengeContextFromDocument(saved).context);
+  assert.deepEqual(legacy.gaps, [{ domain: 'Relationships', alignmentRating: 4 }]);
+  assert.deepEqual(legacy.rankedActions, []);
+  assert.doesNotMatch(challengeContextFromDocument(saved, undefined, discovery).context, /Model-only gap/);
+});
+
+test('confirmed discovery and optional plan survive save, reload and retry independently of rankings', () => {
+  const proposal = parseStoredChallengeDraft({ phase: 'proposal', proposal: context.proposal,
+    discovery, updatedAt: context.startedAt });
+  assert.deepEqual(proposal?.discovery, discovery);
+  const pending = challengeChatDraft(proposal!, context, exchanged.slice(0, 2));
+  const chat = parseStoredChallengeDraft(challengeChatDraft(pending, context, exchanged));
+  assert.deepEqual(chat?.discovery, discovery);
+  const payload = { ...context, messages: exchanged, chatStatus: 'completed',
+    ifThenPlan: '  If I have five minutes, then I will write one sentence.  ' };
+  const saved = validateChallengeFinalResponse(payload, chat);
+  assert.equal(saved.ifThenPlan, payload.ifThenPlan.trim());
+  assert.equal(saved.actions, undefined);
+  assert.deepEqual(saved.discovery, discovery);
+  assert.deepEqual(validateChallengeFinalResponse({ ...payload, discovery }, chat), saved);
+  assert.equal(isChallengeSaveRetry(saved, payload), true);
+  assert.equal(isChallengeSaveRetry(saved, { ...payload, ifThenPlan: 'Changed.' }), false);
+  const changed = { ...payload, discovery: { ...discovery, gap: 'Different gap' } };
+  assert.equal(isChallengeSaveRetry(saved, changed), false);
+  assert.throws(() => validateChallengeFinalResponse(changed, chat), /focus changed/);
+  assert.throws(() => validateChallengeFinalResponse({ ...payload, ifThenPlan: 'a'.repeat(1001) }, chat));
+  assert.throws(() => validateChallengeFinalResponse({ ...payload, ifThenPlan: false }, chat));
+  assert.equal(validateChallengeFinalResponse({ ...payload, ifThenPlan: ' ' }, chat).ifThenPlan, undefined);
+});
+
+test('coach distinguishes partial progress from not starting and only offers a plan after a reply', () => {
+  assert.match(challengeCoachingPrompt('done', 0), /repeat it/);
+  assert.match(challengeCoachingPrompt('partly', 0), /smaller remaining step/);
+  assert.match(challengeCoachingPrompt('not_today', 0), /Do not assume they started/);
+  assert.doesNotMatch(challengeCoachingPrompt('done', 0), /then I will/);
+  assert.match(challengeCoachingPrompt('partly', 1), /own line.*then I will/);
+  assert.match(challengeCoachingPrompt('not_today', 6), /Close without another question/);
+});
 
 test('onboarding ends with a complete values map and preserves legacy rankings on edits', () => {
   const saved = parseOnboardingProfile(profile);

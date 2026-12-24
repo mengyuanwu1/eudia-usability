@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { runReflectionTurn, trackEvent, type CalendarEvent, type ChatMessage, type ReflectionFocus } from './studyApi';
 import { ReflectionCharts } from './ReflectionCharts';
+import { TAKEAWAY_LIMIT, type ReflectionComparison, type ReflectionTakeaway } from '../functions/src/reflectionEvidence';
 import './AffectReflection.css';
 
 const eudiaAvatarUrl = `${import.meta.env.BASE_URL}eudia.png`;
@@ -26,6 +27,9 @@ export type AffectDraft = Record<string, unknown> & {
   eventReflections?: Record<string, AffectEventRatings>;
   messages?: ChatMessage[];
   chatInput?: string;
+  comparison?: ReflectionComparison;
+  suggestedTakeaway?: string;
+  priorTakeaway?: string;
 };
 
 export type AffectCheckpoint = {
@@ -51,6 +55,8 @@ export type AffectResponse = {
   }>;
   messages: ChatMessage[];
   chatStatus: 'completed' | 'unavailable';
+  comparison?: ReflectionComparison;
+  takeaway: ReflectionTakeaway;
 };
 
 type Props = {
@@ -106,10 +112,12 @@ export function AffectReflection({ dateKey, dayText, events, draft, update, busy
   const [confirming, setConfirming] = useState(false);
   const [chatBusy, setChatBusy] = useState(false);
   const [chatFailed, setChatFailed] = useState(false);
-  const [chartMetric, setChartMetric] = useState<Exclude<ReflectionFocus['view'], 'day'>>('pleasantness');
-  const [showDay, setShowDay] = useState(false);
-  const [selectedEventId, setSelectedEventId] = useState<string>();
+  const [chartMetric, setChartMetric] = useState<Exclude<ReflectionFocus['view'], 'day'>>(draft.comparison?.metric ?? 'pleasantness');
+  const [showDay, setShowDay] = useState(!draft.comparison || draft.comparison.view === 'day');
+  const [selectedEventId, setSelectedEventId] = useState<string | undefined>(draft.comparison?.selected ? draft.comparison.eventId : undefined);
   const [viewingRatings, setViewingRatings] = useState(false);
+  const [takeaway, setTakeaway] = useState<string>();
+  const [reviewingTakeaway, setReviewingTakeaway] = useState(false);
   const [saveError, setSaveError] = useState('');
   const timelineRef = useRef<HTMLDivElement>(null);
   const chatLogRef = useRef<HTMLDivElement>(null);
@@ -162,7 +170,7 @@ export function AffectReflection({ dateKey, dayText, events, draft, update, busy
     if (currentPhase !== 'chat') return;
     window.scrollTo({ top: 0 });
     chatHeadingRef.current?.focus({ preventScroll: true });
-  }, [currentPhase, showCharts]);
+  }, [currentPhase, showCharts, reviewingTakeaway]);
 
   useEffect(() => {
     if (timelineRef.current) timelineRef.current.scrollTop = 0;
@@ -217,12 +225,14 @@ export function AffectReflection({ dateKey, dayText, events, draft, update, busy
         ...(affectSkipped && !restoreAffect ? { affectSkipped: true as const } : {}),
         eventReflections: reflections, messages: [] });
       update({ phase: target, affectSkipped: affectSkipped && !restoreAffect,
-        messages: [], chatInput: '' });
+        messages: [], chatInput: '', comparison: undefined, suggestedTakeaway: undefined });
       setChatFailed(false);
       setViewingRatings(false);
       setSelectedEventId(undefined);
       setChartMetric('pleasantness');
-      setShowDay(false);
+      setShowDay(true);
+      setTakeaway(undefined);
+      setReviewingTakeaway(false);
     } catch (cause) {
       setSaveError(cause instanceof Error ? cause.message : 'Could not reopen these ratings. Try again.');
     } finally {
@@ -230,11 +240,18 @@ export function AffectReflection({ dateKey, dayText, events, draft, update, busy
     }
   };
 
-  const finish = (chatStatus: 'completed' | 'unavailable') => {
+  const review = () => {
+    const last = messages.filter(message => message.role === 'user').at(-1)?.content ?? '';
+    setTakeaway(previous => previous ?? (draft.suggestedTakeaway || (last.length <= TAKEAWAY_LIMIT ? last : '')));
+    setReviewingTakeaway(true);
+  };
+
+  const finish = (decision: ReflectionTakeaway) => {
+    const chatStatus = chatFailed ? 'unavailable' : 'completed';
     if (!readyForChat) return;
     if (chatStatus === 'completed' && (userTurns < 1 || waitingForEudia)) return;
-    if (chatStatus === 'unavailable' && !chatFailed) return;
     onComplete({ day: dateKey, ...(affectSkipped ? { affectSkipped: true as const } : {}),
+      ...(draft.comparison ? { comparison: draft.comparison } : {}), takeaway: decision,
       skippedEventIds: events.filter((event) => reflections[event.id]?.skipped === true)
         .map((event) => event.id),
       events: (affectSkipped ? meaningEvents : ratedEvents).map((event) => {
@@ -259,14 +276,16 @@ export function AffectReflection({ dateKey, dayText, events, draft, update, busy
         await onConfirm({ day: dateKey, phase: 'chat',
           ...(affectSkipped ? { affectSkipped: true as const } : {}),
           eventReflections: reflections, messages: pending });
-        update({ day: dateKey, phase: 'chat', messages: pending, chatInput: '' });
+        update({ day: dateKey, phase: 'chat', messages: pending, chatInput: '', suggestedTakeaway: undefined });
+        setTakeaway(undefined);
       }
       const startedAt = performance.now();
-      let result: { reply: string; messages: ChatMessage[] };
+      let result: Awaited<ReturnType<typeof runReflectionTurn>>;
       try {
-        const focus: ReflectionFocus | undefined = !pending.length && !affectSkipped && selectedEventId &&
-          ratedEvents.some(event => event.id === selectedEventId)
-          ? { eventId: selectedEventId, view: showDay ? 'day' : chartMetric } : undefined;
+        const focus: ReflectionFocus | undefined = !pending.length && !affectSkipped
+          ? { view: showDay ? 'day' : chartMetric,
+            ...(selectedEventId && ratedEvents.some(event => event.id === selectedEventId)
+              ? { eventId: selectedEventId } : {}) } : undefined;
         result = await runReflectionTurn({ day: dateKey, messages: pending, ...(focus ? { focus } : {}) });
         void trackEvent('ai_request', { operation: 'reflection_turn', outcome: 'success',
           latencyMs: Math.min(120000, Math.round(performance.now() - startedAt)) }).catch(() => {});
@@ -279,7 +298,8 @@ export function AffectReflection({ dateKey, dayText, events, draft, update, busy
       await onConfirm({ day: dateKey, phase: 'chat',
         ...(affectSkipped ? { affectSkipped: true as const } : {}), eventReflections: reflections,
         messages: result.messages });
-      update({ day: dateKey, phase: 'chat', messages: result.messages, chatInput: '' });
+      update({ day: dateKey, phase: 'chat', messages: result.messages, chatInput: '',
+        comparison: result.comparison, suggestedTakeaway: result.suggestedTakeaway });
     } catch (cause) {
       setSaveError(cause instanceof Error ? cause.message : 'Eudia could not respond. Please retry.');
       setChatFailed(aiFailed);
@@ -390,13 +410,36 @@ export function AffectReflection({ dateKey, dayText, events, draft, update, busy
     </div>;
   }
 
+  if (currentPhase === 'chat' && reviewingTakeaway && takeaway !== undefined) return <div className="affect-takeaway">
+    <p className="eyebrow">Your reflection</p>
+    <h2 ref={chatHeadingRef} tabIndex={-1}>What would you keep?</h2>
+    <p className="body-copy">{draft.suggestedTakeaway
+      ? 'Eudia drafted this from your words. Change anything that doesn’t fit, or leave it out.'
+      : 'Keep a thought in your own words, or leave this reflection without a takeaway.'}</p>
+    <label className="field">
+      <span className="field-label">My takeaway</span>
+      <textarea className="textarea" rows={3} maxLength={TAKEAWAY_LIMIT} value={takeaway}
+        disabled={controlsDisabled} onChange={event => setTakeaway(event.target.value)} />
+    </label>
+    {draft.priorTakeaway && <button type="button" className="affect-edit" disabled={controlsDisabled}
+      onClick={() => setTakeaway(draft.priorTakeaway)}>Use my previous takeaway</button>}
+    <div className="actions">
+      <button type="button" className="btn" disabled={controlsDisabled || !takeaway.trim()}
+        onClick={() => finish({ status: 'confirmed', text: takeaway.trim() })}>Save takeaway</button>
+      <button type="button" className="btn secondary" disabled={controlsDisabled}
+        onClick={() => finish({ status: 'dismissed' })}>Continue without a takeaway</button>
+    </div>
+    <button type="button" className="affect-edit" disabled={controlsDisabled}
+      onClick={() => setReviewingTakeaway(false)}>Back to conversation</button>
+  </div>;
+
   if (currentPhase === 'chat') return <div className="affect-chat-page">
     <header className="affect-chat-header">
       <img className="affect-chat-header-avatar" src={eudiaAvatarUrl} alt="" />
       <div className="affect-chat-header-copy">
         <p className="affect-chat-kicker">Reflection conversation</p>
         <h2 id="affect-chat-title" ref={chatHeadingRef} tabIndex={-1}>Talk it through with Eudia</h2>
-        <p>{affectSkipped ? 'Explore what these moments mean to you and how they connect with what matters.' : 'Talk about what stood out in your ratings.'}</p>
+        <p>{affectSkipped ? 'Explore what these moments mean to you and how they connect with what matters.' : 'What stood out? It’s fine if you don’t see a pattern.'}</p>
       </div>
       <div className="reflection-chat-actions affect-chat-edit">
         {!affectSkipped && messages.length > 0 && <button type="button" className="affect-edit"
@@ -430,8 +473,8 @@ export function AffectReflection({ dateKey, dayText, events, draft, update, busy
     </div>}
     <div className="affect-chat-footer">
       <span>{userTurns} of up to 3 replies</span>
-      {userTurns >= 1 && messages.at(-1)?.role === 'assistant' && <button type="button" className="btn" disabled={controlsDisabled} onClick={() => finish('completed')}>Finish reflection</button>}
-      {chatFailed && <button type="button" className="btn ghost" disabled={controlsDisabled} onClick={() => finish('unavailable')}>Continue without chat</button>}
+      {userTurns >= 1 && messages.at(-1)?.role === 'assistant' && <button type="button" className="btn" disabled={controlsDisabled} onClick={review}>Review takeaway</button>}
+      {chatFailed && <button type="button" className="btn ghost" disabled={controlsDisabled} onClick={review}>Continue without chat</button>}
     </div>
     {saveError && <p className="field-error" role="alert">{saveError}</p>}
   </div>;

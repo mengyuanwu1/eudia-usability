@@ -158,6 +158,7 @@ function fallbackReason(person: Philosopher, context: string): string {
  * IDs fall back to a stable selection derived from the participant's writing. */
 export function buildPhilosopherRecommendation(
   raw: unknown, context: string, shortlist = rankPhilosophersForContext(context).slice(0, 6),
+  explain: (person: Philosopher) => string = (person) => fallbackReason(person, context),
 ): PhilosopherRecommendation {
   const answer = raw && typeof raw === 'object' && !Array.isArray(raw)
     ? raw as Record<string, unknown> : {};
@@ -176,7 +177,7 @@ export function buildPhilosopherRecommendation(
     : shortlist.slice(0, 4).map((person) => ({ person, reason: '' }));
   const options = selected.map(({ person, reason }) => ({
     id: person.id, name: person.name, summary: person.summary,
-    education: person.education, reason: reason || fallbackReason(person, context),
+    education: person.education, reason: reason || explain(person),
   }));
   return { ...options[0], selectionVersion: 2, options };
 }

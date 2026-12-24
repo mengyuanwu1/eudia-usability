@@ -1,4 +1,6 @@
+import { reflectionEvidence, TAKEAWAY_LIMIT, type ReflectionComparison, type ReflectionFocus } from '../functions/src/reflectionEvidence';
 import { validateExitSurvey, type SurveyAnswers } from '../functions/src/exitSurvey';
+import type { ChallengeDiscovery } from '../functions/src/studyChallenge';
 export type { SurveyAnswers } from '../functions/src/exitSurvey';
 import { FirebaseError, getApp, getApps, initializeApp } from 'firebase/app';
 import {
@@ -9,6 +11,8 @@ import {
   type User,
 } from 'firebase/auth';
 import { getFunctions, httpsCallable } from 'firebase/functions';
+import { PHILOSOPHERS, type PhilosopherRecommendation } from '../functions/src/studyPhilosopherCatalog';
+import { guidedPhilosophyReply, matchExperience, type PhilosophyExperience, type PhilosophyStance } from '../functions/src/philosophyExperience';
 
 export const DOMAINS = [
   'Work & Learning',
@@ -130,7 +134,7 @@ export interface CalendarSetupDraft {
 }
 
 export type ReflectionActivePhase = 'during' | 'alignment' | 'now' | 'chat';
-export type ReflectionFocus = { eventId: string; view: 'pleasantness' | 'energy' | 'day' };
+export type { ReflectionFocus } from '../functions/src/reflectionEvidence';
 
 export interface ReflectionActiveDraft {
   day: string;
@@ -147,6 +151,8 @@ export interface ReflectionActiveDraft {
     meaningNote?: string;
   }>;
   messages?: ChatMessage[];
+  comparison?: ReflectionComparison;
+  suggestedTakeaway?: string;
   updatedAt: string;
 }
 
@@ -276,7 +282,7 @@ export interface StudyEventMetadata {
   sessionKey?: SessionKey;
   count?: number;
   operation?: 'categorize_bps' | 'categorize_current_self' | 'recommend_philosopher' | 'philosophy_turn' |
-    'reflection_turn' | 'generate_challenge' | 'challenge_turn' | 'transcribe_bps' | 'suggest_quadrant_gap' | 'suggest_aligned_actions';
+    'reflection_turn' | 'challenge_discovery' | 'generate_challenge' | 'challenge_turn' | 'transcribe_bps' | 'suggest_quadrant_gap' | 'suggest_aligned_actions';
   outcome?: 'success' | 'error' | 'done' | 'partly' | 'not_today';
   visibility?: 'visible' | 'hidden';
   latencyMs?: number;
@@ -288,22 +294,7 @@ export interface ChatMessage {
   content: string;
 }
 
-export interface Philosopher {
-  id: string;
-  name: string;
-  summary?: string;
-  education: string;
-}
-
-export interface PhilosopherOption extends Philosopher {
-  reason?: string;
-}
-
-export interface PhilosopherRecommendation extends Philosopher {
-  selectionVersion: 2;
-  reason: string;
-  options: PhilosopherOption[];
-}
+export type { PhilosopherOption, PhilosopherRecommendation } from '../functions/src/studyPhilosopherCatalog';
 
 export interface GeneratedChallenge {
   title: string;
@@ -312,7 +303,10 @@ export interface GeneratedChallenge {
   durationMinutes: 5;
 }
 
+export type { ChallengeDiscovery } from '../functions/src/studyChallenge';
+
 export interface ChallengeActiveDraft {
+  discovery?: ChallengeDiscovery;
   phase: 'proposal' | 'chat';
   proposal: GeneratedChallenge;
   actions?: QuadrantGapActions;
@@ -344,118 +338,7 @@ export interface StudyUser {
   isAdmin: boolean;
 }
 
-export const PHILOSOPHERS: Philosopher[] = [
-  {
-    id: 'aristotle',
-    name: 'Aristotle',
-    summary: 'Explore flourishing through habits, character, and practical judgment.',
-    education: 'Aristotle described flourishing as something we do across a whole life. He thought virtues such as courage and generosity grow through practice, and that good choices need judgment about the particular situation.\n\nWhich small, repeated action would help you practice the kind of person you hope to become?',
-  },
-  {
-    id: 'epictetus',
-    name: 'Epictetus',
-    summary: 'Examine what you can choose when outcomes remain uncertain.',
-    education: 'Epictetus, a Stoic philosopher, distinguished our judgments and choices from outcomes we cannot fully control. His perspective asks where we can act with care and integrity amid uncertainty.\n\nWhat part of your response is yours to choose in the situation you described?',
-  },
-  {
-    id: 'simone_de_beauvoir',
-    name: 'Simone de Beauvoir',
-    summary: 'Consider freedom, responsibility, and the people affected by your choices.',
-    education: 'Simone de Beauvoir explored freedom as something lived in concrete circumstances alongside other people. We do not choose every condition of life, yet our projects still take shape through our choices.\n\nHow might you pursue your direction while recognizing the people affected by it?',
-  },
-  {
-    id: 'confucius',
-    name: 'Confucius',
-    summary: 'Look at relationships and everyday conduct as paths to a good life.',
-    education: 'Confucius placed learning, relationships, and everyday conduct at the center of a good life. Character is cultivated in ordinary interactions: listening, keeping commitments, and showing respect.\n\nWhat would thoughtful conduct look like in one relationship that matters to you?',
-  },
-  {
-    id: 'bell_hooks',
-    name: 'bell hooks',
-    summary: 'Consider care and love as deliberate practices in relationships.',
-    education: 'bell hooks wrote about love as a practice involving care, respect, responsibility, and trust. This view asks us to look at what we do in relationships, not only what we feel.\n\nWhat action would show the kind of care you want to give or receive?',
-  },
-  {
-    id: 'john_dewey',
-    name: 'John Dewey',
-    summary: 'Learn from concrete problems through reflection and experimentation.',
-    education: 'John Dewey treated experience as a starting point for reflective inquiry. When a situation feels unsettled, we can investigate it, try a considered response, and learn from what follows.\n\nWhat small experiment could help you learn more about the problem in front of you?',
-  },
-  {
-    id: 'hannah_arendt',
-    name: 'Hannah Arendt',
-    summary: 'Think about beginning something new through action with others.',
-    education: 'Hannah Arendt described action as a way people begin something new in a shared world. Because we act among others, their different perspectives matter too.\n\nWhat could you begin, and who would be part of that beginning?',
-  },
-  {
-    id: 'martha_nussbaum',
-    name: 'Martha Nussbaum',
-    summary: 'Ask what real opportunities people have to live and flourish.',
-    education: 'Martha Nussbaum asks what people are actually able to do and be. A good life depends on real opportunities and support, not simply on having an ideal in mind.\n\nWhat condition or resource would make your valued direction more possible?',
-  },
-  {
-    id: 'soren_kierkegaard',
-    name: 'Søren Kierkegaard',
-    summary: 'Consider personal commitment when certainty is unavailable.',
-    education: 'Søren Kierkegaard, writing within a Christian philosophical context, explored how a person becomes themselves through lived commitments. Reflection matters, yet it cannot remove every uncertainty before a choice.\n\nWhat commitment feels personally important even without a guaranteed outcome?',
-  },
-  {
-    id: 'laozi',
-    name: 'Laozi',
-    summary: 'Explore simplicity and unforced action in a difficult situation.',
-    education: 'The Laozi tradition values simplicity and wuwei: action that works with the situation rather than forcing it. This is not a call to do nothing.\n\nWhere might a simpler or less forceful response help you move forward?',
-  },
-  {
-    id: 'john_stuart_mill',
-    name: 'John Stuart Mill',
-    summary: 'Examine individuality and freedom from social conformity.',
-    education: 'John Stuart Mill defended individuality and the freedom to try different ways of living, while taking the effects of our actions on others seriously. He challenged conformity that leaves little room for personal growth.\n\nWhich choice feels genuinely yours, and how does it affect others?',
-  },
-  {
-    id: 'iris_murdoch',
-    name: 'Iris Murdoch',
-    summary: 'Look closely and fairly before deciding how to act.',
-    education: 'Iris Murdoch emphasized moral attention: trying to see a person or situation justly and lovingly, beyond our first assumptions. Clearer perception can change what a good response looks like.\n\nWhat might you notice if you looked at this situation with more patient attention?',
-  },
-];
-
-export const getPhilosophers = (): Philosopher[] => PHILOSOPHERS;
-
-const PHILOSOPHER_CONTEXT: Record<string, RegExp> = {
-  aristotle: /habit|character|virtue|practice|routine|discipline|flourish|good life|career/i,
-  epictetus: /control|uncertain|stress|anxious|worr|setback|failure|outcome|accept/i,
-  simone_de_beauvoir: /freedom|expectation|identity|role|responsib|choice|independen|limit/i,
-  confucius: /family|friend|relationship|community|parent|respect|duty|belong/i,
-  bell_hooks: /love|care|compassion|trust|healing|connect|support|relationship/i,
-  john_dewey: /learn|experiment|try|change|grow|school|curios|skill|experience/i,
-  hannah_arendt: /voice|public|community|lead|act|begin|politic|society|together/i,
-  martha_nussbaum: /opportun|access|health|well.being|emotion|support|resource|justice/i,
-  soren_kierkegaard: /meaning|commit|faith|decid|doubt|authentic|uncertain|purpose/i,
-  laozi: /balance|flow|rest|peace|nature|overwhelm|force|slow|adapt/i,
-  john_stuart_mill: /freedom|consequence|fair|harm|benefit|choice|well.being|right/i,
-  iris_murdoch: /attention|listen|understand|notice|reflect|see clearly|perspective/i,
-};
-
-/** A stable, context-based fallback for demo mode and temporary recommendation failures. */
-export function contextualPhilosopherChoices(
-  profile: ParticipantProfile, answers: readonly string[] = [], selectedId = '',
-): PhilosopherOption[] {
-  const context = [profile.bestPossibleSelf.writeup,
-    ...Object.values(profile.bestPossibleSelf.domains),
-    profile.currentSelf?.writeup ?? '',
-    ...Object.values(profile.currentSelf?.domains ?? {}), ...answers].join(' ');
-  let hash = 0;
-  for (const character of context) hash = (hash * 31 + character.charCodeAt(0)) >>> 0;
-  const ranked = PHILOSOPHERS.map((person, index) => ({
-    person,
-    score: PHILOSOPHER_CONTEXT[person.id]?.test(context) ? 1 : 0,
-    tie: (index * 7 + hash) % PHILOSOPHERS.length,
-  })).sort((left, right) => right.score - left.score || left.tie - right.tie);
-  const choices = ranked.slice(0, 4).map(({ person }) => person);
-  const previous = PHILOSOPHERS.find((person) => person.id === selectedId);
-  if (previous && !choices.some((person) => person.id === previous.id)) choices[3] = previous;
-  return choices.map((person) => ({ ...person }));
-}
+export const getPhilosophers = () => PHILOSOPHERS;
 
 const backendMode =
   import.meta.env.VITE_STUDY_BACKEND_MODE ?? (import.meta.env.DEV ? 'demo' : 'firebase');
@@ -958,7 +841,8 @@ async function studyUser(): Promise<StudyUser> {
 async function callStudy<T>(name: string, data: unknown): Promise<T> {
   await studyUser();
   const app = getApp();
-  const options = name === 'studySuggestQuadrantGap' || name === 'studySuggestAlignedActions' ||
+  const options = name === 'studyRecommendPhilosopher' || name === 'studyPhilosophyTurn' ||
+    name === 'studySuggestQuadrantGap' || name === 'studySuggestAlignedActions' ||
     name === 'studyReflectionTurn' || name === 'studyChallengeTurn'
     ? { timeout: 130000 } : undefined;
   const fn = httpsCallable<unknown, T>(getFunctions(app, 'us-central1'), name, options);
@@ -1336,7 +1220,12 @@ export async function saveReflectionActiveDraft(data: Omit<ReflectionActiveDraft
   if (backendMode === 'demo') {
     const state = demoState();
     return saveDemoState({ ...state,
-      reflectionActiveDraft: { ...data, updatedAt: new Date().toISOString() },
+      reflectionActiveDraft: { ...data,
+        ...(data.messages?.length && state.reflectionActiveDraft?.comparison
+          ? { comparison: state.reflectionActiveDraft.comparison } : {}),
+        ...(data.messages?.at(-1)?.role === 'assistant' && state.reflectionActiveDraft?.suggestedTakeaway
+          ? { suggestedTakeaway: state.reflectionActiveDraft.suggestedTakeaway } : {}),
+        updatedAt: new Date().toISOString() },
     });
   }
   return cleanState(await callStudy<StudyState>('studySaveReflectionActiveDraft', { data }));
@@ -1476,23 +1365,14 @@ export async function suggestQuadrantGap(): Promise<QuadrantGapSuggestion> {
   return { alignment: result.alignment, insights };
 }
 
-export async function suggestAlignedActions(): Promise<ActionItem[]> {
+export async function askAboutChallengeFeeling(discovery: ChallengeDiscovery): Promise<string> {
   if (backendMode === 'demo') {
-    const state = demoState();
-    const gap = state.onboardingDraft?.quadrantGap ?? state.onboarding?.quadrantGap;
-    const order = gap?.importanceOrder ?? DOMAINS;
-    return order.slice(0, 5).map((domain, index) => ({
-      id: `action-${index + 1}`,
-      text: `Take one small step in ${domain.toLowerCase()} toward the direction you described.`,
-    })).concat({ id: 'action-5', text: 'Choose a time for one meaningful step you want to try.' });
+    return /time|busy|deadline/i.test(discovery.barrier)
+      ? 'When you felt pressed for time, what was it like to think about taking that step?'
+      : 'When that happened, what did you notice yourself feeling, if anything?';
   }
-  const result = await callStudy<{ actions: ActionItem[] }>('studySuggestAlignedActions', {});
-  if (!Array.isArray(result.actions) || result.actions.length !== 5 ||
-    result.actions.some((item, index) => item.id !== `action-${index + 1}` ||
-      !item.text?.trim() || item.text.length > 500)) {
-    throw new Error('Eudia could not draft five actions. Please try again or write your own.');
-  }
-  return result.actions;
+  const { question } = await callStudy<{ question: string }>('studyChallengeDiscoveryTurn', { discovery });
+  return question;
 }
 
 /** Transcribes a short recording in memory. The audio itself is never saved by this app. */
@@ -1523,68 +1403,34 @@ export async function transcribeBpsAudio(blob: Blob): Promise<string> {
   return result.text.trim();
 }
 
-export async function recommendPhilosopher(
-  profile: ParticipantProfile,
-  baselineAnswers: readonly string[] = [],
-): Promise<PhilosopherRecommendation> {
-  if (backendMode === 'demo') {
-    const options = contextualPhilosopherChoices(profile, baselineAnswers);
-    const match = options[0];
-    return { ...match, selectionVersion: 2, options,
-      reason: `This perspective may connect with the direction you described.` };
-  }
-  return callStudy<PhilosopherRecommendation>('studyRecommendPhilosopher', { profile });
+export async function recommendPhilosopher(experience: PhilosophyExperience): Promise<PhilosopherRecommendation> {
+  if (backendMode === 'demo') return matchExperience(experience);
+  return callStudy<PhilosopherRecommendation>('studyRecommendPhilosopher', { experience });
 }
 
 export async function runPhilosophy(input: {
   philosopher: string;
   messages: ChatMessage[];
-  profile: ParticipantProfile;
-}, onDelta?: (delta: string) => void): Promise<{ reply: string }> {
+  experience: PhilosophyExperience;
+  recommendationReason: string;
+  stance?: PhilosophyStance;
+}): Promise<{ reply: string; guided?: boolean }> {
   if (backendMode === 'demo') {
-    const prompts: Record<string, { opening: string; followUp: string }> = {
-      aristotle: { opening: 'I would begin with the habits that make up your days. Which one points toward the person you hope to become?', followUp: 'What small practice could help you develop that quality?' },
-      epictetus: { opening: 'I would ask what lies within your choice here, even if the outcome remains uncertain.', followUp: 'Which part of your response is yours to choose?' },
-      confucius: { opening: 'I would look at the relationships in this situation. Where could thoughtful conduct begin?', followUp: 'What would care and respect look like in one encounter?' },
-      simone_de_beauvoir: { opening: 'I would ask how your freedom meets the lives of others in this choice.', followUp: 'Whose freedom or responsibility is part of this decision?' },
-      bell_hooks: { opening: 'I would begin with care as something we practice. What action could make that care visible?', followUp: 'What would honest care ask you to do next?' },
-      john_dewey: { opening: 'I would treat this situation as something to learn from. What small experiment might you try?', followUp: 'What could you try, observe, and then reconsider?' },
-      hannah_arendt: { opening: 'I would ask what new beginning you could make with others in this situation.', followUp: 'Who might join you in taking a first step?' },
-      martha_nussbaum: { opening: 'I would ask what real opportunity would let you move toward the life you value.', followUp: 'What support or condition would make that possible?' },
-      soren_kierkegaard: { opening: 'I would consider the commitment before you, even if certainty is out of reach.', followUp: 'What choice would express a commitment that matters to you?' },
-      laozi: { opening: 'I would look for a simpler, less forceful way to meet this moment.', followUp: 'Where might a gentler response open a path forward?' },
-      john_stuart_mill: { opening: 'I would ask which path is genuinely yours and how it affects other people.', followUp: 'What freedom are you seeking, and who else is affected?' },
-      iris_murdoch: { opening: 'I would begin by looking more carefully. What part of this situation might you have overlooked?', followUp: 'What changes when you give this person or situation patient attention?' },
-    };
-    const voice = prompts[input.philosopher] ?? prompts.aristotle;
-    const last = [...input.messages].reverse().find((message) => message.role === 'user')?.content;
-    const excerpt = last?.trim().slice(0, 80).replace(/[.!?…]+$/u, '');
-    const result = {
-      reply: excerpt
-        ? `I hear you describing “${excerpt}.” ${voice.followUp}`
-        : voice.opening,
-    };
-    onDelta?.(result.reply);
-    return result;
+    const person = PHILOSOPHERS.find(item => item.id === input.philosopher);
+    if (!person) throw new Error('Choose a listed philosopher.');
+    const replies = input.messages.filter(message => message.role === 'user').map(message => message.content);
+    return { reply: guidedPhilosophyReply(person, input.experience, replies, input.recommendationReason, input.stance), guided: true };
   }
-  if (onDelta) {
-    await studyUser();
-    const fn = httpsCallable<typeof input, { reply: string }, { delta: string }>(
-      getFunctions(getApp(), 'us-central1'), 'studyPhilosophyTurn', { timeout: 130000 });
-    const result = await fn.stream(input);
-    for await (const chunk of result.stream) {
-      if (typeof chunk?.delta === 'string') onDelta(chunk.delta);
-    }
-    return result.data;
-  }
-  return callStudy<{ reply: string }>('studyPhilosophyTurn', input);
+  return callStudy<{ reply: string; guided?: boolean }>('studyPhilosophyTurn', input);
 }
+
+type ReflectionReply = { reply: string; messages: ChatMessage[]; comparison?: ReflectionComparison; suggestedTakeaway?: string };
 
 export async function runReflectionTurn(input: {
   day: string;
   messages: ChatMessage[];
   focus?: ReflectionFocus;
-}): Promise<{ reply: string; messages: ChatMessage[] }> {
+}): Promise<ReflectionReply> {
   if (backendMode === 'demo') {
     const state = demoState();
     const draft = state.reflectionActiveDraft;
@@ -1595,59 +1441,46 @@ export async function runReflectionTurn(input: {
     if (saved.length === input.messages.length + 1 &&
       JSON.stringify(saved.slice(0, -1)) === JSON.stringify(input.messages) &&
       saved.at(-1)?.role === 'assistant') {
-      return { reply: saved.at(-1)!.content, messages: saved };
+      return { reply: saved.at(-1)!.content, messages: saved, comparison: draft.comparison,
+        suggestedTakeaway: draft.suggestedTakeaway };
     }
-    const lastUser = input.messages.at(-1)?.role === 'user'
-      ? input.messages.at(-1)!.content : '';
-    if (draft.affectSkipped) {
-      const chosen = Object.entries(draft.eventReflections).find(([, item]) =>
-        typeof item.meaningRating === 'number' && item.meaningRating >= 1 && item.meaningRating <= 5);
-      const event = state.onboarding?.calendarByDate?.[input.day]?.events.find((item) =>
-        item.id === chosen?.[0]);
-      const reply = lastUser
-        ? 'What does that tell you about what you want to carry forward from this day?'
-        : event
-          ? `You rated how meaningful “${event.title}” felt. What stands out about that moment?`
-          : 'Which moment from this day says the most about what matters to you?';
-      const messages: ChatMessage[] = [...input.messages, { role: 'assistant', content: reply }];
-      saveDemoState({ ...state, reflectionActiveDraft: {
-        ...draft, messages, updatedAt: new Date().toISOString(),
-      } });
-      return { reply, messages };
-    }
-    const ratings = Object.entries(draft.eventReflections).map(([id, item]) => ({
-      event: state.onboarding?.calendarByDate?.[input.day]?.events.find((entry) => entry.id === id),
-      change: (item.affectNow ?? 0) - (item.affectDuring ?? 0),
-    })).sort((left, right) => Math.abs(right.change) - Math.abs(left.change));
-    const notable = ratings[0];
-    const selected = ratings.find(({ event }) => event && event.id === input.focus?.eventId);
-    const opening = selected?.event
-      ? input.focus?.view === 'day'
-        ? `Looking at “${selected.event.title}” alongside the rest of your day, what stands out about how it felt and what it meant to you?`
-        : `What stands out about ${input.focus?.view === 'energy' ? 'your energy' : 'how pleasant it felt'} during “${selected.event.title}” and as you think about it now?`
-      : notable?.event && notable.change
-      ? `You rated “${notable.event.title}” differently while it happened and while looking back. What feels meaningful about that change to you?`
-      : 'Looking back, some moments may feel different from how they felt at the time. What stands out to you about that difference?';
-    const reply = lastUser
-      ? 'How might that understanding shape what you choose to notice or do next?'
-      : opening;
+    const calendar = state.onboarding?.calendarByDate?.[input.day]?.events ?? state.calendarEvents ?? [];
+    const evidence = draft.affectSkipped ? undefined : reflectionEvidence(calendar.map(event => ({
+      eventId: event.id, eventTitle: event.title, ...draft.eventReflections[event.id],
+    })), !input.messages.length ? input.focus : draft.comparison?.selected ? draft.comparison : { view: draft.comparison?.view });
+    const comparison = evidence?.comparison;
+    const text = input.messages.at(-1)?.content.trim() ?? '';
+    const suggestedTakeaway = text && text.length <= TAKEAWAY_LIMIT ? text : undefined;
+    const reply = !input.messages.length
+      ? evidence ? evidence.observation + ' ' + evidence.question : 'Which moment stood out for what it meant to you?'
+      : input.messages.length === 2 ? 'How much of that came from the activity itself, and how much from the circumstances?'
+        : input.messages.length === 4 ? 'Did another moment fit that idea or make you see it differently?'
+          : 'You can keep what fits this day and leave the rest open.';
     const messages: ChatMessage[] = [...input.messages, { role: 'assistant', content: reply }];
     saveDemoState({ ...state, reflectionActiveDraft: {
-      ...draft, messages, updatedAt: new Date().toISOString(),
+      ...draft, messages, comparison, suggestedTakeaway, updatedAt: new Date().toISOString(),
     } });
-    return { reply, messages };
+    return { reply, messages, comparison, suggestedTakeaway };
   }
-  return callStudy<{ reply: string; messages: ChatMessage[] }>('studyReflectionTurn', input);
+  return callStudy<ReflectionReply>('studyReflectionTurn', input);
 }
 
-export async function generateChallenge(actions?: QuadrantGapActions): Promise<GeneratedChallenge> {
+export async function generateChallenge(discovery?: ChallengeDiscovery, actions?: QuadrantGapActions): Promise<GeneratedChallenge> {
   if (backendMode === 'demo') {
     const state = demoState();
     const profile = state.onboarding;
-    const rankedAction = (actions ?? profile?.quadrantGap?.actions)?.userInput
+    const rankedAction = !discovery && (actions ?? profile?.quadrantGap?.actions)?.userInput
       ?.slice().sort((a, b) => a.rank - b.rank).find((item) => item.text.trim())?.text.trim();
     const topArea = profile?.quadrantGap?.importanceOrder?.[0];
-    const proposal: GeneratedChallenge = {
+    const shortOnTime = /time|busy|overwhelm/i.test((discovery?.barrier ?? '') + ' ' + (discovery?.feeling ?? ''));
+    const proposal: GeneratedChallenge = discovery ? {
+      title: shortOnTime ? 'A one-minute start' : 'Give yourself a first draft',
+      action: shortOnTime
+        ? 'Set aside one minute. Write the smallest step you can take on your own and start it now.'
+        : 'In a private note, write one rough sentence about what you want to try. Add one detail that would make it easier to start today.',
+      why: 'A small experiment lets you explore this direction without having to finish everything today.',
+      durationMinutes: 5,
+    } : {
       title: 'One small move',
       action: rankedAction
         ? `Set a five-minute timer and begin this step: ${rankedAction}`
@@ -1658,11 +1491,11 @@ export async function generateChallenge(actions?: QuadrantGapActions): Promise<G
       durationMinutes: 5,
     };
     saveDemoState({ ...state, challengeActiveDraft: {
-      phase: 'proposal', proposal, actions, updatedAt: new Date().toISOString(),
+      phase: 'proposal', proposal, discovery, actions, updatedAt: new Date().toISOString(),
     } });
     return proposal;
   }
-  return callStudy<GeneratedChallenge>('studyGenerateChallenge', actions ? { actions } : {});
+  return callStudy<GeneratedChallenge>('studyGenerateChallenge', discovery ? { discovery } : actions ? { actions } : {});
 }
 
 export async function runChallengeTurn(input: ChallengeTurnInput): Promise<{
@@ -1677,10 +1510,12 @@ export async function runChallengeTurn(input: ChallengeTurnInput): Promise<{
         : input.outcome === 'partly'
           ? 'You made part of the move. What helped, and how could you make the next step fit better?'
           : 'The step did not happen today. What got in the way, and what smaller plan might fit your situation?'
-      : 'What would be one practical next step you could take from here?';
+      : input.outcome === 'done' ? 'If I have a few minutes in the same situation, then I will repeat the step that worked.'
+        : input.outcome === 'partly' ? 'If I return to this task, then I will start with the next unfinished piece.'
+          : 'If I find a quiet moment, then I will try just the first minute of this step.';
     const messages: ChatMessage[] = [...input.messages, { role: 'assistant', content: reply }];
     saveDemoState({ ...state, challengeActiveDraft: {
-      phase: 'chat', ...input, actions: state.challengeActiveDraft?.actions, messages, updatedAt: new Date().toISOString(),
+      phase: 'chat', ...input, discovery: state.challengeActiveDraft?.discovery, actions: state.challengeActiveDraft?.actions, messages, updatedAt: new Date().toISOString(),
     } });
     return { reply, messages };
   }

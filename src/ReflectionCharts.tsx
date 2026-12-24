@@ -1,4 +1,5 @@
 import type { CalendarEvent, ReflectionFocus } from './studyApi';
+import { reflectionEvidence } from '../functions/src/reflectionEvidence';
 import './ReflectionCharts.css';
 
 type ChartEvent = Pick<CalendarEvent, 'id' | 'title' | 'start'> & {
@@ -38,29 +39,6 @@ function RatingPair({ then, now }: { then: number; now: number }) {
   </>;
 }
 
-function reflectionPrompt(event: ChartEvent, events: ChartEvent[], view: View) {
-  if (view !== 'day') {
-    const metric = metrics[view];
-    const then = event[metric.then];
-    const now = event[metric.now];
-    const label = view === 'energy' ? 'energy' : 'pleasantness';
-    return then === now
-      ? `You rated ${label} ${then} both times. What stayed with you about this moment?`
-      : `You rated ${label} ${then} at the time and ${now} looking back. What might explain the difference?`;
-  }
-  // Compare like ratings across events. A high or low score alone isn't a judgment.
-  const sameFeeling = events.find(other => other.affectDuring === event.affectDuring
-    && other.meaningRating !== event.meaningRating);
-  if (sameFeeling) return `You gave this event and “${sameFeeling.title}” the same pleasantness rating but different meaning ratings. What stood out about each?`;
-  const sameMeaning = events.find(other => other.meaningRating === event.meaningRating
-    && other.affectDuring !== event.affectDuring);
-  if (sameMeaning) return `You gave this event and “${sameMeaning.title}” the same meaning rating but different pleasantness ratings. What felt different?`;
-  const sameEnergy = events.find(other => other.arousalDuring === event.arousalDuring
-    && other.meaningRating !== event.meaningRating);
-  if (sameEnergy) return `You gave this event and “${sameEnergy.title}” the same energy rating but different meaning ratings. What stood out about each?`;
-  return 'How did this moment compare with the rest of your day? What, if anything, made it meaningful to you?';
-}
-
 export function ReflectionCharts({ events, metricKey, showDay, selectedId, onMetric, onShowDay, onSelect, reviewing }: {
   events: ChartEvent[];
   metricKey: Metric;
@@ -74,6 +52,8 @@ export function ReflectionCharts({ events, metricKey, showDay, selectedId, onMet
   const ordered = [...events].sort((a, b) => Date.parse(a.start) - Date.parse(b.start));
   const selected = ordered.find(event => event.id === selectedId);
   const metric = showDay ? null : metrics[metricKey];
+  const evidence = reflectionEvidence(ordered.map(event => ({ ...event, eventId: event.id, eventTitle: event.title })),
+    { eventId: selected?.id, view: showDay ? 'day' : metricKey });
   return <div className="reflection-charts">
     <div className="reflection-switch reflection-views" role="group" aria-label="View ratings">
       <button type="button" aria-pressed={!showDay} onClick={() => onShowDay(false)}>
@@ -136,9 +116,9 @@ export function ReflectionCharts({ events, metricKey, showDay, selectedId, onMet
           <strong>{selected.title}</strong>
           <button type="button" onClick={() => onSelect()}>Clear selection</button>
         </div>
-        <p>{reflectionPrompt(selected, ordered, showDay ? 'day' : metricKey)}</p>
-      </> :
-        <p>{reviewing ? 'Select any event to look more closely at your ratings.' : 'Select an event to talk about with Eudia, or continue with your whole day.'}</p>}
+      </> : <div className="reflection-selection"><strong>One comparison to explore</strong></div>}
+      <p>{evidence?.observation}</p>
+      {!selected && <p>{reviewing ? 'Select an event to look more closely.' : 'Select an event above to change the focus, or continue with this comparison.'}</p>}
     </div>
   </div>;
 }

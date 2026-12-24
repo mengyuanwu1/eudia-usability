@@ -4,48 +4,20 @@ import {
   philosopherContextFromDocument, shouldSkipCurrentSelfDraft, verifiedCurrentSelfDraft,
 } from './studyAi';
 
-test('philosopher context includes saved current life and Exercise 2 baseline answers', () => {
-  const { context } = philosopherContextFromDocument({
-    onboarding: {
-      bestPossibleSelf: { writeup: 'I hope to teach children.' },
-      currentSelf: { writeup: 'I currently study at night.' },
-      quadrantGap: {
-        importanceOrder: ['Work & Learning'],
-        alignment: { 'Work & Learning': { gapExisting: { userInput: 'I need practice teaching.' } } },
-        actions: { userInput: [{ text: 'Volunteer at the library.' }] },
-      },
-    },
-    sessions: { philosophy_baseline: { data: { answers: [
-      'A good life includes learning.', 'Hardship can teach patience.', 'I would listen first.',
-    ] } } },
-  });
-  for (const phrase of ['teach children', 'study at night', 'practice teaching',
-    'Volunteer at the library', 'Hardship can teach patience']) {
-    assert.ok(context.includes(phrase), phrase);
-  }
-  assert.ok(context.length <= 9000);
+test('a participant’s chosen episode, not their V1 answer or full essay, drives perspective matching', () => {
+  const focus = { aspiration: 'Teach', episode: 'My first class', expectedFeeling: 'proud', actualFeeling: 'unsure' };
+  const { experience, profile } = philosopherContextFromDocument({
+    onboarding: { bestPossibleSelf: { writeup: 'I hope to teach children.' } },
+    sessions: { philosophy_baseline: { data: { answers: ['Abstract reflection'] } } },
+  }, focus);
+  assert.equal(profile.bestPossibleSelf.writeup, 'I hope to teach children.');
+  assert.deepEqual(experience, focus);
 });
 
-test('all three philosophy answers remain in context even with long onboarding writing', () => {
-  const domains = {
-    'Work & Learning': 'work '.repeat(600),
-    'Leisure & Enjoyment': 'leisure '.repeat(375),
-    Relationships: 'relationships '.repeat(200),
-    'Growth & Well-being': 'growth '.repeat(425),
-  };
-  const { context } = philosopherContextFromDocument({
-    onboarding: {
-      bestPossibleSelf: { writeup: 'best '.repeat(2400), domains },
-      currentSelf: { writeup: 'current '.repeat(1500), domains },
-    },
-    sessions: { philosophy_baseline: { data: { answers: [
-      'First answer: friendship.', 'Second answer: uncertainty.', 'Third answer: learning.',
-    ] } } },
-  });
-  assert.ok(context.length <= 9000);
-  for (const answer of ['First answer:', 'Second answer:', 'Third answer:']) {
-    assert.ok(context.includes(answer), answer);
-  }
+test('missing lived experience cannot be substituted with an earlier answer', () => {
+  assert.throws(() => philosopherContextFromDocument({
+    sessions: { philosophy_baseline: { data: { answers: ['Abstract reflection'] } } },
+  }, undefined), { code: 'invalid-argument' });
 });
 
 test('short generic current-life text does not trigger an AI draft', () => {

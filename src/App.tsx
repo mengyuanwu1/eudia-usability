@@ -4,9 +4,11 @@ import { ExitSurvey } from './ExitSurvey';
 import { AuthGate, type AuthMode } from './AuthGate';
 import { COUNTRY_OPTIONS } from './countries';
 import { CurrentSelfWriteScreen, CurrentSelfDomainsScreen, QuadrantGapScreen, orderedByImportance, rankedDomains, type CurrentSelfDraft, type QuadrantGapDraft } from './OnboardingGap';
-import { ChallengeActionsScreen, orderedActions } from './ChallengeActions';
+import { ChallengeConversation, sameDiscovery, type Preparation } from './ChallengeConversation';
 import { CalendarDayGrid } from './CalendarDayGrid';
 import { AffectReflection, type AffectCheckpoint } from './AffectReflection';
+import { ExperienceForm, StanceChoices, initialExperience } from './PhilosophyExperience';
+import { matchExperience, validExperience, type PhilosophyExperience, type PhilosophyStance } from '../functions/src/philosophyExperience';
 import { PHILOSOPHER_INTRODUCTIONS } from './philosopherIntroductions';
 import { PHILOSOPHER_PORTRAITS } from './philosopherPortraits';
 import {
@@ -18,7 +20,6 @@ import {
   getCurrentUser,
   getLaunchContext,
   getPhilosophers,
-  contextualPhilosopherChoices,
   getStudy,
   recommendPhilosopher,
   runChallengeTurn,
@@ -37,7 +38,6 @@ import {
   resetTestSession,
   signOutStudy,
   suggestQuadrantGap,
-  suggestAlignedActions,
   trackEvent,
   transcribeBpsAudio,
   updateBaselineReflection,
@@ -52,9 +52,9 @@ import {
   type Domain,
   type DomainSummaries,
   type ExerciseKind,
+  type ChallengeDiscovery,
   type GeneratedChallenge,
   type ParticipantProfile,
-  type PhilosopherOption,
   type PhilosopherRecommendation,
   type QuadrantGapInsights,
   type QuadrantGapRecord,
@@ -227,19 +227,6 @@ function invalidateGapSuggestions(draft: OnboardingDraft): OnboardingDraft {
     ...(draft.quadrantGap ?? emptyQuadrantGap()),
     suggestedAlignment: undefined, insights: undefined, actions: undefined,
   } };
-}
-
-function mergeActionSuggestion(previous: QuadrantGapActions | undefined,
-  predicted: NonNullable<QuadrantGapActions['modelPredict']>): QuadrantGapActions {
-  const current = orderedActions(previous);
-  return {
-    modelPredict: predicted,
-    userInput: predicted.map((item, index) => {
-      const existing = current.find((candidate) => candidate.id === item.id);
-      return { id: item.id, text: existing?.text.trim() ? existing.text : item.text,
-        rank: existing?.rank ?? index + 1 };
-    }),
-  };
 }
 
 function clearLegacyPreviewAnswers(draft: OnboardingDraft): OnboardingDraft {
@@ -450,7 +437,7 @@ function trackSafe(name: Parameters<typeof trackEvent>[0], metadata?: Parameters
   void trackEvent(name, metadata).catch(() => {});
 }
 
-function trackAi(operation: 'categorize_bps' | 'categorize_current_self' | 'recommend_philosopher' | 'philosophy_turn' | 'generate_challenge' | 'challenge_turn' | 'transcribe_bps' | 'suggest_quadrant_gap' | 'suggest_aligned_actions', outcome: 'success' | 'error', startedAt: number): void {
+function trackAi(operation: 'categorize_bps' | 'categorize_current_self' | 'recommend_philosopher' | 'philosophy_turn' | 'challenge_discovery' | 'generate_challenge' | 'challenge_turn' | 'transcribe_bps' | 'suggest_quadrant_gap' | 'suggest_aligned_actions', outcome: 'success' | 'error', startedAt: number): void {
   trackSafe('ai_request', { operation, outcome, latencyMs: Math.min(120000, Math.max(0, Math.round(performance.now() - startedAt))) });
 }
 
@@ -706,7 +693,7 @@ function ComparativeFeedbackScreen({ order, sessionOrder, draft, busy, onChange,
 }
 
 function SessionContent({
-  sessionKey, state, draft, update, busy, preview = false, editingBaseline, editingCalendar, calendarControls,
+  sessionKey, state, draft, update, busy, editingBaseline, editingCalendar, calendarControls,
   reflectionRecovery, onConfirmReflection, onComplete,
 }: {
   sessionKey: SessionKey;
@@ -714,7 +701,6 @@ function SessionContent({
   draft: Record<string, unknown>;
   update: (patch: Record<string, unknown>) => void;
   busy: boolean;
-  preview?: boolean;
   editingBaseline?: boolean;
   editingCalendar?: boolean;
   calendarControls?: React.ReactNode;
@@ -726,9 +712,9 @@ function SessionContent({
     case 'reflection_baseline': return <ReflectionBaseline state={state} draft={draft} update={update} busy={busy} editing={editingBaseline} editingCalendar={editingCalendar} calendarControls={calendarControls} onComplete={onComplete} />;
     case 'reflection_active': return <ReflectionActive state={state} draft={draft} update={update} busy={busy} recoveryControl={reflectionRecovery} onConfirm={onConfirmReflection!} onComplete={onComplete} />;
     case 'philosophy_baseline': return <PhilosophyBaseline draft={draft} update={update} busy={busy} onComplete={onComplete} />;
-    case 'philosophy_active': return <PhilosophyActive profile={state.onboarding ?? { bestPossibleSelf: { writeup: '', domains: emptyDomains() } }} baselineAnswers={Array.isArray(asRecord(state.sessions.philosophy_baseline?.data).answers) ? (asRecord(state.sessions.philosophy_baseline?.data).answers as unknown[]).filter((answer): answer is string => typeof answer === 'string') : []} draft={draft} update={update} busy={busy} preview={preview} onComplete={onComplete} />;
+    case 'philosophy_active': return <PhilosophyActive profile={state.onboarding ?? { bestPossibleSelf: { writeup: '', domains: emptyDomains() } }} draft={draft} update={update} busy={busy} onComplete={onComplete} />;
     case 'challenge_baseline': return <ChallengeBaseline draft={draft} update={update} busy={busy} onComplete={onComplete} />;
-    case 'challenge_active': return <ChallengeActive legacyActions={state.onboarding?.quadrantGap?.actions}
+    case 'challenge_active': return <ChallengeActive profile={state.onboarding}
       draft={draft} update={update} busy={busy} onComplete={onComplete} />;
   }
 }
@@ -802,19 +788,20 @@ function draftFromSavedTestSession(key: SessionKey, data: unknown): Record<strin
         eventReflections[eventId] = { skipped: true };
       }
     }
+    const prior = asRecord(saved.takeaway);
     return { day: saved.day, phase: affectSkipped ? 'alignment' : 'during',
-      affectSkipped, eventReflections, messages: [] };
+      affectSkipped, eventReflections, messages: [],
+      ...(prior.status === 'confirmed' && typeof prior.text === 'string' ? { priorTakeaway: prior.text } : {}) };
   }
   if (key === 'philosophy_baseline') return { answers: saved.answers };
   if (key === 'philosophy_active') return {
-    philosopherId: saved.philosopher, phase: 'choose', messages: [],
-    recommendationOptions: saved.recommendationOptions,
-    recommendationId: saved.recommendation,
-    recommendationReason: saved.recommendationReason,
+    philosopherId: saved.philosopher, phase: 'experience', messages: [],
+    ...(validExperience(saved.experience) ? { experience: saved.experience } : {}),
   };
   if (key === 'challenge_baseline' || key === 'challenge_active') return {
     goal: saved.goal, situation: saved.situation, action: saved.action,
-    ...(key === 'challenge_active' && saved.actions ? { actions: saved.actions } : {}),
+    ...(key === 'challenge_active' && { actions: saved.actions, discovery: saved.discovery,
+      ifThenPlan: saved.ifThenPlan, preparation: undefined }),
     proposal: saved.proposal, outcome: saved.outcome, note: saved.note,
     phase: 'prepare',
   };
@@ -954,6 +941,7 @@ export default function App() {
           const localProposal = asRecord(local.proposal);
           const keepLocalProgress = saved.phase === 'proposal' &&
             (local.phase === 'doing' || local.phase === 'checkin' || local.phase === 'prepare' || local.phase === 'proposal') &&
+            sameDiscovery(local.discovery as ChallengeDiscovery | undefined, saved.discovery) &&
             localProposal.title === saved.proposal.title &&
             localProposal.action === saved.proposal.action &&
             localProposal.why === saved.proposal.why &&
@@ -961,6 +949,10 @@ export default function App() {
           if (!keepLocalProgress) next.challenge_active = {
             proposal: saved.proposal,
             actions: saved.actions,
+            discovery: saved.discovery,
+            ifThenPlan: localProposal.action === saved.proposal.action &&
+              sameDiscovery(local.discovery as ChallengeDiscovery | undefined, saved.discovery)
+              ? local.ifThenPlan : undefined,
             action: saved.action ?? saved.proposal.action,
             phase: saved.phase,
             outcome: saved.outcome ?? '',
@@ -971,9 +963,9 @@ export default function App() {
             chatInput: local.chatInput ?? '',
             chatUnavailable: !!saved.chatUnavailableAt,
           };
-        } else if (local.phase === 'prepare' && local.actions &&
+        } else if (local.phase === 'prepare' && (local.preparation || local.discovery || local.actions) &&
           (!loaded.sessions.challenge_active?.completedAt || current.isAdmin)) {
-          next.challenge_active = { phase: 'prepare', actions: local.actions };
+          next.challenge_active = local;
         } else if (!changedDraftOwner && storedStage === 'quadrant_actions' &&
           onboarding.quadrantGap?.actions?.userInput?.length && !loaded.sessions.challenge_active?.completedAt) {
           // Carry in-progress edits from the previous onboarding flow into this user's challenge.
@@ -1775,7 +1767,7 @@ export default function App() {
     if (target.kind === 'session') {
       const saved = study.sessions[target.key];
       if (saved?.completedAt) setSessionDrafts((previous) => {
-        if (target.key === 'challenge_active' && previous.challenge_active?.actions) return previous;
+        if (target.key === 'challenge_active' && previous.challenge_active?.phase) return previous;
         return { ...previous, [target.key]: draftFromSavedTestSession(target.key, saved.data) };
       });
       setViewOverride({ step: target, testSessionEdit: true,
@@ -2122,7 +2114,7 @@ export default function App() {
               {step.kind === 'calendar' && renderCalendar(false, authUser.isAdmin && editingSavedCalendar)}
               {step.kind === 'session' && (<>
                 <p className="eyebrow">{sessionVersionLabel(step.key, sessionOrder)}</p>
-                <SessionContent key={`${step.key}:${testSessionEdit ? 'admin-edit' : 'live'}:${resetNonce}`} sessionKey={step.key} state={study} draft={sessionDrafts[step.key] ?? {}} update={(patch) => { if (resetEpochRef.current === resetNonce) updateSessionDraft(step.key, patch); }} busy={busy} preview={false} editingBaseline={editingBaseline} editingCalendar={editingSavedCalendar && calendarEditorOpen} reflectionRecovery={step.key === 'reflection_active' ? renderActiveCalendarRecovery() : undefined} calendarControls={step.key === 'reflection_baseline' ? renderReflectionCalendarPicker() : undefined} onConfirmReflection={async (checkpoint) => { setBusy(true); try { setStudy(await saveReflectionActiveDraft(checkpoint)); } finally { setBusy(false); } }} onComplete={(data) => completeSession(step.key, data)} />
+                <SessionContent key={`${step.key}:${testSessionEdit ? 'admin-edit' : 'live'}:${resetNonce}`} sessionKey={step.key} state={study} draft={sessionDrafts[step.key] ?? {}} update={(patch) => { if (resetEpochRef.current === resetNonce) updateSessionDraft(step.key, patch); }} busy={busy} editingBaseline={editingBaseline} editingCalendar={editingSavedCalendar && calendarEditorOpen} reflectionRecovery={step.key === 'reflection_active' ? renderActiveCalendarRecovery() : undefined} calendarControls={step.key === 'reflection_baseline' ? renderReflectionCalendarPicker() : undefined} onConfirmReflection={async (checkpoint) => { setBusy(true); try { setStudy(await saveReflectionActiveDraft(checkpoint)); } finally { setBusy(false); } }} onComplete={(data) => completeSession(step.key, data)} />
               </>)}
               {step.kind === 'survey' && <ExitSurvey key={step.key}
                 exercise={exerciseForSession(step.key)} version={sessionVersion(step.key, sessionOrder).versionNumber}
@@ -2510,58 +2502,6 @@ function PhilosophyBaseline({ draft, update, busy, onComplete }: {
   </>;
 }
 
-function acceptedPhilosopherOptions(raw: unknown): PhilosopherOption[] {
-  if (!Array.isArray(raw) || raw.length !== 4) return [];
-  const catalog = getPhilosophers();
-  const options = raw.map((value) => {
-    const item = asRecord(value);
-    const known = catalog.find((person) => person.id === item.id);
-    if (!known) return null;
-    return {
-      ...known,
-      ...(typeof item.summary === 'string' ? { summary: item.summary } : {}),
-      ...(typeof item.education === 'string' ? { education: item.education } : {}),
-      ...(typeof item.reason === 'string' ? { reason: item.reason } : {}),
-    };
-  });
-  if (options.some((item) => !item) || new Set(options.map((item) => item?.id)).size !== 4) return [];
-  return options as PhilosopherOption[];
-}
-
-function normalizePhilosopherRecommendation(
-  raw: unknown, profile: ParticipantProfile, baselineAnswers: readonly string[], selectedId: string,
-): PhilosopherRecommendation {
-  const source = asRecord(raw);
-  const options = acceptedPhilosopherOptions(source.options);
-  const choices = options.length ? [...options] : contextualPhilosopherChoices(profile, baselineAnswers, selectedId);
-  const selected = getPhilosophers().find((person) => person.id === selectedId);
-  if (selected && !choices.some((person) => person.id === selectedId)) choices[3] = selected;
-  const suggested = choices.find((person) => person.id === source.id) ?? choices[0];
-  return {
-    ...suggested,
-    selectionVersion: 2,
-    reason: typeof source.reason === 'string' && source.reason.trim()
-      ? source.reason.trim() : 'This perspective may connect with the direction you described.',
-    options: choices,
-  };
-}
-
-function restoredPhilosopherRecommendation(
-  draft: Record<string, unknown>, profile: ParticipantProfile, baselineAnswers: readonly string[], selectedId: string,
-): PhilosopherRecommendation | null {
-  const prior = asRecord(draft.recommendation);
-  if (prior.selectionVersion === 2 && acceptedPhilosopherOptions(prior.options).length === 4) {
-    return normalizePhilosopherRecommendation(prior, profile, baselineAnswers, selectedId);
-  }
-  const ids = draft.recommendationOptions;
-  if (!Array.isArray(ids)) return null;
-  const options = acceptedPhilosopherOptions(ids.map((id) => ({ id })));
-  if (options.length !== 4) return null;
-  return normalizePhilosopherRecommendation({
-    id: draft.recommendationId, reason: draft.recommendationReason, options,
-  }, profile, baselineAnswers, selectedId);
-}
-
 const PHILOSOPHER_EVERYDAY_EXAMPLES: Record<string, string> = {
   aristotle: 'If courage matters to you, try one honest conversation today and notice how repeated choices can shape a habit.',
   epictetus: 'When a plan changes, separate the outcome you cannot guarantee from the response you can still choose.',
@@ -2589,111 +2529,84 @@ function philosophyEducationDigest(philosopherId: string, education: string): { 
   return { core, practice, question };
 }
 
-function PhilosophyActive({ profile, baselineAnswers, draft, update, busy, preview = false, onComplete }: {
-  profile: ParticipantProfile; baselineAnswers: string[]; draft: Record<string, unknown>;
+function PhilosophyActive({ profile, draft, update, busy, onComplete }: {
+  profile: ParticipantProfile; draft: Record<string, unknown>;
   update: (patch: Record<string, unknown>) => void;
-  busy: boolean; preview?: boolean; onComplete: (data: unknown) => void;
+  busy: boolean; onComplete: (data: unknown) => void;
 }) {
-  const maxConversationTurns = 12;
+  const experience = (draft.experience ?? initialExperience(profile)) as PhilosophyExperience;
+  const recommendation = draft.recommendation as PhilosopherRecommendation | undefined;
   const selectedId = typeof draft.philosopherId === 'string' ? draft.philosopherId : '';
-  const phase = typeof draft.phase === 'string' ? draft.phase : 'choose';
-  const [recommendation, setRecommendation] = useState<PhilosopherRecommendation | null>(() =>
-    restoredPhilosopherRecommendation(draft, profile, baselineAnswers, selectedId)
-    ?? (preview || phase !== 'choose'
-      ? normalizePhilosopherRecommendation(null, profile, baselineAnswers, selectedId) : null));
-  const [needsFreshRecommendation, setNeedsFreshRecommendation] = useState(() =>
-    !preview && !restoredPhilosopherRecommendation(draft, profile, baselineAnswers, selectedId));
-  const [recommending, setRecommending] = useState(!preview && !recommendation && phase === 'choose');
+  const options = recommendation?.options ?? [];
+  const selected = options.find(option => option.id === selectedId);
+  const phase = !validExperience(draft.experience) || !recommendation ? 'experience' : draft.phase;
+  const messages = Array.isArray(draft.messages) ? draft.messages as ChatMessage[] : [];
+  const input = typeof draft.input === 'string' ? draft.input : '';
+  const stance = draft.stance as PhilosophyStance | undefined;
   const [sending, setSending] = useState(false);
-  const [streamingText, setStreamingText] = useState('');
   const [localError, setLocalError] = useState('');
   const chatEnd = useRef<HTMLDivElement>(null);
-  const selectedIdRef = useRef(selectedId);
-  selectedIdRef.current = selectedId;
-  const input = typeof draft.input === 'string' ? draft.input : '';
-  const messages = Array.isArray(draft.messages) ? draft.messages.filter((message): message is ChatMessage => !!message && typeof message === 'object' && (message as ChatMessage).role !== undefined && typeof (message as ChatMessage).content === 'string') : [];
-  const options = recommendation?.options ?? [];
-  const selectedOption = options.find((person) => person.id === selectedId);
-  const selected = selectedOption
-    ?? getPhilosophers().find((person) => person.id === selectedId);
-  const userTurns = messages.filter((message) => message.role === 'user').length;
-  const awaitingAssistant = messages[messages.length - 1]?.role === 'user';
-  const completedTurns = userTurns - (awaitingAssistant ? 1 : 0);
-  const contextKey = [profile.bestPossibleSelf.writeup, ...Object.values(profile.bestPossibleSelf.domains),
-    profile.currentSelf?.writeup ?? '', ...baselineAnswers].join('|');
-
-  useEffect(() => {
-    if (preview || !needsFreshRecommendation) return;
-    let cancelled = false;
-    const startedAt = performance.now();
-    void recommendPhilosopher(profile, baselineAnswers).then((result) => {
-      if (cancelled) return;
-      const personalized = normalizePhilosopherRecommendation(result, profile, baselineAnswers, selectedIdRef.current);
-      setRecommendation(personalized);
-      update({ recommendation: personalized });
-      trackAi('recommend_philosopher', 'success', startedAt);
-    }).catch((cause) => {
-      if (cancelled) return;
-      trackAi('recommend_philosopher', 'error', startedAt);
-      const fallback = normalizePhilosopherRecommendation(null, profile, baselineAnswers, selectedIdRef.current);
-      setRecommendation(fallback);
-      update({ recommendation: fallback });
-      setLocalError(`Personalized suggestions are unavailable right now. You can still choose a perspective below. ${errorText(cause)}`);
-    }).finally(() => {
-      if (!cancelled) {
-        setRecommending(false);
-        setNeedsFreshRecommendation(false);
-      }
-    });
-    return () => { cancelled = true; };
-  }, [preview, needsFreshRecommendation, contextKey]);
-  useEffect(() => { chatEnd.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); }, [messages.length, streamingText]);
-
-  const beginChat = async () => {
-    if (!selected) return;
-    setSending(true); setStreamingText(''); setLocalError('');
-    update({ phase: 'chat', messages: [] });
-    const startedAt = performance.now();
-    try {
-      const result = await runPhilosophy({ philosopher: selected.id, messages: [], profile },
-        (delta) => setStreamingText((current) => current + delta));
-      trackAi('philosophy_turn', 'success', startedAt);
-      update({ messages: [{ role: 'assistant', content: result.reply }] });
-    } catch (cause) { trackAi('philosophy_turn', 'error', startedAt); setLocalError(errorText(cause)); }
-    finally { setSending(false); setStreamingText(''); }
-  };
-  const sendTurn = async (retryPending = false) => {
-    if (!selected || sending || (retryPending && !awaitingAssistant) ||
-      (!retryPending && (!input.trim() || awaitingAssistant || userTurns >= maxConversationTurns))) return;
-    const next: ChatMessage[] = retryPending ? messages : [...messages, { role: 'user', content: input.trim() }];
-    if (!retryPending) update({ messages: next, input: '' });
-    setSending(true); setStreamingText(''); setLocalError('');
-    const startedAt = performance.now();
-    try {
-      const result = await runPhilosophy({ philosopher: selected.id, messages: next, profile },
-        (delta) => setStreamingText((current) => current + delta));
-      trackAi('philosophy_turn', 'success', startedAt);
-      update({ messages: [...next, { role: 'assistant', content: result.reply }] });
-    } catch (cause) {
-      trackAi('philosophy_turn', 'error', startedAt);
-      if (!retryPending) update({ messages, input });
-      setLocalError(errorText(cause));
-    }
-    finally { setSending(false); setStreamingText(''); }
-  };
+  const userTurns = messages.filter(message => message.role === 'user').length;
+  const awaitingAssistant = messages.at(-1)?.role === 'user';
+  const chosenForSuggestion = selectedId === recommendation?.id;
+  const whyThisPerson = selected?.reason ?? '';
+  const previous = getPhilosophers().find(person => person.id === selectedId);
   const education = selected?.education ?? '';
   const digest = philosophyEducationDigest(selected?.id ?? '', education);
   const introduction = selected ? PHILOSOPHER_INTRODUCTIONS[selected.id] : undefined;
   const portrait = selected ? PHILOSOPHER_PORTRAITS[selected.id] : undefined;
-  const chosenForSuggestion = selectedId === recommendation?.id;
-  const whyThisPerson = (chosenForSuggestion ? recommendation?.reason : selectedOption?.reason)
-    || 'You chose this perspective. Its central idea offers another way to explore the direction and situation you described.';
+  useEffect(() => { chatEnd.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); }, [messages.length]);
+
+  const findPerspectives = async () => {
+    if (sending || !validExperience(experience)) return;
+    setSending(true); setLocalError('');
+    const startedAt = performance.now();
+    let result: PhilosopherRecommendation;
+    try {
+      result = await recommendPhilosopher(experience);
+      trackAi('recommend_philosopher', 'success', startedAt);
+    } catch {
+      trackAi('recommend_philosopher', 'error', startedAt);
+      result = matchExperience(experience);
+    }
+    const stillAvailable = result.options.some(item => item.id === selectedId);
+    update({ phase: 'choose', experience, recommendation: result, philosopherId: stillAvailable ? selectedId : '',
+      messages: [], input: '', stance: undefined, guided: false });
+    setSending(false);
+  };
+
+  const sendTurn = async () => {
+    if (!selected || sending) return;
+    const opening = phase !== 'chat' || !messages.length;
+    if (!opening && !awaitingAssistant && (!input.trim() || userTurns >= 3)) return;
+    const next: ChatMessage[] = opening ? [] : awaitingAssistant ? messages
+      : [...messages, { role: 'user', content: input.trim() }];
+    update({ phase: 'chat', messages: next, input: '' });
+    setSending(true); setLocalError('');
+    const startedAt = performance.now();
+    try {
+      const result = await runPhilosophy({ philosopher: selected.id, messages: next, experience,
+        recommendationReason: whyThisPerson, ...(stance ? { stance } : {}) });
+      trackAi('philosophy_turn', 'success', startedAt);
+      update({ messages: [...next, { role: 'assistant', content: result.reply }],
+        guided: !!(draft.guided || result.guided) });
+    } catch (cause) {
+      trackAi('philosophy_turn', 'error', startedAt);
+      setLocalError(errorText(cause));
+    } finally { setSending(false); }
+  };
+
+  if (phase === 'experience') return <>
+    {previous && <p className="body-copy">Your previous choice was {previous.name}.</p>}
+    <ExperienceForm value={experience} busy={busy || sending} proceed={() => void findPerspectives()}
+      change={value => update({ experience: value, recommendation: undefined, phase: 'experience' })} />
+  </>;
   return <>
     <h2>{phase === 'choose' ? 'Choose a perspective for your story.' : phase === 'education' ? `Meet ${selected?.name ?? 'your philosopher'}.` : phase === 'reason' ? `Why ${selected?.name ?? 'this perspective'}?` : `A conversation with ${selected?.name ?? 'your philosopher'}.`}</h2>
     {localError && <div className="inline-error" role="alert">{localError}</div>}
     {phase === 'choose' && <>
       <p className="lead">These four perspectives were chosen from what you shared. Pick the one you want to explore.</p>
-      {recommending && <p className="body-copy" role="status">Eudia is finding four perspectives that fit your writing…</p>}
+      <button type="button" className="btn ghost small" onClick={() => update({ phase: 'experience' })}>Edit your example</button>
       {options.length === 4 && <div className="philosopher-grid">{options.map((person) => <button type="button" key={person.id} className={`philosopher-option ${selectedId === person.id ? 'selected' : ''}`} aria-pressed={selectedId === person.id} onClick={() => update({ philosopherId: person.id })}><strong>{person.name}{recommendation?.id === person.id && <span className="recommended-tag">Suggested</span>}</strong><span>{person.summary ?? ''}</span>{person.reason && <span className="philosopher-option-reason">{person.reason}</span>}</button>)}</div>}
       <div className="actions"><button className="btn" disabled={!options.some((person) => person.id === selectedId)} onClick={() => update({ phase: 'education' })}>Learn about {selected?.name ?? 'this philosopher'}</button></div>
     </>}
@@ -2709,16 +2622,31 @@ function PhilosophyActive({ profile, baselineAnswers, draft, update, busy, previ
     {phase === 'reason' && selected && <>
       <p className="lead">Here is how this philosopher’s idea connects with what you shared.</p>
       <div className="panel tint"><p className="prompt-meta">{chosenForSuggestion ? 'WHY EUDIA SUGGESTED THIS PERSON' : 'WHY THIS PERSPECTIVE COULD FIT'}</p><h3>{selected.name}</h3><p className="body-copy">{whyThisPerson}</p></div>
-      <div className="actions"><button className="btn" disabled={sending} onClick={() => void beginChat()}>{sending ? 'Beginning…' : 'Start conversation'}</button><button className="btn ghost" disabled={sending} onClick={() => update({ phase: 'education' })}>Back to introduction</button></div>
+      <div className="actions"><button className="btn" disabled={sending} onClick={() => void sendTurn()}>{sending ? 'Beginning…' : 'Start conversation'}</button><button className="btn ghost" disabled={sending} onClick={() => update({ phase: 'education' })}>Back to introduction</button></div>
     </>}
     {phase === 'chat' && selected && <>
-      <div className="panel tint"><p className="prompt-meta">YOUR CONVERSATION</p><h3>{selected.name}</h3><p className="body-copy">AI portrayal of {selected.name}’s ideas, not the historical person. Explore at least three exchanges; then you can finish or keep talking.</p></div>
-      <div className="chat-stream philosopher-chat-stream" aria-live="polite">{messages.map((message, index) => <div className={`philosopher-chat-turn ${message.role}`} key={`${index}-${message.role}`}>{message.role === 'assistant' && portrait && <img className="philosopher-chat-avatar" src={portrait.src} alt="" aria-hidden="true" />}<div className={`chat-line ${message.role}`}><span className="chat-speaker">{message.role === 'assistant' ? selected.name : 'You'}</span><span>{message.content}</span></div></div>)}{sending && <div className="philosopher-chat-turn assistant">{portrait && <img className="philosopher-chat-avatar" src={portrait.src} alt="" aria-hidden="true" />}<div className="chat-line assistant" aria-live="off"><span className="chat-speaker">{selected.name}</span><span>{streamingText || 'Thinking…'}</span></div></div>}<div ref={chatEnd} /></div>
-      {!sending && messages.length === 0 && <div className="actions"><button className="btn ghost" onClick={() => void beginChat()}>Start conversation</button></div>}
-      {awaitingAssistant && <div className="actions"><button className="btn ghost" disabled={sending} onClick={() => void sendTurn(true)}>{sending ? 'Thinking…' : `Get ${selected.name}’s reply`}</button></div>}
-      {!awaitingAssistant && userTurns < maxConversationTurns && <div className="chat-compose"><label className="field" style={{ flex: 1, margin: 0 }}><span className="field-label">Your reply{userTurns < 3 ? ` · ${userTurns + 1} of at least 3` : ''}</span><textarea className="textarea" value={input} onChange={(event) => update({ input: event.target.value })} placeholder="What comes to mind?" /></label><button className="btn" disabled={!input.trim() || sending} onClick={() => void sendTurn()}>Send</button></div>}
-      {!awaitingAssistant && userTurns >= maxConversationTurns && <p className="body-copy">You’ve reached the end of this conversation.</p>}
-      {completedTurns >= 3 && <div className="actions"><button className="btn" disabled={busy || sending || awaitingAssistant} onClick={() => onComplete({ philosopher: selected.id, philosopherName: selected.name, education, recommendation: recommendation?.id, ...(options.length === 4 ? { recommendationOptions: options.map((person) => person.id) } : {}), ...(recommendation?.reason ? { recommendationReason: recommendation.reason } : {}), messages })}>{busy ? 'Saving…' : 'Finish conversation'}</button></div>}
+      <div className="panel tint"><p className="prompt-meta">YOUR CONVERSATION</p><h3>{selected.name}</h3><p className="body-copy">AI portrayal of {selected.name}’s ideas, not the historical person. Share three replies, then read a short summary.</p></div>
+      <div className="chat-stream philosopher-chat-stream" aria-live="polite">{messages.map((message, index) => <div className={`philosopher-chat-turn ${message.role}`} key={`${index}-${message.role}`}>{message.role === 'assistant' && portrait && <img className="philosopher-chat-avatar" src={portrait.src} alt="" aria-hidden="true" />}<div className={`chat-line ${message.role}`}><span className="chat-speaker">{message.role === 'assistant' ? selected.name : 'You'}</span><span>{message.content}</span></div></div>)}{sending && <div className="philosopher-chat-turn assistant">{portrait && <img className="philosopher-chat-avatar" src={portrait.src} alt="" aria-hidden="true" />}<div className="chat-line assistant" aria-live="off"><span className="chat-speaker">{selected.name}</span><span>Thinking…</span></div></div>}<div ref={chatEnd} /></div>
+      {!sending && (!messages.length || awaitingAssistant) && <div className="actions">
+        <button className="btn ghost" onClick={() => void sendTurn()}>Get {selected.name}’s reply</button>
+      </div>}
+      {!sending && !!messages.length && !awaitingAssistant && userTurns < 3 && <>
+        {userTurns === 2 && <StanceChoices value={stance} change={next => update({ stance: next })} />}
+        <div className="chat-compose">
+          <label className="field" style={{ flex: 1, margin: 0 }}>
+            <span className="field-label">Your reply · {userTurns + 1} of 3</span>
+            <textarea className="textarea" value={input} maxLength={2000} onChange={event => update({ input: event.target.value })} placeholder="What comes to mind?" />
+          </label>
+          <button className="btn" disabled={!input.trim()} onClick={() => void sendTurn()}>Send</button>
+        </div>
+      </>}
+      {!sending && !awaitingAssistant && userTurns === 3 && <div className="actions">
+        <button className="btn" disabled={busy} onClick={() => onComplete({
+          philosopher: selected.id, philosopherName: selected.name, education, experience,
+          recommendation: recommendation?.id, recommendationOptions: options.map(person => person.id),
+          recommendationReason: whyThisPerson, messages, ...(stance ? { stance } : {}), guided: !!draft.guided,
+        })}>{busy ? 'Saving…' : 'Finish conversation'}</button>
+      </div>}
     </>}
   </>;
 }
@@ -2766,8 +2694,8 @@ function ChallengeBaseline({ draft, update, busy, onComplete }: {
   </>;
 }
 
-function ChallengeActive({ legacyActions, draft, update, busy, onComplete }: {
-  legacyActions?: QuadrantGapActions;
+function ChallengeActive({ profile, draft, update, busy, onComplete }: {
+  profile?: ParticipantProfile;
   draft: Record<string, unknown>; update: (patch: Record<string, unknown>) => void;
   busy: boolean; onComplete: (data: unknown) => void;
 }) {
@@ -2775,11 +2703,9 @@ function ChallengeActive({ legacyActions, draft, update, busy, onComplete }: {
   const requestedPhase = typeof draft.phase === 'string' ? draft.phase : 'prepare';
   const phase = requestedPhase !== 'prepare' && !proposal ? 'prepare' : requestedPhase;
   const savedRanking = draft.actions as QuadrantGapActions | undefined;
-  const ranking = savedRanking ?? legacyActions;
-  const [suggestionError, setSuggestionError] = useState('');
-  const [attempt, setAttempt] = useState(0);
-  const suggestionRequest = useRef<ReturnType<typeof suggestAlignedActions> | null>(null);
-  const needsSuggestions = phase === 'prepare' && !ranking?.modelPredict?.length && !ranking?.userInput?.length;
+  const discovery = draft.discovery as ChallengeDiscovery | undefined;
+  const preparation = draft.preparation as Preparation | undefined;
+  const ifThenPlan = typeof draft.ifThenPlan === 'string' ? draft.ifThenPlan : '';
   const action = typeof draft.action === 'string' ? draft.action : proposal?.action ?? '';
   const outcome = draft.outcome === 'done' || draft.outcome === 'partly' || draft.outcome === 'not_today'
     ? draft.outcome : undefined;
@@ -2803,50 +2729,27 @@ function ChallengeActive({ legacyActions, draft, update, busy, onComplete }: {
       document.getElementById('main')?.focus({ preventScroll: true });
     }
   }, [phase]);
-  useEffect(() => {
-    if (phase !== 'prepare' || (!needsSuggestions && !attempt)) return;
-    // Reuse an in-flight call if React replays this effect before the first reply.
-    let cancelled = false;
-    const started = performance.now();
-    suggestionRequest.current ??= suggestAlignedActions();
-    void suggestionRequest.current.then(predicted => {
-      if (cancelled) return;
-      update({ phase: 'prepare', actions: mergeActionSuggestion(ranking, predicted) });
-      setAttempt(0);
-      trackAi('suggest_aligned_actions', 'success', started);
-    }).catch(cause => {
-      if (cancelled) return;
-      setSuggestionError(errorText(cause));
-      trackAi('suggest_aligned_actions', 'error', started);
-    });
-    return () => { cancelled = true; };
-  }, [phase, attempt]);
-  const retrySuggestions = () => {
-    suggestionRequest.current = null;
-    setSuggestionError('');
-    setAttempt(previous => previous + 1);
-  };
-  const requestChallenge = async () => {
-    const ordered = orderedActions(ranking);
-    const actions = phase === 'prepare' ? {
-      modelPredict: ranking?.modelPredict ?? [],
-      userInput: ordered.map(item => ({ ...item, text: item.text.trim() })),
-    } : savedRanking;
-    if (busy || generating || actions?.userInput?.some(item => !item.text)) return;
+  const requestChallenge = async (next?: ChallengeDiscovery) => {
+    if (busy || generating) return;
+    const actions = next ? undefined : savedRanking;
     setGenerating(true); setLocalError('');
     const requestStarted = performance.now();
+    const accept = (generated: GeneratedChallenge) => {
+      update({ proposal: generated, actions, discovery: next, action: generated.action, phase: 'proposal',
+        preparation: undefined, outcome: '', startedAt: 0, returnedAt: 0, messages: [], chatInput: '',
+        ifThenPlan: sameDiscovery(discovery, next) && !draft.startedAt ? ifThenPlan : '', chatUnavailable: false });
+    };
     try {
-      const generated = await generateChallenge(actions);
+      const generated = await generateChallenge(next, actions);
       trackAi('generate_challenge', 'success', requestStarted);
-      update({ proposal: generated, actions, action: generated.action, phase: 'proposal',
-        outcome: '', startedAt: 0, returnedAt: 0, messages: [], chatInput: '', chatUnavailable: false });
+      accept(generated);
     } catch (cause) {
       trackAi('generate_challenge', 'error', requestStarted);
       const saved = (await getStudy().catch(() => null))?.challengeActiveDraft;
-      if (saved?.phase === 'proposal' && JSON.stringify(orderedActions(saved.actions)) === JSON.stringify(orderedActions(actions)) &&
+      if (saved?.phase === 'proposal' && sameDiscovery(saved.discovery, next) &&
+        (next || JSON.stringify(saved.actions?.userInput) === JSON.stringify(actions?.userInput)) &&
         (!proposal || JSON.stringify(saved.proposal) !== JSON.stringify(proposal))) {
-        update({ proposal: saved.proposal, actions: saved.actions, action: saved.proposal.action, phase: 'proposal',
-          outcome: '', startedAt: 0, returnedAt: 0, messages: [], chatInput: '', chatUnavailable: false });
+        accept(saved.proposal);
         setLocalError('Eudia’s saved challenge has been restored.');
       } else setLocalError(errorText(cause));
     }
@@ -2891,30 +2794,35 @@ function ChallengeActive({ legacyActions, draft, update, busy, onComplete }: {
       }
     } finally { setChatBusy(false); }
   };
+  const suggestedPlan = messages.at(-1)?.role === 'assistant'
+    ? messages.at(-1)?.content.split(/\r?\n/).map(line => line.trim())
+      .find(line => /^If .+, then .+/i.test(line) && line.length <= 1000) : undefined;
   const finishChat = (chatStatus: 'completed' | 'unavailable') => {
     if (!proposal || !outcome || !startedAt || !returnedAt || busy || chatBusy) return;
     if (chatStatus === 'completed' && !conversationComplete) return;
     if (chatStatus === 'unavailable' && !chatUnavailable) return;
     onComplete({ proposal, ...(savedRanking ? { actions: savedRanking } : {}),
+      ...(discovery ? { discovery } : {}), ...(ifThenPlan.trim() ? { ifThenPlan: ifThenPlan.trim() } : {}),
       action: action.trim(), startedAt: new Date(startedAt).toISOString(),
       returnedAt: new Date(returnedAt).toISOString(), outcome, messages, chatStatus });
   };
   return <>
     {phase !== 'prepare' && <h2>Make one meaningful move now.</h2>}
     {localError && <div className="inline-error" role="alert">{localError}</div>}
-    {phase === 'prepare' && <ChallengeActionsScreen
-      value={ranking ?? {}} onChange={actions => update({ phase: 'prepare', actions })}
-      busy={busy || generating} suggesting={(needsSuggestions || attempt > 0) && !suggestionError}
-      suggestionError={suggestionError} onRetry={retrySuggestions} onNext={() => void requestChallenge()} />}
+    {phase === 'prepare' && <ChallengeConversation profile={profile} preparation={preparation}
+      saved={discovery} busy={busy || generating}
+      onChange={next => { setLocalError(''); update({ phase: 'prepare', preparation: next }); }}
+      onQuestion={(result, started) => trackAi('challenge_discovery', result, started)}
+      onGenerate={next => void requestChallenge(next)} />}
     {phase === 'proposal' && proposal && <>
-      {savedRanking && <div className="challenge-first-choice">
-        <div><span className="prompt-meta">YOUR FIRST CHOICE</span><p>{orderedActions(savedRanking)[0].text}</p></div>
+      <div className="challenge-focus">
+        {discovery && <div><p className="prompt-meta">YOUR FOCUS</p>{discovery.gap}</div>}
         <button type="button" className="btn ghost small" disabled={busy || generating}
-          onClick={() => { setLocalError(''); update({ phase: 'prepare' }); }}>Edit ranking</button>
-      </div>}
+          onClick={() => { setLocalError(''); update({ phase: 'prepare' }); }}>Change focus or replies</button>
+      </div>
       <div className="challenge-card"><p className="prompt-meta">EUDIA’S CHALLENGE FOR YOU</p><h3>{proposal.title}</h3><p>{proposal.action}</p><div className="callout"><span className="callout-icon">✦</span><span>{proposal.why}</span></div></div>
       <label className="field"><span className="field-label">Make it fit your moment</span><span className="field-hint">You can adjust the action before you begin.</span><textarea className="textarea" maxLength={500} value={action} onChange={(event) => update({ action: event.target.value })} /></label>
-      <div className="actions"><button className="btn" disabled={!action.trim() || busy || generating} onClick={() => { update({ phase: 'doing', startedAt: Date.now() }); trackSafe('challenge_started', { sessionKey: 'challenge_active' }); }}>Start five minutes</button><button className="btn secondary" disabled={busy || generating} onClick={() => void requestChallenge()}>Try another idea</button></div>
+      <div className="actions"><button className="btn" disabled={!action.trim() || busy || generating} onClick={() => { update({ phase: 'doing', startedAt: Date.now() }); trackSafe('challenge_started', { sessionKey: 'challenge_active' }); }}>Start five minutes</button><button className="btn secondary" disabled={busy || generating} onClick={() => void requestChallenge(discovery)}>{generating ? 'Thinking…' : 'Try another idea'}</button></div>
     </>}
     {phase === 'doing' && <ActionWindow action={action} startedAt={startedAt} onReturn={() => { const returned = Date.now(); update({ phase: 'checkin', returnedAt: returned }); trackSafe('challenge_returned', { sessionKey: 'challenge_active', elapsedSeconds: trackedElapsedSeconds(startedAt, returned) }); }} />}
     {phase === 'checkin' && <>
@@ -2937,6 +2845,16 @@ function ChallengeActive({ legacyActions, draft, update, busy, onComplete }: {
       {chatUnavailable && <p className="inline-error" role="alert">Eudia could not reply. You can retry or finish without the conversation.</p>}
       {(messages.length === 0 || waitingForEudia) && !chatBusy && <div className="actions"><button type="button" className="btn secondary" disabled={busy} onClick={() => void requestEudia(messages, outcome)}>{messages.length ? 'Retry Eudia’s reply' : 'Start conversation'}</button></div>}
       {messages.at(-1)?.role === 'assistant' && userTurns < 6 && !chatBusy && <div className="chat-compose"><label className="field" style={{ flex: 1, margin: 0 }}><span className="field-label">Your reply</span><textarea className="textarea" maxLength={1000} value={chatInput} onChange={(event) => update({ chatInput: event.target.value })} placeholder={outcome === 'not_today' ? 'What got in the way? What might fit better?' : 'What did you notice?'} /></label><button type="button" className="btn" disabled={busy || !chatInput.trim()} onClick={() => void requestEudia([...messages, { role: 'user', content: chatInput.trim() }], outcome)}>Send</button></div>}
+      {(conversationComplete || chatUnavailable) && <details className="challenge-plan">
+        <summary>{ifThenPlan.trim() ? 'Your plan for next time' : 'Keep a plan for next time (optional)'}</summary>
+        <label className="field">
+          <span className="field-label">What will you do when the moment comes?</span>
+          <textarea className="textarea" rows={2} maxLength={1000} placeholder="If …, then I will …"
+            disabled={busy || chatBusy} value={ifThenPlan} onChange={event => update({ ifThenPlan: event.target.value })} />
+        </label>
+        {!ifThenPlan.trim() && suggestedPlan && <button className="btn secondary small" type="button"
+          onClick={() => update({ ifThenPlan: suggestedPlan })}>Use Eudia’s plan</button>}
+      </details>}
       <div className="actions">
         {conversationComplete && <button type="button" className="btn" disabled={busy || chatBusy} onClick={() => finishChat('completed')}>{busy ? 'Saving…' : 'Finish conversation'}</button>}
         {chatUnavailable && <button type="button" className="btn secondary" disabled={busy || chatBusy} onClick={() => finishChat('unavailable')}>Finish without Eudia</button>}

@@ -86,6 +86,9 @@
 .affect-chat-footer { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 18px; }
 .affect-chat-footer > span { color: #5b787c; font-size: 13px; font-weight: 700; }
 .affect-chat-footer .btn:first-of-type { margin-left: auto; }
+.affect-takeaway .field { margin-top: 18px; }
+.affect-takeaway .textarea { min-height: 110px; }
+.affect-takeaway > .affect-edit { margin-top: 14px; }
 @media (max-width: 700px) {
   .affect-timeline-heading { padding: 10px; }
   .affect-timeline-heading h4 { padding: 7px 10px; font-size: 13px; }

@@ -18,8 +18,8 @@ import {
   completedReflectionChat, parseReflectionChatMessages, reflectionChatEvents,
   reflectionChatPrefix, type ReflectionChatMessage,
 } from './studyReflectionChat';
-import { validateCompletedPhilosophySession } from './studyPhilosophy';
-import { validPhilosopherOptionIds } from './studyPhilosopherCatalog';
+import { TAKEAWAY_LIMIT, type ReflectionComparison } from './reflectionEvidence';
+import { validatePhilosophyResponse } from './studyPhilosophy';
 import { canonicalProlificPid } from './studyParticipantLogin';
 import { cleanText, parseQuadrantActions, plainRecord, type QuadrantActions } from './studyInputs';
 import {
@@ -55,7 +55,7 @@ const SCREEN_NAMES = [
 const AI_OPERATIONS = [
   'categorize_bps', 'categorize_current_self', 'recommend_philosopher', 'philosophy_turn',
   'reflection_turn',
-  'generate_challenge', 'challenge_turn', 'transcribe_bps',
+  'generate_challenge', 'challenge_discovery', 'challenge_turn', 'transcribe_bps',
   'suggest_quadrant_gap', 'suggest_aligned_actions',
 ] as const;
 const OUTCOMES = ['success', 'error', 'done', 'partly', 'not_today'] as const;
@@ -204,6 +204,8 @@ interface ReflectionActiveDraft {
     meaningNote?: string;
   }>;
   messages?: ReflectionChatMessage[];
+  comparison?: ReflectionComparison;
+  suggestedTakeaway?: string;
   updatedAt: string;
 }
 
@@ -1140,7 +1142,7 @@ export function parseOnboardingProfile(value: unknown, previousActions?: Quadran
     const alignment = parseValuesAlignment(gap, true);
     const importanceOrder = gap['importanceOrder'] === undefined
       ? undefined : parseImportanceOrder(gap['importanceOrder']);
-    // New clients rank actions in the challenge. Preserve an existing legacy ranking on edits.
+    // Discovery-based challenges need no ranking. Keep saved rankings for older study runs.
     const actions = gap['actions'] === undefined ? previousActions : parseQuadrantActions(gap['actions'], true);
     quadrantGap = { alignment,
       ...(importanceOrder ? { importanceOrder } : {}),
@@ -1371,7 +1373,15 @@ export function normalizeStoredReflectionActiveDraft(
     const updatedAt = timestampIso(asRecord(value)['updatedAt']);
     if (!updatedAt || !dayEvents.length) return undefined;
     const ids = new Set(dayEvents.map((event) => event.id));
-    return { ...parseReflectionActiveDraft(value, ids), updatedAt };
+    const parsed = parseReflectionActiveDraft(value, ids);
+    // Only the turn function can author these fields. Ignore them on client checkpoints.
+    const raw = asRecord(value);
+    if (parsed.phase === 'chat' && parsed.messages?.length) {
+      if (raw['comparison']) parsed.comparison = raw['comparison'] as ReflectionComparison;
+      const text = raw['suggestedTakeaway'];
+      if (typeof text === 'string' && text.length <= TAKEAWAY_LIMIT) parsed.suggestedTakeaway = text;
+    }
+    return { ...parsed, updatedAt };
   } catch {
     return undefined;
   }
@@ -1438,6 +1448,17 @@ export function validateActiveReflection(
   }
   if (status === 'completed' && !completedReflectionChat(messages)) {
     throw new HttpsError('invalid-argument', 'Exchange at least one message with Eudia.');
+  }
+  // Older clients can still finish their existing conversations without a takeaway.
+  if (raw['takeaway'] !== undefined) {
+    const takeaway = asRecord(raw['takeaway']);
+    const text = takeaway['text'];
+    const confirmed = takeaway['status'] === 'confirmed' && typeof text === 'string' &&
+      !!text.trim() && text.length <= TAKEAWAY_LIMIT && Object.keys(takeaway).length === 2;
+    const dismissed = takeaway['status'] === 'dismissed' && Object.keys(takeaway).length === 1;
+    if (!confirmed && !dismissed) {
+      throw new HttpsError('invalid-argument', 'Confirm your takeaway or continue without one.');
+    }
   }
 }
 
@@ -2375,19 +2396,19 @@ export const studySaveReflectionActiveDraft = onCall({ region: REGION }, async (
       }
       if (savedMessages.length &&
         ((previous?.affectSkipped === true) !== (parsed.affectSkipped === true) ||
-          JSON.stringify(previous?.eventReflections) !==
-            JSON.stringify(parsed.eventReflections))) {
+          !isDeepStrictEqual(previous?.eventReflections, parsed.eventReflections))) {
         throw new HttpsError('failed-precondition',
           'Return to the reflection steps before changing answers used in the conversation.');
       }
     }
-    if (previous && JSON.stringify({ day: previous.day, phase: previous.phase,
-      ...(previous.affectSkipped ? { affectSkipped: true } : {}),
-      eventReflections: previous.eventReflections,
-      ...(previous.phase === 'chat' ? { messages: previous.messages ?? [] } : {}) }) ===
-      JSON.stringify(parsed)) return state;
+    if (previous && previous.day === parsed.day && previous.phase === parsed.phase &&
+      previous.affectSkipped === parsed.affectSkipped &&
+      isDeepStrictEqual(previous.eventReflections, parsed.eventReflections) &&
+      isDeepStrictEqual(previous.messages, parsed.messages)) return state;
     const reflectionActiveDraft: ReflectionActiveDraft = {
-      ...parsed, updatedAt: new Date().toISOString(),
+      ...parsed,
+      ...(parsed.messages?.length && previous?.comparison ? { comparison: previous.comparison } : {}),
+      updatedAt: new Date().toISOString(),
     };
     const patch = { reflectionActiveDraft, ...analysisMetadata(snap.data()).patch,
       updatedAt: admin.firestore.FieldValue.serverTimestamp() };
@@ -2509,6 +2530,10 @@ export const studySaveSession = onCall({ region: REGION }, async (request) => {
             'Your affect skip choice changed. Reopen the reflection before continuing.');
         }
         const submittedMessages = parseReflectionChatMessages(sessionData['messages']);
+        if (sessionData['comparison'] !== undefined &&
+          !isDeepStrictEqual(sessionData['comparison'], draft.comparison)) {
+          throw new HttpsError('failed-precondition', 'The reflection comparison changed. Reopen the reflection.');
+        }
         if (JSON.stringify(submittedMessages) !== JSON.stringify(draft.messages ?? [])) {
           throw new HttpsError('failed-precondition',
             'The reflection conversation changed. Reopen it before continuing.');
@@ -2538,11 +2563,7 @@ export const studySaveSession = onCall({ region: REGION }, async (request) => {
       }
     }
     if (key === 'philosophy_active') {
-      validateCompletedPhilosophySession(sessionData['messages']);
-      if (sessionData['recommendationOptions'] !== undefined &&
-        !validPhilosopherOptionIds(sessionData['recommendationOptions'], sessionData['philosopher'])) {
-        throw new HttpsError('invalid-argument', 'Choose from four distinct philosopher options.');
-      }
+      validatePhilosophyResponse(sessionData);
     }
     if (key === 'challenge_active') {
       data = validateChallengeFinalResponse(sessionData, state.challengeActiveDraft);

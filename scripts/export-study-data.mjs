@@ -51,7 +51,7 @@ const SCREENS = new Set([
 const OPERATIONS = new Set([
   'categorize_bps', 'categorize_current_self', 'recommend_philosopher', 'philosophy_turn',
   'generate_challenge', 'transcribe_bps', 'suggest_quadrant_gap', 'suggest_aligned_actions',
-  'reflection_turn',
+  'reflection_turn', 'challenge_discovery', 'challenge_turn',
 ]);
 const OUTCOMES = new Set(['success', 'error', 'done', 'partly', 'not_today']);
 const VISIBILITY = new Set(['visible', 'hidden']);
@@ -86,6 +86,10 @@ const SESSION_COLUMNS = [
   'condition', 'order_index', 'reflection_day', 'completed_at', 'response_edited_at',
   'reflection_affect_skipped', 'reflection_event_skipped_count',
   'reflection_chat_status', 'reflection_chat_user_turns',
+  'reflection_comparison_view', 'reflection_focus_selected', 'reflection_takeaway_status',
+  'philosophy_stance', 'philosophy_guided_fallback',
+  'challenge_outcome', 'challenge_focus_source', 'challenge_barrier_answered',
+  'challenge_feeling_answered', 'challenge_plan_saved',
   'survey_expected', 'survey_submitted_at', 'survey_instrument',
   'helpful', 'relevant', 'clarity', 'motivation',
   ...EXIT_ITEMS.map(({ column }) => column),
@@ -419,6 +423,32 @@ function assignedProtocol(data) {
   return { exerciseOrder, sessionOrder, strategy };
 }
 
+// Export explicit choices and response presence, never the content of
+// responses, calendar identifiers, inferred emotions, or model suggestions.
+function interventionFields(key, raw) {
+  const comparison = object(raw.comparison);
+  const discovery = object(raw.discovery);
+  const answered = value => typeof value === 'string' && !!value.trim();
+  const source = key === 'challenge_active'
+    ? allowed(discovery.gapSource, new Set(['confirmed', 'edited', 'own'])) : '';
+  const view = key === 'reflection_active'
+    ? allowed(comparison.view, new Set(['day', 'energy', 'pleasantness'])) : '';
+  return {
+    reflection_comparison_view: view,
+    reflection_focus_selected: view && typeof comparison.selected === 'boolean' ? comparison.selected : '',
+    reflection_takeaway_status: key === 'reflection_active'
+      ? allowed(object(raw.takeaway).status, new Set(['confirmed', 'dismissed'])) : '',
+    philosophy_stance: key === 'philosophy_active'
+      ? allowed(raw.stance, new Set(['keep', 'revise_expectation', 'revise_approach', 'revise_aspiration', 'unsure'])) : '',
+    philosophy_guided_fallback: key === 'philosophy_active' && typeof raw.guided === 'boolean' ? raw.guided : '',
+    challenge_outcome: key.startsWith('challenge_') ? allowed(raw.outcome, new Set(['done', 'partly', 'not_today'])) : '',
+    challenge_focus_source: source,
+    challenge_barrier_answered: source ? answered(discovery.barrier) : '',
+    challenge_feeling_answered: source ? answered(discovery.feeling) : '',
+    challenge_plan_saved: source ? answered(raw.ifThenPlan) : '',
+  };
+}
+
 function sessionRows(analysisRunId, data, sessionOrder) {
   const saved = object(data.sessions);
   const summaries = object(data.sessionAnalysis);
@@ -455,6 +485,7 @@ function sessionRows(analysisRunId, data, sessionOrder) {
       response_edited_at: iso(session.editedAt),
       reflection_affect_skipped: affectSkipped,
       reflection_event_skipped_count: skippedCount,
+      ...interventionFields(key, raw),
       reflection_chat_status: key === 'reflection_active' &&
         ['completed', 'unavailable'].includes(raw.chatStatus) ? raw.chatStatus : '',
       reflection_chat_user_turns: key === 'reflection_active' &&

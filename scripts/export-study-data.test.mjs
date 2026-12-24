@@ -94,6 +94,37 @@ test('default paid export is joinable and contains only metadata and ratings', (
   }
 });
 
+test('V2 process fields use explicit choices only and keep participant and model text private', () => {
+  const make = data => ({ data, completedAt: paid.completedAt });
+  const run = { ...paid, sessions: {
+    reflection_active: make({ comparison: { view: 'day', eventId: 'PRIVATE ID', selected: false },
+      takeaway: { status: 'confirmed', text: 'PRIVATE TAKEAWAY' } }),
+    philosophy_active: make({ experience: { actualFeeling: 'PRIVATE FEELING' }, stance: 'unsure', guided: true }),
+    challenge_baseline: make({ outcome: 'done' }),
+    challenge_active: make({ outcome: 'partly', ifThenPlan: 'PRIVATE PLAN',
+      discovery: { gapSource: 'own', gap: 'PRIVATE GAP', barrier: 'PRIVATE BARRIER', feeling: '' } }),
+  } };
+  const exported = projectRun(runPath, run, []);
+  const [reflection, philosophy, baseline, challenge] = exported.sessions;
+  assert.equal(reflection.reflection_comparison_view, 'day');
+  assert.equal(reflection.reflection_focus_selected, false);
+  assert.equal(reflection.reflection_takeaway_status, 'confirmed');
+  assert.equal(philosophy.philosophy_stance, 'unsure');
+  assert.equal(philosophy.philosophy_guided_fallback, true);
+  assert.equal(baseline.challenge_outcome, 'done');
+  assert.equal(baseline.challenge_feeling_answered, '');
+  assert.equal(challenge.challenge_outcome, 'partly');
+  assert.equal(challenge.challenge_focus_source, 'own');
+  assert.equal(challenge.challenge_barrier_answered, true);
+  assert.equal(challenge.challenge_feeling_answered, false);
+  assert.equal(challenge.challenge_plan_saved, true);
+  assert.doesNotMatch(JSON.stringify(exported), /PRIVATE/);
+  run.sessions.philosophy_active.data.stance = 'PRIVATE CONTENT';
+  run.sessions.challenge_active.data.discovery.gapSource = 'PRIVATE CONTENT';
+  run.sessions.reflection_active.data.takeaway.status = 'PRIVATE CONTENT';
+  assert.doesNotMatch(JSON.stringify(projectRun(runPath, run, [])), /PRIVATE/);
+});
+
 test('exit survey exports use each exercise’s scale and keep written responses private', () => {
   const run = structuredClone(paid);
   const timestamp = '2026-11-28T12:03:00Z';

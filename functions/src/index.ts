@@ -11,6 +11,7 @@ export {
   studyRecommendPhilosopher,
   studyPhilosophyTurn,
   studyReflectionTurn,
+  studyChallengeDiscoveryTurn,
   studyGenerateChallenge,
   studyChallengeTurn,
 } from './studyAi';
