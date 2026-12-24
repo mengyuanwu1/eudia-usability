@@ -103,7 +103,6 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 .eudia-side p { margin: 1px 0 0; color: #426c6e; font-size: 14px; line-height: 1.5; }
 
 .eyebrow { margin: 0 0 15px; color: #168b87; font-size: 12px; letter-spacing: .13em; font-weight: 800; text-transform: uppercase; }
-.version-review-button { margin: 0 0 18px; }
 h1, h2, h3, p { overflow-wrap: anywhere; }
 h1 { font: 800 clamp(30px,4.2vw,47px)/1.12 Manrope,sans-serif; letter-spacing: -.055em; margin: 0 0 16px; color: #173e43; }
 h2 { font: 800 clamp(25px,3.4vw,36px)/1.2 Manrope,sans-serif; letter-spacing: -.045em; margin: 0 0 14px; color: #173e43; }
@@ -163,11 +162,6 @@ h3 { font: 800 18px/1.25 Manrope,sans-serif; letter-spacing: -.025em; color: #23
 .btn.ghost:hover:not(:disabled) { background: #eef8f8; box-shadow: none; }
 .btn.block { width: 100%; }
 .completion-link { text-decoration: none; margin: 9px 0 20px; }
-.back-actions { border-top: 1px solid #e2eded; padding-top: 18px; }
-.review-panel { margin-top: 18px; }
-.review-item + .review-item { border-top: 1px solid #e2eded; padding-top: 16px; margin-top: 16px; }
-.review-item strong { color: #245a5d; }
-.review-item p { white-space: pre-wrap; overflow-wrap: anywhere; margin: 7px 0 0; line-height: 1.6; }
 .btn.small { min-height: 37px; padding: 7px 13px; font-size: 13px; }
 .inline-error { background: #fff1ef; border: 1px solid #eac1bb; color: #8c3c34; border-radius: 10px; padding: 12px 14px; font-size: 14px; margin: 16px 0; }
 .launch-warning { margin: 0 0 18px; }
@@ -254,8 +248,6 @@ h3 { font: 800 18px/1.25 Manrope,sans-serif; letter-spacing: -.025em; color: #23
 .baseline-event-card .textarea { min-height: 95px; }
 .baseline-event-card .btn { margin: 0; }
 .baseline-event-skipped { color: #688387; font-size: 14px; margin: 0 0 10px; }
-.baseline-saved-events .review-panel h3 { margin-bottom: 4px; }
-.baseline-saved-events .review-panel > .field-hint { margin: 0 0 12px; }
 .calendar-limit-note { margin: 8px 0 0; color: #648185; font-size: 13px; line-height: 1.45; }
 .inline-calendar-editor { margin-top: 20px; padding-top: 19px; border-top: 1px solid #c7e4e3; }
 .inline-calendar-editor > h3 { margin: 0 0 14px; }

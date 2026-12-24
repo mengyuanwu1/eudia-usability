@@ -1,7 +1,8 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
 const admin = require('firebase-admin');
-const { studyAdminSkipStep, studySaveSession, studySaveSurvey } = require('../lib/studyState.js');
+const { studyAdminSkipStep, studySaveSession, studySaveSurvey,
+  studyUpdateBaselineReflection, studyUpdateReflectionCalendarDate } = require('../lib/studyState.js');
 
 // Exercise the callable handlers against an in-memory snapshot. No Firestore reads or writes.
 const app = admin.initializeApp({ projectId: 'demo-exit-survey' });
@@ -99,6 +100,69 @@ test('an older client can still finish its original check-in without exporting i
   assert.deepEqual(doc.surveys.postIntervention[key].answers, legacy);
   assert.equal(doc.sessionAnalysis[key].survey.clarity, 6);
   assert.equal('comment' in doc.sessionAnalysis[key].survey, false);
+});
+
+const day = '2026-12-01';
+const event = { id: 'walk', title: 'Walk', dateKey: day,
+  start: day + 'T12:00:00.000Z', end: day + 'T12:30:00.000Z' };
+const reflection = { day, eventReflections: [{ eventId: event.id, skipped: false, reflection: 'Quiet.' }] };
+const changed = { day, eventReflections: [{ eventId: event.id, skipped: true }] };
+const calendarEdit = { dateKey: day, events: [{ ...event, title: 'Afternoon walk' }] };
+
+function reflectionRun(t) {
+  const savedAt = day + 'T13:00:00.000Z';
+  return mockRun(t, { onboardingSavedAt: savedAt,
+    onboarding: { calendarByDate: { [day]: { events: [event], savedAt } } } });
+}
+
+test('finishing an activity locks it immediately, even if another tab still has the form open', async t => {
+  const doc = reflectionRun(t);
+  const key = 'reflection_baseline';
+  const save = data => studySaveSession.run({ auth: participant, data: { key, data } });
+  await save(reflection);
+  const initial = doc.sessions[key];
+  assert.equal(initial.surveySubmittedAt, undefined);
+  await save({ eventReflections: reflection.eventReflections, day });
+  assert.equal(doc.sessions[key], initial, 'a retry did not write a second response');
+  await assert.rejects(save(changed), { code: 'failed-precondition' });
+  await assert.rejects(studyUpdateBaselineReflection.run({ auth: participant, data: { data: changed } }),
+    { code: 'permission-denied' });
+  await assert.rejects(studyUpdateReflectionCalendarDate.run({ auth: participant, data: calendarEdit }),
+    { code: 'permission-denied' });
+  assert.deepEqual(doc.sessions[key].data, reflection);
+  assert.deepEqual(doc.onboarding.calendarByDate[day].events, [event]);
+  await studySaveSurvey.run({ auth: participant, data: { key, answers: legacy } });
+  await assert.rejects(save(changed), { code: 'failed-precondition' });
+  assert.deepEqual(doc.surveys.postIntervention[key].answers, legacy);
+});
+
+test('an active reflection save can be retried after the working draft is gone', async t => {
+  const key = 'reflection_active';
+  const events = ['walk', 'work', 'lunch'].map(eventId => ({ eventId,
+    affectDuring: 3, arousalDuring: 2, meaningRating: 4, affectNow: 5, arousalNow: 3 }));
+  const data = { day, events, messages: [], chatStatus: 'unavailable' };
+  const saved = { data, completedAt: day + 'T13:00:00.000Z' };
+  const doc = mockRun(t, { sessions: { [key]: saved } });
+  const send = data => studySaveSession.run({ auth: participant, data: { key, data } });
+  const restored = await send(data);
+  assert.deepEqual(restored.sessions[key], saved);
+  await assert.rejects(send({ ...data, chatStatus: 'completed' }), { code: 'failed-precondition' });
+  assert.equal(doc.sessions[key], saved);
+});
+
+test('admins retain reflection and calendar editing after the survey, including legacy answers', async t => {
+  const doc = reflectionRun(t);
+  const key = 'reflection_baseline';
+  await studySaveSession.run({ auth: preview, data: { key, data: reflection } });
+  await studySaveSurvey.run({ auth: preview, data: { key, answers: legacy } });
+  const { completedAt, surveySubmittedAt } = doc.sessions[key];
+  await studyUpdateBaselineReflection.run({ auth: preview, data: { data: changed } });
+  await studyUpdateReflectionCalendarDate.run({ auth: preview, data: calendarEdit });
+  assert.deepEqual(doc.sessions[key].data, changed);
+  assert.deepEqual(doc.onboarding.calendarByDate[day].events, calendarEdit.events);
+  assert.equal(doc.sessions[key].completedAt, completedAt);
+  assert.equal(doc.sessions[key].surveySubmittedAt, surveySubmittedAt);
+  assert.deepEqual(doc.sessions[key].survey, legacy);
 });
 
 test('a preview admin can replace a skipped survey without changing the activity or another version', async t => {

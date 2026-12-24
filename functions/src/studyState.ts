@@ -2280,8 +2280,8 @@ export const studyUpdateReflectionCalendarDate = onCall({ region: REGION }, asyn
     if (!snap.exists) throw new HttpsError('failed-precondition', 'Open the study first.');
     const state = await stateFromSnapshot(tx, uid, snap);
     rejectAdminPaidRun(request, state);
-    if (state.completedAt && !isEditableAdminRun(request, state)) {
-      throw new HttpsError('failed-precondition', 'A completed study cannot be edited.');
+    if (!isEditableAdminRun(request, state)) {
+      throw new HttpsError('permission-denied', 'Only preview admins can edit a completed reflection’s calendar.');
     }
     const baseline = state.sessions.reflection_baseline;
     if (!baseline?.completedAt || baseline.skippedAt ||
@@ -2410,12 +2410,12 @@ export const studyUpdateBaselineReflection = onCall({ region: REGION }, async (r
     if (!snap.exists) throw new HttpsError('failed-precondition', 'Open the study first.');
     const state = await stateFromSnapshot(tx, uid, snap);
     rejectAdminPaidRun(request, state);
+    if (!isEditableAdminRun(request, state)) {
+      throw new HttpsError('permission-denied', 'Only preview admins can edit a completed reflection.');
+    }
     const previous = state.sessions.reflection_baseline;
     if (!previous?.completedAt || previous.skippedAt) {
       throw new HttpsError('failed-precondition', 'Finish Version 1 before editing it.');
-    }
-    if (state.completedAt && !isEditableAdminRun(request, state)) {
-      throw new HttpsError('failed-precondition', 'A completed study cannot be edited.');
     }
     const dayEvents = state.calendarByDate[day]?.events ??
       (Object.keys(state.calendarByDate).length === 0 ? state.calendarEvents : []);
@@ -2426,12 +2426,7 @@ export const studyUpdateBaselineReflection = onCall({ region: REGION }, async (r
       new Set(dayEvents.map((event) => event.id)));
     const previousDay = asRecord(previous.data)['day'];
     const dayChanged = previousDay !== day;
-    if (dayChanged && state.sessions.reflection_active?.completedAt &&
-      !isEditableAdminRun(request, state)) {
-      throw new HttpsError('failed-precondition',
-        'This date cannot change after Version 2 is completed.');
-    }
-    if (JSON.stringify(previous.data) === JSON.stringify(data)) return state;
+    if (isDeepStrictEqual(previous.data, data)) return state;
     const editedAt = new Date().toISOString();
     const saved: Session = { ...previous, data, editedAt };
     const summary = summarizeSession('reflection_baseline', saved.completedAt, data,
@@ -2470,11 +2465,13 @@ export const studySaveSession = onCall({ region: REGION }, async (request) => {
     if (sessionData['adminSkipped'] !== undefined || sessionData['preview'] === true) {
       throw new HttpsError('invalid-argument', 'Use the admin skip control to skip this activity.');
     }
-    if (key === 'challenge_active' && state.sessions[key]?.completedAt) {
-      if (isChallengeSaveRetry(state.sessions[key]?.data, sessionData)) return state;
-      if (!editableAdmin) {
-        throw new HttpsError('failed-precondition', 'Session already finished.');
-      }
+    const previous = state.sessions[key];
+    // A successful V2 save clears its working draft. A network retry must
+    // still succeed without validating that now-deleted draft a second time.
+    if (previous?.completedAt && (key === 'challenge_active' || key === 'reflection_active')) {
+      if (key === 'challenge_active' ? isChallengeSaveRetry(previous.data, sessionData)
+        : isDeepStrictEqual(previous.data, data)) return state;
+      if (!editableAdmin) throw new HttpsError('failed-precondition', 'Session already finished.');
     }
     if (!editableAdmin && !completedOnboarding(state, snap.data())) {
       throw new HttpsError('failed-precondition', 'Finish onboarding first.');
@@ -2558,13 +2555,11 @@ export const studySaveSession = onCall({ region: REGION }, async (request) => {
         }
       }
     }
-    const previous = state.sessions[key];
-    if (!editableAdmin && sessionCompleteForProgress(key, previous)) {
-      if (JSON.stringify(previous?.data) === JSON.stringify(data)) return state;
-      throw new HttpsError('failed-precondition', 'Session already finished.');
+    // Lock the participant's response as soon as the activity is complete.
+    if (previous?.completedAt) {
+      if (!previous.skippedAt && isDeepStrictEqual(previous.data, data)) return state;
+      if (!editableAdmin) throw new HttpsError('failed-precondition', 'Session already finished.');
     }
-    if (editableAdmin && previous?.completedAt && !previous.skippedAt &&
-      JSON.stringify(previous.data) === JSON.stringify(data)) return state;
     const now = new Date().toISOString();
     const completedAt = previous?.completedAt ?? now;
     const survey = state.surveys.postIntervention[key];

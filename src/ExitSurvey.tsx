@@ -4,23 +4,6 @@ import {
 } from '../functions/src/exitSurvey';
 import type { ExerciseKind } from './studyApi';
 
-export function surveyReviewRows(exercise: ExerciseKind, answers: SurveyAnswers) {
-  if (answers.instrument !== EXIT_INSTRUMENT) {
-    return [
-      ['helpful', 'How helpful was this version of the exercise for you?'],
-      ['relevant', 'How relevant did it feel to your life?'],
-      ['clarity', 'How much clarity do you have about what matters to you right now?'],
-      ['motivation', 'How ready do you feel to take a small next step?'],
-      ['comment', 'Anything else'],
-    ].map(([key, label]) => ({ key, label, value: key === 'comment'
-      ? answers[key] : answers[key] ? `${answers[key]} / 7` : '' }));
-  }
-  return exitSurveys[exercise].map(({ key, label, type }) => ({
-    key, label, value: type === 'text' || type === 'frequency' ? answers[key]
-      : answers[key] ? `${answers[key]} / ${scales[type].max}` : '',
-  }));
-}
-
 function SurveyQuestion({ item, value, change }: {
   item: SurveyItem;
   value?: number | string;

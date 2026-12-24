@@ -1260,6 +1260,7 @@ export async function updateReflectionCalendarDate(
 ): Promise<StudyState> {
   if (backendMode === 'demo') {
     const state = demoState();
+    if (!(await getCurrentUser())?.isAdmin) throw new Error('This reflection has already been submitted.');
     const existing = state.onboarding?.calendarByDate?.[dateKey];
     if (!state.onboarding || !existing) throw new Error('Open a saved calendar date first.');
     const eventIds = new Set(events.map((event) => event.id));
@@ -1294,6 +1295,10 @@ export async function saveSession(key: SessionKey, data: unknown): Promise<Study
   if (backendMode === 'demo') {
     const state = demoState();
     const previous = state.sessions[key];
+    if (previous?.completedAt && !(await getCurrentUser())?.isAdmin) {
+      if (JSON.stringify(previous.data) === JSON.stringify(data)) return state;
+      throw new Error('This activity has already been submitted.');
+    }
     return saveDemoState({
       ...state,
       ...(key === 'reflection_active' ? { reflectionActiveDraft: undefined } : {}),
@@ -1341,14 +1346,11 @@ export async function updateBaselineReflection(data: BaselineReflectionData | Le
   if (backendMode === 'demo') {
     const state = demoState();
     const previous = state.sessions.reflection_baseline;
-    if (!previous?.completedAt || previous.skippedAt || state.completedAt) {
+    if (!previous?.completedAt || previous.skippedAt || !(await getCurrentUser())?.isAdmin) {
       throw new Error('This day reflection cannot be edited.');
     }
     const previousDay = record(previous.data).day;
     const dayChanged = previousDay !== data.day;
-    if (dayChanged && state.sessions.reflection_active?.completedAt) {
-      throw new Error('This date cannot change after Version 2 is completed.');
-    }
     return saveDemoState({ ...state,
       ...(dayChanged ? { reflectionActiveDraft: undefined } : {}),
       sessions: { ...state.sessions,
