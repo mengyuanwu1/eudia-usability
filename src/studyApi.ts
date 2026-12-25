@@ -1,7 +1,7 @@
 import { reflectionEvidence, TAKEAWAY_LIMIT, type ReflectionComparison, type ReflectionFocus } from '../functions/src/reflectionEvidence';
 import { COMPARATIVE_INSTRUMENT, parseComparativeAnswers, type ComparativeAnswers } from '../functions/src/comparativeFeedback';
 import { validateExitSurvey, type SurveyAnswers } from '../functions/src/exitSurvey';
-import type { ChallengeDiscovery } from '../functions/src/challengeDiscovery';
+import type { ChallengeDiscovery, DiscoveryOpening } from '../functions/src/challengeDiscovery';
 export type { SurveyAnswers } from '../functions/src/exitSurvey';
 import { FirebaseError, getApp, getApps, initializeApp } from 'firebase/app';
 import {
@@ -312,7 +312,7 @@ export interface GeneratedChallenge {
   durationMinutes: 5;
 }
 
-export type { ChallengeDiscovery } from '../functions/src/challengeDiscovery';
+export type { ChallengeDiscovery, DiscoveryOpening } from '../functions/src/challengeDiscovery';
 
 export interface ChallengeActiveDraft {
   discovery?: ChallengeDiscovery;
@@ -1374,6 +1374,18 @@ export async function suggestQuadrantGap(): Promise<QuadrantGapSuggestion> {
     throw new Error('Eudia could not explain the four suggested gaps. Please try again.');
   }
   return { alignment: result.alignment, insights };
+}
+
+export const standardOpening: DiscoveryOpening = {
+  focus: 'Would you like to explore what might get in the way of this goal?',
+  barrier: 'Think of the last time you wanted to work toward this goal. What, if anything, got in the way?',
+  skipped: 'When you picture working toward this goal, what feelings come up, if any?',
+};
+
+// The opening questions do not require a profile, goal or draft reply.
+export async function getChallengeOpening(): Promise<DiscoveryOpening> {
+  if (backendMode === 'demo') return standardOpening;
+  return callStudy<DiscoveryOpening>('studyChallengeDiscoveryTurn', { stage: 'opening' });
 }
 
 export async function askAboutChallengeFeeling(discovery: ChallengeDiscovery): Promise<string> {

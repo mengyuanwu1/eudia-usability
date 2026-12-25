@@ -2749,7 +2749,9 @@ function ChallengeActive({ profile, draft, update, busy, onGenerateChallenge, on
     const requestStarted = performance.now();
     const accept = (generated: GeneratedChallenge) => {
       update({ proposal: generated, actions, discovery: next, action: generated.action, phase: 'proposal',
-        preparation: undefined, outcome: '', startedAt: 0, returnedAt: 0, messages: [], chatInput: '',
+        // Reopening an accepted proposal should show the questions they answered.
+        preparation: next && preparation && { ...next, stage: 'focus', opening: preparation.opening, question: preparation.question },
+        outcome: '', startedAt: 0, returnedAt: 0, messages: [], chatInput: '',
         ifThenPlan: sameDiscovery(discovery, next) && !draft.startedAt ? ifThenPlan : '', chatUnavailable: false });
     };
     try {

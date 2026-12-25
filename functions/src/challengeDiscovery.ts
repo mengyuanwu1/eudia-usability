@@ -3,6 +3,8 @@ export const challengeDomains = [
   'Work & Learning', 'Leisure & Enjoyment', 'Relationships', 'Growth & Well-being',
 ] as const;
 
+export type DiscoveryOpening = { focus: string; barrier: string; skipped: string };
+
 export type ChallengeDiscovery = {
   gap: string;
   gapSource: 'confirmed' | 'edited' | 'own';

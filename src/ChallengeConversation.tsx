@@ -1,10 +1,13 @@
-import { useEffect, useRef, useState } from 'react';
-import { askAboutChallengeFeeling, DOMAINS, type ChallengeDiscovery, type Domain, type ParticipantProfile } from './studyApi';
+import { useEffect, useEffectEvent, useRef, useState } from 'react';
+import {
+  askAboutChallengeFeeling, getChallengeOpening, standardOpening, DOMAINS,
+  type ChallengeDiscovery, type DiscoveryOpening, type Domain, type ParticipantProfile,
+} from './studyApi';
 import './ChallengeConversation.css';
 
 type Topic = { gap: string; domain: Domain };
 type Stage = 'focus' | 'edit' | 'barrier' | 'feeling';
-export type Preparation = ChallengeDiscovery & { stage: Stage; question?: string };
+export type Preparation = ChallengeDiscovery & { stage: Stage; opening?: DiscoveryOpening; question?: string };
 
 // Start with a participant-written priority. A model suggestion that was left
 // blank on the values map isn't a personal commitment.
@@ -29,7 +32,37 @@ export function sameDiscovery(a?: ChallengeDiscovery, b?: ChallengeDiscovery) {
     a?.barrier === b?.barrier && a?.feeling === b?.feeling;
 }
 
-const feelingPrompt = 'When you picture taking that step, what feelings come up, if any?';
+function OpeningQuestions({ onReady, onQuestion }: {
+  onReady: (opening: DiscoveryOpening) => void;
+  onQuestion: (outcome: 'success' | 'error', startedAt: number) => void;
+}) {
+  const [failed, setFailed] = useState(false);
+  const finish = useEffectEvent((opening: DiscoveryOpening | undefined, started: number) => {
+    onQuestion(opening ? 'success' : 'error', started);
+    if (opening) onReady(opening);
+    else setFailed(true);
+  });
+  useEffect(() => {
+    if (failed) return;
+    // Cancel a StrictMode remount before calling the service and ignore late
+    // results if the participant changes screens or resets this exercise.
+    let active = true;
+    const timer = window.setTimeout(async () => {
+      const started = performance.now();
+      const opening = await getChallengeOpening().catch(() => undefined);
+      if (active) finish(opening, started);
+    }, 0);
+    return () => { active = false; window.clearTimeout(timer); };
+  }, [failed]);
+  if (!failed) return <span role="status">Eudia is thinking…</span>;
+  return <>
+    Eudia couldn’t load the questions.
+    <div className="actions">
+      <button type="button" className="btn secondary small" onClick={() => setFailed(false)}>Try again</button>
+      <button type="button" className="btn ghost small" onClick={() => onReady(standardOpening)}>Use standard questions</button>
+    </div>
+  </>;
+}
 
 function Reply({ children, fromUser = false, onEdit }: {
   children: React.ReactNode; fromUser?: boolean; onEdit?: () => void;
@@ -53,49 +86,53 @@ export function ChallengeConversation({ profile, preparation, saved, onChange, o
 }) {
   const topics = topicsFor(profile);
   const current: Preparation = preparation ?? (saved ? { ...saved, stage: 'focus' } : start(topics[0]));
-  const { stage, gap, domain, barrier, feeling, gapSource } = current;
+  const { stage, gap, domain, barrier, feeling, gapSource, opening } = current;
   const [asking, setAsking] = useState(false);
+  const [followUpFailed, setFollowUpFailed] = useState(false);
   const end = useRef<HTMLDivElement>(null);
   const request = useRef(0);
   useEffect(() => () => { request.current += 1; }, []);
   useEffect(() => {
     if (stage === 'barrier' || stage === 'feeling') end.current?.scrollIntoView({ block: 'nearest' });
-  }, [stage, asking]);
-  const change = (patch: Partial<Preparation>) => onChange({ ...current, ...patch });
+  }, [stage, asking, opening]);
+  const change = (patch: Partial<Preparation>) => {
+    setFollowUpFailed(false);
+    onChange({ ...current, ...patch });
+  };
+  const choose = (topic?: Topic) => onChange({ ...start(topic), opening });
+  const loading = <OpeningQuestions onReady={questions => change({ opening: questions })} onQuestion={onQuestion} />;
   const submitGap = () => {
     if (!gap.trim()) return;
     const original = topics.find(t => t.domain === domain)?.gap;
     change({ stage: 'barrier', gap: gap.trim(),
-      gapSource: domain ? (gap.trim() === original ? 'confirmed' : 'edited') : 'own',
-      ...(saved && gap.trim() !== saved.gap ? { barrier: '', feeling: '', question: undefined } : {}) });
+      gapSource: domain ? (gap.trim() === original ? 'confirmed' : 'edited') : 'own' });
   };
   const submitBarrier = async (answer: string) => {
-    if (busy || asking) return;
+    if (busy || asking || !opening) return;
     const next = answer.trim();
     const patch: Partial<Preparation> = { barrier: next, stage: 'feeling' };
     if (!next) {
-      change({ ...patch, question: feelingPrompt, ...(barrier.trim() && { feeling: '' }) });
+      change({ ...patch, question: opening.skipped, ...(barrier.trim() && { feeling: '' }) });
       return;
     }
     if ((next === saved?.barrier && saved.gap === gap) ||
         (current.question && next === barrier)) {
-      change({ ...patch, question: current.question || feelingPrompt });
+      change({ ...patch, question: current.question || opening.skipped });
       return;
     }
     const turn = ++request.current;
     const startedAt = performance.now();
     setAsking(true);
-    let question = feelingPrompt;
+    setFollowUpFailed(false);
     try {
-      question = await askAboutChallengeFeeling({ gap, domain, gapSource, barrier: next, feeling: '' });
+      const question = await askAboutChallengeFeeling({ gap, domain, gapSource, barrier: next, feeling: '' });
       onQuestion('success', startedAt);
+      if (turn === request.current) change({ ...patch, question });
     } catch {
-      // A slow or unavailable follow-up must not prevent a participant from continuing.
       onQuestion('error', startedAt);
-    }
-    if (turn === request.current) {
-      change({ ...patch, question });
-      setAsking(false);
+      if (turn === request.current) setFollowUpFailed(true);
+    } finally {
+      if (turn === request.current) setAsking(false);
     }
   };
   const propose = (answer: string) => onGenerate({
@@ -103,54 +140,57 @@ export function ChallengeConversation({ profile, preparation, saved, onChange, o
   });
   const alternatives = topics.filter(topic => topic.domain !== domain);
   return <div className="challenge-discovery">
-    <h2>Let’s find a step that fits.</h2>
+    <h2>Let’s explore your barrier</h2>
     <fieldset disabled={busy || asking}>
       <div className="discovery-messages" aria-live="polite">
         {stage === 'focus' && <Reply>
           <span className="discovery-source">{domain && gapSource === 'confirmed' ? domain + ' · Your values map' : 'Your focus'}</span>
           <span className="discovery-gap">{gap}</span>
-          Is this what you’d like to work on today?
+          {opening?.focus ?? loading}
         </Reply>}
-        {stage === 'edit' && <Reply>What would you like to do more of, and what’s happening instead? A few words are enough.</Reply>}
         {(stage === 'barrier' || stage === 'feeling') && <>
           <Reply fromUser onEdit={() => change({ stage: 'focus' })}>{gap}</Reply>
-          <Reply>Think of the last time you wanted to take a step in that direction. What, if anything, got in the way?</Reply>
+          <Reply>{opening?.barrier ?? (stage === 'barrier' ? loading : standardOpening.barrier)}</Reply>
         </>}
         {stage === 'feeling' && <>
           {barrier && <Reply fromUser onEdit={() => change({ stage: 'barrier' })}>{barrier}</Reply>}
-          <Reply>{current.question || feelingPrompt}</Reply>
+          <Reply>{current.question || opening?.skipped || standardOpening.skipped}</Reply>
         </>}
       </div>
       {stage === 'focus' && <>
         <div className="actions">
-          <button type="button" className="btn" onClick={submitGap}>Yes, let’s explore this</button>
+          <button type="button" className="btn" disabled={!opening} onClick={submitGap}>Yes, let’s explore this</button>
           <button type="button" className="btn secondary" onClick={() => change({ stage: 'edit' })}>Edit this</button>
-          <button type="button" className="btn ghost" onClick={() => onChange(start())}>Something else</button>
+          <button type="button" className="btn ghost" onClick={() => choose()}>Something else</button>
         </div>
         {!!alternatives.length && <details className="discovery-topics">
           <summary>Choose another area from your values map</summary>
-          {alternatives.map(topic => <button key={topic.domain} type="button" onClick={() => onChange(start(topic))}>
+          {alternatives.map(topic => <button key={topic.domain} type="button" onClick={() => choose(topic)}>
             <strong>{topic.domain}</strong>{topic.gap}
           </button>)}
         </details>}
       </>}
       {stage === 'edit' && <>
         <label className="field"><span className="field-label">Your focus</span>
+          <span className="field-hint">Describe what you’d like to do and what’s happening instead. A few words are enough.</span>
           <textarea className="textarea" rows={3} maxLength={1000} value={gap} placeholder="I’d like to…"
             onChange={event => change({ gap: event.target.value, question: undefined, barrier: '', feeling: '' })} />
         </label>
         <div className="actions">
           <button className="btn" type="button" disabled={!gap.trim()} onClick={submitGap}>Use this focus</button>
-          {!!topics.length && <button type="button" className="btn ghost" onClick={() => onChange(start(topics[0]))}>Use my values map</button>}
+          {!!topics.length && <button type="button" className="btn ghost" onClick={() => choose(topics[0])}>Use my values map</button>}
         </div>
       </>}
-      {stage === 'barrier' && <>
+      {stage === 'barrier' && opening && <>
         <label className="field"><span className="field-label">Your reply</span>
           <textarea className="textarea" rows={2} maxLength={500} placeholder="Last time…" value={barrier}
             onChange={event => change({ barrier: event.target.value, question: undefined, feeling: '' })} />
         </label>
+        {followUpFailed && <p role="alert" className="inline-error">Eudia couldn’t generate a follow-up. Your reply is still here.</p>}
         <div className="actions">
-          <button className="btn" type="button" disabled={!barrier.trim()} onClick={() => void submitBarrier(barrier)}>{asking ? 'Eudia is thinking…' : 'Send'}</button>
+          <button className="btn" type="button" disabled={!barrier.trim()} onClick={() => void submitBarrier(barrier)}>{asking ? 'Eudia is thinking…' : followUpFailed ? 'Try again' : 'Send'}</button>
+          {followUpFailed && <button className="btn secondary" type="button"
+            onClick={() => change({ stage: 'feeling', barrier: barrier.trim(), question: opening.skipped })}>Use a general question</button>}
           <button className="btn ghost" type="button" onClick={() => void submitBarrier('')}>Skip this question</button>
         </div>
       </>}
