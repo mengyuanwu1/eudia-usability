@@ -2,6 +2,9 @@ import * as admin from 'firebase-admin';
 import { randomBytes } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { CallableRequest, HttpsError, onCall } from 'firebase-functions/v2/https';
+import {
+  COMPARATIVE_INSTRUMENT, parseComparativeAnswers, type ComparativeAnswers,
+} from './comparativeFeedback';
 import { EXIT_INSTRUMENT, validateExitSurvey, type SurveyAnswers } from './exitSurvey';
 import {
   EXERCISES, PROTOCOL, SESSION_ORDER,
@@ -161,15 +164,17 @@ interface StudySurveys {
   comparative?: SubmittedSurvey<ComparativeFeedbackInput>;
 }
 
-interface ComparativeFeedback {
+type ComparativeFeedbackInput = ComparativeAnswers | {
+  instrument?: never;
   preferredExercise?: Intervention;
   preferredConditionByExercise?: Record<Intervention, 'baseline' | 'active' | 'same'>;
   comment?: string;
+};
+
+type ComparativeFeedback = ComparativeFeedbackInput & {
   submittedAt: string;
   skippedAt?: string;
-}
-
-type ComparativeFeedbackInput = Omit<ComparativeFeedback, 'submittedAt'>;
+};
 
 interface Session {
   data: unknown;
@@ -599,18 +604,17 @@ function stateFrom(data: admin.firestore.DocumentData | undefined): StudyState {
     }
   }
   const canonicalComparative = asRecord(canonicalSurveys['comparative']);
-  const canonicalComparativeSurvey = canonicalComparative['answers'] &&
+  let comparativeSurvey = canonicalComparative['answers'] &&
     typeof canonicalComparative['submittedAt'] === 'string'
     ? { answers: canonicalComparative['answers'] as ComparativeFeedbackInput,
       submittedAt: canonicalComparative['submittedAt'],
       ...(typeof canonicalComparative['skippedAt'] === 'string'
         ? { skippedAt: canonicalComparative['skippedAt'] } : {}) } : undefined;
   const legacyComparative = data['comparativeFeedback'] as ComparativeFeedback | undefined;
-  const comparativeSurvey = canonicalComparativeSurvey ??
-    (legacyComparative ? {
-      answers: { ...legacyComparative, submittedAt: undefined } as ComparativeFeedbackInput,
-      submittedAt: legacyComparative.submittedAt,
-    } : undefined);
+  if (!comparativeSurvey && legacyComparative) {
+    const { submittedAt, skippedAt, ...answers } = legacyComparative;
+    comparativeSurvey = { answers, submittedAt, ...(skippedAt ? { skippedAt } : {}) };
+  }
   const comparativeFeedback = comparativeSurvey
     ? { ...comparativeSurvey.answers, submittedAt: comparativeSurvey.submittedAt,
       ...(comparativeSurvey.skippedAt ? { skippedAt: comparativeSurvey.skippedAt } : {}) }
@@ -1631,6 +1635,19 @@ function parseSurvey(key: SessionKey, value: unknown): SurveyAnswers {
 
 function parseComparativeFeedback(value: unknown): ComparativeFeedbackInput {
   const raw = asRecord(value);
+  if (raw['instrument'] === COMPARATIVE_INSTRUMENT) {
+    try {
+      return parseComparativeAnswers(raw);
+    } catch (error) {
+      throw new HttpsError('invalid-argument',
+        error instanceof Error ? error.message : 'Invalid comparative feedback.');
+    }
+  }
+  // An older tab may still have the original preference form open.
+  const legacyFields = ['preferredExercise', 'preferredConditionByExercise', 'comment'];
+  if (Object.keys(raw).some(key => !legacyFields.includes(key))) {
+    throw new HttpsError('invalid-argument', 'Unknown comparative survey format.');
+  }
   const preferredExercise = raw['preferredExercise'];
   if (typeof preferredExercise !== 'string' ||
     !EXERCISES.includes(preferredExercise as Intervention)) {
@@ -1640,15 +1657,12 @@ function parseComparativeFeedback(value: unknown): ComparativeFeedbackInput {
   const preferredConditionByExercise = {} as Record<Intervention, 'baseline' | 'active' | 'same'>;
   for (const exercise of EXERCISES) {
     const choice = rawConditions[exercise];
-    if (!['baseline', 'active', 'same'].includes(String(choice))) {
+    if (choice !== 'baseline' && choice !== 'active' && choice !== 'same') {
       throw new HttpsError('invalid-argument', `Compare both ${exercise} activities.`);
     }
-    preferredConditionByExercise[exercise] = choice as 'baseline' | 'active' | 'same';
+    preferredConditionByExercise[exercise] = choice;
   }
   const comment = cleanText(raw['comment'] ?? '', 1000, 'Comparative comment');
-  if (raw['adminSkipped'] !== undefined) {
-    throw new HttpsError('invalid-argument', 'Use the admin skip control to skip feedback.');
-  }
   return {
     preferredExercise: preferredExercise as Intervention,
     preferredConditionByExercise,
@@ -2826,9 +2840,12 @@ export const studySaveComparativeFeedback = onCall({ region: REGION }, async (re
     }
     if (state.comparativeFeedback) {
       const { submittedAt: _submittedAt, ...saved } = state.comparativeFeedback;
-      if (JSON.stringify(saved) === JSON.stringify(feedback)) return state;
+      if (isDeepStrictEqual(saved, feedback)) return state;
       if (!isEditableAdminRun(request, state)) {
         throw new HttpsError('failed-precondition', 'Comparative feedback already submitted.');
+      }
+      if (saved.instrument === COMPARATIVE_INSTRUMENT && !feedback.instrument) {
+        throw new HttpsError('failed-precondition', 'Reload the study to edit comparative feedback.');
       }
     }
     const submittedAt = state.comparativeFeedback?.submittedAt ?? new Date().toISOString();
@@ -2841,7 +2858,15 @@ export const studySaveComparativeFeedback = onCall({ region: REGION }, async (re
       surveys: { ...state.surveys, comparative: canonicalSurvey } };
     const patch = {
       surveys: { comparative: canonicalSurvey },
-      comparativeFeedbackAnalysis: {
+      comparativeFeedbackAnalysis: feedback.instrument === COMPARATIVE_INSTRUMENT ? {
+        instrument: feedback.instrument,
+        gaps: feedback.gaps,
+        mechanisms: feedback.mechanisms,
+        initiative: feedback.initiative,
+        followUpChoices: feedback.followUpChoices,
+        complementarity: feedback.complementarity,
+        submittedAt,
+      } : {
         preferredExercise: feedback.preferredExercise,
         preferredConditionByExercise: feedback.preferredConditionByExercise,
         submittedAt,

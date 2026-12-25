@@ -1,8 +1,10 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
 const admin = require('firebase-admin');
-const { studyAdminSkipStep, studySaveSession, studySaveSurvey, studySaveReflectionActiveDraft,
+const { studyAdminSkipStep, studySaveComparativeFeedback, studySaveSession, studySaveSurvey, studySaveReflectionActiveDraft,
   studyUpdateBaselineReflection, studyUpdateReflectionCalendarDate } = require('../lib/studyState.js');
+const { SESSION_ORDER } = require('../lib/studyAnalysis.js');
+const { parseComparativeAnswers, COMPARATIVE_TEXT_LIMIT } = require('../lib/comparativeFeedback.js');
 
 // Exercise the callable handlers against an in-memory snapshot. No Firestore reads or writes.
 const app = admin.initializeApp({ projectId: 'demo-exit-survey' });
@@ -251,4 +253,134 @@ test('a preview admin can replace a skipped survey without changing the activity
   assert.equal(doc.surveys.postIntervention[key].skippedAt, undefined);
   assert.equal('challengeImprovement' in doc.surveys.postIntervention[key].answers, false);
   assert.deepEqual(doc.surveys.postIntervention.challenge_active, other);
+});
+
+const comparison = {
+  instrument: 'comparative-v2',
+  gaps: {
+    aspirationAction: { choice: 'challenge' },
+    actionExperience: { choice: 'multiple', exercises: ['reflection', 'philosophy'] },
+    aspirationExperience: { choice: 'none' },
+  },
+  mechanisms: {
+    discovery: ['challenge', 'philosophy'], valueClarification: ['reflection'],
+    behavioralAdjustment: ['challenge'], aspirationRefinement: ['philosophy'],
+    expectationAdjustment: ['challenge', 'reflection', 'philosophy'], acceptance: 'none',
+  },
+  initiative: { challenge: ['self', 'scheduled'], reflection: 'none',
+    philosophy: ['context', 'pattern', 'exercise'] },
+  followUpChoices: { mostHelpful: 'multiple', overlap: 'both', unmetNeeds: 'unsure' },
+  followUp: { mostHelpful: 'Private reason.', overlap: 'Private example.', unmetNeeds: 'Private gap.',
+    sequencingExample: 'Private sequence.' },
+  complementarity: { distinctAspects: 7, crossExerciseInsights: 1, personalization: 6, combinedSupport: 4 },
+};
+const oldComparison = { preferredExercise: 'reflection',
+  preferredConditionByExercise: { reflection: 'active', philosophy: 'baseline', challenge: 'same' },
+  comment: 'Private comment.' };
+const submitComparison = (auth, data) => studySaveComparativeFeedback.run({ auth, data: { data } });
+function completedSessions() {
+  const completedAt = '2026-12-01T00:00:00Z';
+  return Object.fromEntries(SESSION_ORDER.map(key => [key, { completedAt, surveySubmittedAt: completedAt }]));
+}
+
+test('comparative feedback requires every structured response and allows optional written replies', () => {
+  assert.deepEqual(parseComparativeAnswers(comparison), comparison);
+  for (const group of ['gaps', 'mechanisms', 'initiative', 'followUpChoices', 'complementarity']) {
+    for (const key of Object.keys(comparison[group])) {
+      const incomplete = structuredClone(comparison);
+      delete incomplete[group][key];
+      assert.throws(() => parseComparativeAnswers(incomplete));
+    }
+  }
+  const parse = followUp => parseComparativeAnswers({ ...comparison, followUp }).followUp;
+  assert.deepEqual(parse(undefined), {});
+  assert.deepEqual(parse({ mostHelpful: '  Yes. ', overlap: '  ' }), { mostHelpful: 'Yes.' });
+  assert.throws(() => parse({ unrecognized: 'unknown' }));
+  assert.throws(() => parse({ unmetNeeds: 'x'.repeat(COMPARATIVE_TEXT_LIMIT + 1) }));
+  assert.throws(() => parse({ sequencingExample: 123 }));
+});
+
+test('follow-up choices use the options for each question even without written replies', () => {
+  const parse = followUpChoices =>
+    parseComparativeAnswers({ ...comparison, followUpChoices, followUp: {} }).followUpChoices;
+  assert.throws(() => parse(undefined));
+  assert.throws(() => parse({ ...comparison.followUpChoices, sequencingExample: 'yes' }));
+  for (const [key, options] of Object.entries({
+    mostHelpful: ['challenge', 'reflection', 'philosophy', 'multiple', 'none'],
+    overlap: ['different', 'overlapping', 'both', 'neither', 'unsure'],
+    unmetNeeds: ['yes', 'no', 'unsure'],
+  })) {
+    for (const option of options) {
+      assert.equal(parse({ ...comparison.followUpChoices, [key]: option })[key], option);
+    }
+    for (const invalid of [null, '', 'Private text', [options[0]], key === 'overlap' ? 'yes' : 'both']) {
+      assert.throws(() => parse({ ...comparison.followUpChoices, [key]: invalid }));
+    }
+  }
+});
+
+test('comparative feedback rejects incomplete ties, conflicting choices and invalid ratings', () => {
+  function invalid(group, key, invalidAnswers) {
+    for (const answer of invalidAnswers) {
+      assert.throws(() => parseComparativeAnswers({
+        ...comparison, [group]: { ...comparison[group], [key]: answer },
+      }));
+    }
+  }
+  invalid('gaps', 'aspirationAction', [
+    { choice: 'multiple' }, { choice: 'multiple', exercises: ['challenge'] },
+    { choice: 'multiple', exercises: ['challenge', 'challenge'] },
+    { choice: 'multiple', exercises: ['none', 'challenge'] },
+    { choice: 'none', exercises: ['reflection', 'challenge'] }, { choice: 'unknown' },
+  ]);
+  invalid('mechanisms', 'discovery', [[], ['reflection', 'none'], ['unknown'], ['challenge', 'challenge']]);
+  invalid('initiative', 'reflection', [[], ['none', 'self'], ['challenge'], ['self', 'self']]);
+  invalid('complementarity', 'personalization', [0, 8, 2.5, '1', null]);
+  invalid('complementarity', 'extraField', [1]);
+});
+
+test('participants submit one comparison after all six check-ins, keeping written replies out of analysis', async t => {
+  const doc = mockRun(t);
+  const send = data => submitComparison(participant, data);
+  await assert.rejects(send(comparison), { code: 'failed-precondition' });
+  doc.sessions = completedSessions();
+  await assert.rejects(send({ ...comparison, gaps: {} }), { code: 'invalid-argument' });
+  await assert.rejects(send({ ...oldComparison, ...comparison }), { code: 'invalid-argument' });
+  const saved = await send(comparison);
+  const { submittedAt, answers } = doc.surveys.comparative;
+  assert.deepEqual(answers, comparison);
+  assert.equal(saved.completedAt, submittedAt);
+  const { followUp, ...structured } = comparison;
+  assert.deepEqual(doc.comparativeFeedbackAnalysis, { ...structured, submittedAt });
+  assert.deepEqual(doc.comparativeFeedbackAnalysis.followUpChoices, comparison.followUpChoices);
+  assert.equal('followUp' in doc.comparativeFeedbackAnalysis, false);
+  const retry = await send({ ...comparison, initiative: { ...comparison.initiative,
+    challenge: ['scheduled', 'self'] } });
+  assert.deepEqual(retry.comparativeFeedback, { ...comparison, submittedAt });
+  await assert.rejects(send({ ...comparison, followUp: {} }), { code: 'failed-precondition' });
+  await assert.rejects(send(oldComparison), { code: 'failed-precondition' });
+});
+
+test('preview admins can replace skips and edit v2 answers without retaining stale fields', async t => {
+  const doc = mockRun(t, { sessions: completedSessions() });
+  await studyAdminSkipStep.run({ auth: preview, data: { step: 'comparative' } });
+  const submittedAt = doc.surveys.comparative.skippedAt;
+  assert.ok(submittedAt);
+  await submitComparison(preview, comparison);
+  const edited = { ...comparison, followUp: {}, gaps: { ...comparison.gaps,
+    actionExperience: { choice: 'none' } } };
+  await submitComparison(preview, edited);
+  assert.deepEqual(doc.surveys.comparative, { answers: edited, submittedAt });
+  assert.deepEqual(doc.comparativeFeedback, { ...edited, submittedAt });
+  assert.deepEqual(doc.comparativeFeedbackAnalysis.gaps, edited.gaps);
+  assert.equal(doc.comparativeFeedbackAnalysis.skippedAt, undefined);
+  await assert.rejects(submitComparison(preview, oldComparison), { code: 'failed-precondition' });
+});
+
+test('older tabs can finish their original preference form without leaking comments', async t => {
+  const doc = mockRun(t, { sessions: completedSessions() });
+  await submitComparison(participant, oldComparison);
+  assert.deepEqual(doc.surveys.comparative.answers, oldComparison);
+  assert.equal(doc.comparativeFeedbackAnalysis.comment, undefined);
+  await assert.rejects(submitComparison(participant, comparison), { code: 'failed-precondition' });
 });

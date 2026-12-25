@@ -1,4 +1,5 @@
 import { reflectionEvidence, TAKEAWAY_LIMIT, type ReflectionComparison, type ReflectionFocus } from '../functions/src/reflectionEvidence';
+import { COMPARATIVE_INSTRUMENT, parseComparativeAnswers, type ComparativeAnswers } from '../functions/src/comparativeFeedback';
 import { validateExitSurvey, type SurveyAnswers } from '../functions/src/exitSurvey';
 import type { ChallengeDiscovery } from '../functions/src/challengeDiscovery';
 export type { SurveyAnswers } from '../functions/src/exitSurvey';
@@ -199,16 +200,22 @@ function randomizedDemoProtocol(): StudyProtocol {
   };
 }
 
-export interface ComparativeFeedbackInput {
-  preferredExercise: ExerciseKind;
-  preferredConditionByExercise: Record<ExerciseKind, ConditionPreference>;
-  comment?: string;
-}
+export type ComparativeInput = {
+  [K in Exclude<keyof ComparativeAnswers, 'instrument'>]: Partial<ComparativeAnswers[K]>;
+};
 
-export interface ComparativeFeedback extends Partial<ComparativeFeedbackInput> {
+// Earlier runs used a version preference for each exercise. Skips have no answers.
+type StoredComparativeAnswers = ComparativeAnswers | {
+  instrument?: never;
+  preferredExercise?: ExerciseKind;
+  preferredConditionByExercise?: Record<ExerciseKind, ConditionPreference>;
+  comment?: string;
+};
+
+export type ComparativeFeedback = StoredComparativeAnswers & {
   submittedAt: string;
   skippedAt?: string;
-}
+};
 
 export interface StudySession {
   data: unknown;
@@ -243,7 +250,7 @@ export interface StudyState {
   sessions: Partial<Record<SessionKey, StudySession>>;
   surveys?: {
     postIntervention?: Partial<Record<SessionKey, { answers: SurveyAnswers; submittedAt: string; skippedAt?: string }>>;
-    comparative?: { answers: Partial<ComparativeFeedbackInput>; submittedAt: string; skippedAt?: string };
+    comparative?: { answers: StoredComparativeAnswers; submittedAt: string; skippedAt?: string };
   };
   comparativeFeedback?: ComparativeFeedback;
   launchContext?: StoredLaunchContext;
@@ -1279,15 +1286,17 @@ export async function saveSurvey(key: SessionKey, answers: SurveyAnswers): Promi
   return cleanState(await callStudy<StudyState>('studySaveSurvey', { key, answers }));
 }
 
-export async function saveComparativeFeedback(data: ComparativeFeedbackInput): Promise<StudyState> {
+export async function saveComparativeFeedback(input: ComparativeInput): Promise<StudyState> {
+  const data = parseComparativeAnswers({ instrument: COMPARATIVE_INSTRUMENT, ...input });
   if (backendMode === 'demo') {
     const state = demoState();
-    if ((state.protocol?.sessionOrder ?? SESSION_ORDER).some((key) =>
+    const admin = (await getCurrentUser())?.isAdmin;
+    if (!admin && (state.protocol?.sessionOrder ?? SESSION_ORDER).some((key) =>
       !sessionCompleteForProgress(key, state.sessions[key]))) {
       throw new Error('Finish all activities and their check-ins before comparative feedback.');
     }
-    if (state.comparativeFeedback) return state;
-    const submittedAt = new Date().toISOString();
+    if (state.comparativeFeedback && !admin) return state;
+    const submittedAt = state.comparativeFeedback?.submittedAt ?? new Date().toISOString();
     return saveDemoState({
       ...state,
       comparativeFeedback: { ...data, submittedAt },

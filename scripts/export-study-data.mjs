@@ -17,7 +17,7 @@ const EXIT_FREQUENCIES = new Set(exitSurveys.frequencyOptions);
 const EXIT_ITEMS = EXERCISES.flatMap((exercise) => exitSurveys.exercises[exercise]
   .filter(({ type }) => type === 'frequency' || Object.hasOwn(exitSurveys.scales, type))
   .map(({ key, type }) => {
-    const name = key.replace(/[A-Z]/g, '_$&').toLowerCase();
+    const name = columnName(key);
     const column = name.startsWith(`${exercise}_`) ? `exit_${name}` : `exit_${exercise}_${name}`;
     return { exercise, key, type, column };
   }));
@@ -106,11 +106,28 @@ const EVENT_COLUMNS = [
   'latency_ms', 'elapsed_seconds',
 ];
 const LINK_COLUMNS = ['analysis_run_id', 'prolific_pid'];
+// Match the survey's canonical option order, which differs from the default
+// protocol order. Only these allowlisted keys are eligible for summary export.
+const COMPARATIVE_EXERCISES = ['challenge', 'reflection', 'philosophy'];
+const GAP_CHOICES = new Set([...COMPARATIVE_EXERCISES, 'none']);
+const PREFERRED_CONDITIONS = new Set(['baseline', 'active', 'same']);
+const COMPARATIVE_GAPS = ['aspirationAction', 'actionExperience', 'aspirationExperience'];
+const MECHANISMS = ['discovery', 'valueClarification', 'behavioralAdjustment',
+  'aspirationRefinement', 'expectationAdjustment', 'acceptance'];
+const INITIATIVE_OPTIONS = ['self', 'scheduled', 'context', 'pattern', 'exercise'];
+const FOLLOW_UP_CHOICES = {
+  mostHelpful: new Set([...COMPARATIVE_EXERCISES, 'multiple', 'none']),
+  overlap: new Set(['different', 'overlapping', 'both', 'neither', 'unsure']),
+  unmetNeeds: new Set(['yes', 'no', 'unsure']),
+};
+const COMPLEMENTARITY = ['distinctAspects', 'crossExerciseInsights', 'personalization', 'combinedSupport'];
 const FEEDBACK_COLUMNS = [
-  'analysis_run_id', 'submitted_at', 'preferred_exercise',
-  'reflection_preferred_condition', 'philosophy_preferred_condition',
-  'challenge_preferred_condition',
+  'analysis_run_id', 'submitted_at', ...Object.keys(comparativeFields({})),
 ];
+
+function columnName(key) {
+  return key.replace(/[A-Z]/g, '_$&').toLowerCase();
+}
 
 function object(value) {
   return value && typeof value === 'object' && !Array.isArray(value) ? value : {};
@@ -182,6 +199,52 @@ function surveyFields(survey, intervention) {
     const value = isExit && exercise === intervention ? survey[key] : undefined;
     fields[column] = type === 'frequency' ? allowed(value, EXIT_FREQUENCIES)
       : rating(value, exitSurveys.scales[type].max);
+  }
+  return fields;
+}
+
+// Emit only known codes in a fixed order, independent of each participant's
+// exercise order. A missing or malformed selection is distinct from "none".
+function selectionCodes(value, options, minimum = 1) {
+  if (minimum === 1 && value === 'none') return 'none';
+  if (!Array.isArray(value) || value.length < minimum || value.length > options.length) return '';
+  const selected = options.filter((option) => value.includes(option));
+  return selected.length === value.length ? selected.join('|') : '';
+}
+
+function comparativeFields(answers, summary = {}) {
+  const legacy = answers.instrument === undefined ? answers : {};
+  const fallback = answers.instrument === undefined && summary.instrument === undefined ? summary : {};
+  const preferences = object(legacy.preferredConditionByExercise);
+  const savedPreferences = object(fallback.preferredConditionByExercise);
+  const fields = { preferred_exercise: allowed(legacy.preferredExercise || fallback.preferredExercise,
+    new Set(EXERCISES)) };
+  for (const exercise of EXERCISES) {
+    fields[`${exercise}_preferred_condition`] = allowed(preferences[exercise] || savedPreferences[exercise],
+      PREFERRED_CONDITIONS);
+  }
+  const isV2 = answers.instrument === 'comparative-v2';
+  fields.comparative_instrument = isV2 ? 'comparative-v2' : Object.values(fields).some(Boolean) ? 'legacy' : '';
+  const survey = isV2 ? answers : {};
+  for (const key of COMPARATIVE_GAPS) {
+    const gap = object(object(survey.gaps)[key]);
+    const column = `gap_${columnName(key)}`;
+    const tied = gap.choice === 'multiple' ? selectionCodes(gap.exercises, COMPARATIVE_EXERCISES, 2) : '';
+    fields[`${column}_choice`] = tied ? 'multiple' : allowed(gap.choice, GAP_CHOICES);
+    fields[`${column}_exercises`] = tied;
+  }
+  for (const key of MECHANISMS) {
+    fields[`mechanism_${columnName(key)}`] = selectionCodes(object(survey.mechanisms)[key], COMPARATIVE_EXERCISES);
+  }
+  for (const exercise of EXERCISES) {
+    fields[`initiative_${exercise}`] = selectionCodes(object(survey.initiative)[exercise], INITIATIVE_OPTIONS);
+  }
+  // The similarly named followUp fields hold private written responses.
+  for (const [key, options] of Object.entries(FOLLOW_UP_CHOICES)) {
+    fields[`follow_up_${columnName(key)}`] = allowed(object(survey.followUpChoices)[key], options);
+  }
+  for (const key of COMPLEMENTARITY) {
+    fields[`complementarity_${columnName(key)}`] = rating(object(survey.complementarity)[key]);
   }
   return fields;
 }
@@ -559,8 +622,10 @@ export function projectRun(runPath, rawData, eventDocs = [], options = {}) {
   const canonicalComparative = object(object(data.surveys).comparative);
   const canonicalComparativeAnswers = object(canonicalComparative.answers ??
     canonicalComparative.feedback ?? canonicalComparative);
-  const rawFeedback = Object.keys(canonicalComparativeAnswers).length
-    ? canonicalComparativeAnswers : object(data.comparativeFeedback);
+  // A canonical response (including an explicit skip) supersedes any previous
+  // instrument. Never mix old preferences into a new comparison.
+  const rawFeedback = Object.hasOwn(canonicalComparative, 'answers') || Object.keys(canonicalComparativeAnswers).length
+    ? canonicalComparativeAnswers : object(data.comparativeFeedback ?? feedback);
   const comparativeSubmittedAt = canonicalComparative.submittedAt ||
     rawFeedback.submittedAt || feedback.submittedAt;
   const adminSkipped = object(data.onboarding).adminSkipped === true ||
@@ -641,19 +706,11 @@ export function projectRun(runPath, rawData, eventDocs = [], options = {}) {
       [`action_edited_${index + 1}`, actions.edited[id]],
     ])),
   };
-  const choices = object(rawFeedback.preferredConditionByExercise);
-  const fallbackChoices = object(feedback.preferredConditionByExercise);
   const comparative = comparativeSubmittedAt ? {
     analysis_run_id: id,
     submitted_at: iso(comparativeSubmittedAt),
-    preferred_exercise: allowed(rawFeedback.preferredExercise || feedback.preferredExercise,
-      new Set(EXERCISES)),
-    reflection_preferred_condition: allowed(choices.reflection || fallbackChoices.reflection,
-      new Set(['baseline', 'active', 'same'])),
-    philosophy_preferred_condition: allowed(choices.philosophy || fallbackChoices.philosophy,
-      new Set(['baseline', 'active', 'same'])),
-    challenge_preferred_condition: allowed(choices.challenge || fallbackChoices.challenge,
-      new Set(['baseline', 'active', 'same'])),
+    ...comparativeFields(rawFeedback, canonicalComparative.skippedAt || rawFeedback.skippedAt ||
+      !Object.keys(rawFeedback).length ? {} : feedback),
   } : undefined;
   const responseCalendarByDate = Object.keys(object(object(data.onboarding).calendarByDate)).length
     ? object(object(data.onboarding).calendarByDate) : data.calendarByDate ?? {};

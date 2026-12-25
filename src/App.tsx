@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import './App.css';
 import { ExitSurvey } from './ExitSurvey';
+import { ComparativeFeedbackScreen, createComparativeDraft } from './ComparativeFeedback';
+import { COMPARATIVE_INSTRUMENT } from '../functions/src/comparativeFeedback';
 import { AuthGate, type AuthMode } from './AuthGate';
 import { COUNTRY_OPTIONS } from './countries';
 import { CurrentSelfWriteScreen, CurrentSelfDomainsScreen, QuadrantGapScreen, orderedByImportance, rankedDomains, type CurrentSelfDraft, type QuadrantGapDraft } from './OnboardingGap';
@@ -48,8 +50,6 @@ import {
   type LegacyBaselineReflectionData,
   type CalendarEvent,
   type ChatMessage,
-  type ComparativeFeedbackInput,
-  type ConditionPreference,
   type Demographics,
   type Domain,
   type DomainSummaries,
@@ -86,12 +86,6 @@ const SESSION_LABELS: Record<SessionKey, string> = {
   challenge_baseline: 'Choose a small step',
   challenge_active: 'Five-minute challenge',
 };
-const EXERCISE_LABELS: Record<ExerciseKind, string> = {
-  reflection: 'Reflection',
-  philosophy: 'Philosophical conversation',
-  challenge: 'Five-minute action',
-};
-
 function exerciseForSession(key: SessionKey): ExerciseKind {
   return key.split('_')[0] as ExerciseKind;
 }
@@ -112,11 +106,6 @@ function sessionVersion(key: SessionKey, order: readonly SessionKey[]): { exerci
 function sessionVersionLabel(key: SessionKey, order: readonly SessionKey[]): string {
   const { exerciseNumber, versionNumber } = sessionVersion(key, order);
   return `Eudaimonic Exercise ${exerciseNumber} · Version ${versionNumber} of 2`;
-}
-
-function comparisonOptionLabel(exercise: ExerciseKind, condition: 'baseline' | 'active', order: readonly SessionKey[]): string {
-  const key = `${exercise}_${condition}` as SessionKey;
-  return `Version ${sessionVersion(key, order).versionNumber}: ${SESSION_LABELS[key]}`;
 }
 
 type OnboardingStage = 'intro' | 'imagery' | 'essay' | 'domains' | 'current_self' | 'current_self_domains' | 'quadrant_gap';
@@ -146,20 +135,6 @@ type OnboardingDraft = {
   quadrantGap: QuadrantGapDraft;
 };
 type DraftRecord = Record<string, Record<string, unknown>>;
-type ComparativeDraft = {
-  preferredExercise: ExerciseKind | '';
-  preferredConditionByExercise: Record<ExerciseKind, ConditionPreference | ''>;
-  comment: string;
-};
-
-function emptyComparativeDraft(): ComparativeDraft {
-  return {
-    preferredExercise: '',
-    preferredConditionByExercise: { reflection: '', philosophy: '', challenge: '' },
-    comment: '',
-  };
-}
-
 function emptyDomains(): DomainSummaries {
   return Object.fromEntries(DOMAINS.map((domain) => [domain, ''])) as DomainSummaries;
 }
@@ -628,61 +603,6 @@ function BpsAudioRecorder({ onTranscript, onBusyChange }: {
   </div>;
 }
 
-function ComparativeFeedbackScreen({ order, sessionOrder, draft, busy, onChange, onSubmit }: {
-  order: ExerciseKind[];
-  sessionOrder: readonly SessionKey[];
-  draft: ComparativeDraft;
-  busy: boolean;
-  onChange: (next: ComparativeDraft) => void;
-  onSubmit: (data: ComparativeFeedbackInput) => void;
-}) {
-  const reflection = draft.preferredConditionByExercise.reflection;
-  const philosophy = draft.preferredConditionByExercise.philosophy;
-  const challenge = draft.preferredConditionByExercise.challenge;
-  const ready = !!draft.preferredExercise && !!reflection && !!philosophy && !!challenge;
-  const submit = () => {
-    if (!draft.preferredExercise || !reflection || !philosophy || !challenge) return;
-    onSubmit({
-      preferredExercise: draft.preferredExercise,
-      preferredConditionByExercise: { reflection, philosophy, challenge },
-      ...(draft.comment.trim() ? { comment: draft.comment.trim() } : {}),
-    });
-  };
-  return <>
-    <p className="eyebrow">Final check-in</p>
-    <h1>Looking back across your experiences</h1>
-    <p className="lead">For each pair, choose the version that felt more helpful to you.</p>
-    {order.map((exercise, index) => <fieldset className="comparison-group" key={exercise}>
-      <legend><span className="comparison-number">{index + 1}</span>{EXERCISE_LABELS[exercise]}</legend>
-      <p>Which version was more helpful?</p>
-      <div className="comparison-options">
-        {sessionsForExercise(exercise, sessionOrder).map((key) => {
-          const preference = key.endsWith('_baseline') ? 'baseline' : 'active';
-          return <label key={key}>
-            <input type="radio" name={`compare-${exercise}`} value={preference} checked={draft.preferredConditionByExercise[exercise] === preference} onChange={() => onChange({ ...draft, preferredConditionByExercise: { ...draft.preferredConditionByExercise, [exercise]: preference } })} />
-            <span>{comparisonOptionLabel(exercise, preference, sessionOrder)}</span>
-          </label>;
-        })}
-        <label><input type="radio" name={`compare-${exercise}`} value="same" checked={draft.preferredConditionByExercise[exercise] === 'same'} onChange={() => onChange({ ...draft, preferredConditionByExercise: { ...draft.preferredConditionByExercise, [exercise]: 'same' } })} /><span>About the same</span></label>
-      </div>
-    </fieldset>)}
-    <fieldset className="comparison-group">
-      <legend>Which exercise would you choose to do again?</legend>
-      <div className="comparison-options">
-        {order.map((exercise) => <label key={exercise}>
-          <input type="radio" name="preferred-exercise" value={exercise} checked={draft.preferredExercise === exercise} onChange={() => onChange({ ...draft, preferredExercise: exercise })} />
-          <span>{EXERCISE_LABELS[exercise]}</span>
-        </label>)}
-      </div>
-    </fieldset>
-    <label className="field comparison-comment">
-      <span className="field-label">What influenced your choices? <span className="muted small">Optional</span></span>
-      <textarea className="textarea" maxLength={1000} value={draft.comment} onChange={(event) => onChange({ ...draft, comment: event.target.value })} placeholder="Tell us what stood out to you." />
-    </label>
-    <div className="actions"><button type="button" className="btn" disabled={!ready || busy} onClick={submit}>{busy ? 'Saving…' : 'Submit final feedback'}</button></div>
-  </>;
-}
-
 function SessionContent({
   sessionKey, state, draft, update, busy, editingBaseline, editingCalendar, calendarControls,
   reflectionRecovery, onConfirmReflection, onGenerateChallenge, onComplete,
@@ -856,7 +776,7 @@ export default function App() {
   const [resetConfirmKey, setResetConfirmKey] = useState<SessionKey | null>(null);
   const [resetNonce, setResetNonce] = useState(0);
   const resetEpochRef = useRef(0);
-  const [comparativeDraft, setComparativeDraft] = useStoredState<ComparativeDraft>('eudia-study-comparative-draft', emptyComparativeDraft());
+  const [comparativeDraft, setComparativeDraft] = useStoredState('eudia-study-comparative-draft-v2', createComparativeDraft());
   const [now, setNow] = useState(Date.now());
   const [eventTitle, setEventTitle] = useState('');
   const eventTitleRef = useRef<HTMLInputElement>(null);
@@ -897,7 +817,7 @@ export default function App() {
       setEventEditorOpen(false);
       setSessionDrafts({});
       setSurveyDrafts({});
-      setComparativeDraft(emptyComparativeDraft());
+      setComparativeDraft(createComparativeDraft());
     }
     localStorage.setItem('eudia-study-draft-owner', uid);
   };
@@ -1721,7 +1641,7 @@ export default function App() {
         delete next[key];
         return next;
       });
-      setComparativeDraft(emptyComparativeDraft());
+      setComparativeDraft(createComparativeDraft());
       resetEpochRef.current += 1;
       setResetNonce(resetEpochRef.current);
       setResetConfirmKey(null);
@@ -1773,16 +1693,8 @@ export default function App() {
       return;
     }
     if (target.kind === 'comparative') {
-      const saved = study.comparativeFeedback ?? study.surveys?.comparative?.answers;
-      if (saved) setComparativeDraft({
-        preferredExercise: saved.preferredExercise ?? '',
-        preferredConditionByExercise: {
-          reflection: saved.preferredConditionByExercise?.reflection ?? '',
-          philosophy: saved.preferredConditionByExercise?.philosophy ?? '',
-          challenge: saved.preferredConditionByExercise?.challenge ?? '',
-        },
-        comment: saved.comment ?? '',
-      });
+      const saved = study.surveys?.comparative?.answers ?? study.comparativeFeedback;
+      if (saved) setComparativeDraft(createComparativeDraft(saved.instrument === COMPARATIVE_INSTRUMENT ? saved : undefined));
     }
     if (target.kind === 'onboarding') {
       const saved = study.onboarding;
@@ -2058,7 +1970,7 @@ export default function App() {
     <li className={step.kind === 'complete' ? 'done' : step.kind === 'comparative' ? 'current' : ''}>
       <span className="side-dot">{step.kind === 'complete' ? '✓' : '5'}</span>
       <span className="side-item-copy"><strong>Comparative feedback</strong><span className="path-chips">
-        {pathButton('Compare versions', 'Comparative feedback', { kind: 'comparative' })}
+        {pathButton('Compare exercises', 'Comparative feedback', { kind: 'comparative' })}
       </span></span>
     </li>
   </ul>;
@@ -2138,7 +2050,13 @@ export default function App() {
                 } : undefined}
                 onChange={answers => setSurveyDrafts(previous => ({ ...previous, [step.key]: answers }))}
                 onSubmit={answers => handleSurvey(step.key, answers)} />}
-              {step.kind === 'comparative' && <ComparativeFeedbackScreen order={exerciseOrder} sessionOrder={sessionOrder} draft={comparativeDraft} busy={busy} onChange={setComparativeDraft} onSubmit={(data) => void commit(() => saveComparativeFeedback(data), () => trackSafe('comparative_feedback_submitted'))} />}
+              {step.kind === 'comparative' && <ComparativeFeedbackScreen order={exerciseOrder} draft={comparativeDraft}
+                busy={busy} onChange={setComparativeDraft} editing={testSessionEdit}
+                replacingLegacy={authUser.isAdmin && !!study.comparativeFeedback && !study.comparativeFeedback.instrument && !study.comparativeFeedback.skippedAt}
+                onSubmit={data => void commit(() => saveComparativeFeedback(data), () => {
+                  setComparativeDraft(createComparativeDraft());
+                  trackSafe('comparative_feedback_submitted');
+                })} />}
               {step.kind === 'complete' && <><div className="complete-mark"><IconCheck /></div><p className="eyebrow">Journey complete</p><h1>Thank you for exploring with Eudia.</h1><p className="lead">You completed all six experiences and the study feedback. Your responses have been saved.</p>{launchError ? <div className="panel tint"><p className="body-copy">Completion return is blocked because this link is invalid. Reopen the study from Prolific or contact the study team.</p></div> : prolificParticipant ? completionUrl ? <a className="btn completion-link" href={completionUrl} onClick={(event) => void handleCompletionClick(event)} aria-disabled={redirecting}>{redirecting ? 'Returning to Prolific…' : 'Return to Prolific'}</a> : <div className="panel tint"><p className="body-copy">Prolific completion link is not configured yet. Keep this page open and contact the study team for completion instructions.</p></div> : <div className="panel tint"><p className="body-copy">Preview complete. This run is not linked to a Prolific submission.</p></div>}</>}
               </fieldset>
             </div>

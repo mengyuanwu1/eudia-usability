@@ -641,6 +641,129 @@ test('dated calendar admin marker excludes run and private event text stays out'
   assert.equal(JSON.stringify(included).includes('PRIVATE SYNTHETIC'), false);
 });
 
+test('comparative-v2 exports all structured answers by stable exercise ID and protects follow-up text', () => {
+  const submittedAt = '2026-11-28T13:00:00Z';
+  const answers = {
+    instrument: 'comparative-v2',
+    gaps: {
+      aspirationAction: { choice: 'challenge' },
+      actionExperience: { choice: 'multiple', exercises: ['philosophy', 'reflection'] },
+      aspirationExperience: { choice: 'none' },
+    },
+    mechanisms: {
+      discovery: ['philosophy', 'reflection', 'challenge'],
+      valueClarification: 'none',
+      behavioralAdjustment: ['challenge', 'reflection'],
+      aspirationRefinement: ['philosophy'],
+      expectationAdjustment: ['reflection'],
+      acceptance: ['challenge'],
+    },
+    initiative: {
+      reflection: ['scheduled', 'self'], challenge: 'none',
+      philosophy: ['exercise', 'pattern', 'context'],
+    },
+    followUpChoices: { mostHelpful: 'multiple', overlap: 'both', unmetNeeds: 'unsure' },
+    followUp: {
+      mostHelpful: 'PRIVATE HELP', overlap: 'PRIVATE OVERLAP',
+      unmetNeeds: 'PRIVATE NEEDS', sequencingExample: 'PRIVATE SEQUENCE',
+    },
+    complementarity: { distinctAspects: 7, crossExerciseInsights: 1, personalization: 5, combinedSupport: 2 },
+  };
+  const run = {
+    ...paid, schemaVersion: 5,
+    protocol: { exerciseOrder: ['philosophy', 'reflection', 'challenge'] },
+    surveys: { comparative: { answers, submittedAt } },
+    comparativeFeedbackAnalysis: { preferredExercise: 'reflection',
+      preferredConditionByExercise: { challenge: 'active' }, submittedAt },
+  };
+  const result = projectRun(runPath, run);
+  assert.equal(result.run.comparative_feedback_submitted, true);
+  assert.deepEqual(result.comparative, {
+    analysis_run_id: paid.analysisRunId, submitted_at: '2026-11-28T13:00:00.000Z',
+    preferred_exercise: '', reflection_preferred_condition: '', philosophy_preferred_condition: '',
+    challenge_preferred_condition: '', comparative_instrument: 'comparative-v2',
+    gap_aspiration_action_choice: 'challenge', gap_aspiration_action_exercises: '',
+    gap_action_experience_choice: 'multiple', gap_action_experience_exercises: 'reflection|philosophy',
+    gap_aspiration_experience_choice: 'none', gap_aspiration_experience_exercises: '',
+    mechanism_discovery: 'challenge|reflection|philosophy', mechanism_value_clarification: 'none',
+    mechanism_behavioral_adjustment: 'challenge|reflection', mechanism_aspiration_refinement: 'philosophy',
+    mechanism_expectation_adjustment: 'reflection', mechanism_acceptance: 'challenge',
+    initiative_reflection: 'self|scheduled', initiative_philosophy: 'context|pattern|exercise',
+    initiative_challenge: 'none', follow_up_most_helpful: 'multiple',
+    follow_up_overlap: 'both', follow_up_unmet_needs: 'unsure', complementarity_distinct_aspects: 7,
+    complementarity_cross_exercise_insights: 1, complementarity_personalization: 5,
+    complementarity_combined_support: 2,
+  });
+  assert.equal(JSON.stringify(result).includes('PRIVATE'), false);
+  const full = projectRun(runPath, run, [], { includeResponses: true });
+  assert.deepEqual(full.comparative, result.comparative);
+  assert.deepEqual(full.responses.surveys.comparative.answers.followUp, answers.followUp);
+  const summary = { ...answers, submittedAt };
+  delete summary.followUp;
+  assert.deepEqual(projectRun(runPath, { ...paid, comparativeFeedbackAnalysis: summary }).comparative,
+    result.comparative);
+});
+
+test('comparative follow-up codes are allowlisted per question and never inferred from written answers', () => {
+  const answers = { instrument: 'comparative-v2',
+    followUp: { mostHelpful: 'challenge', overlap: 'both', unmetNeeds: 'yes', sequencingExample: 'PRIVATE' } };
+  const run = { ...paid, surveys: { comparative: { answers, submittedAt: paid.completedAt } } };
+  function exportedChoices() {
+    const { comparative } = projectRun(runPath, run);
+    assert.equal(JSON.stringify(comparative).includes('PRIVATE'), false);
+    return [comparative.follow_up_most_helpful, comparative.follow_up_overlap, comparative.follow_up_unmet_needs];
+  }
+  assert.deepEqual(exportedChoices(), ['', '', '']);
+  answers.followUpChoices = { mostHelpful: '=PRIVATE()', overlap: 'challenge', unmetNeeds: ['yes'] };
+  assert.deepEqual(exportedChoices(), ['', '', '']);
+  for (const [mostHelpful, overlap, unmetNeeds] of [
+    ['challenge', 'different', 'yes'], ['reflection', 'overlapping', 'no'],
+    ['philosophy', 'both', 'unsure'], ['multiple', 'neither', 'no'], ['none', 'unsure', 'yes'],
+  ]) {
+    answers.followUpChoices = { mostHelpful, overlap, unmetNeeds };
+    assert.deepEqual(exportedChoices(), [mostHelpful, overlap, unmetNeeds]);
+  }
+});
+
+test('comparative export rejects invalid ties, unsafe codes and out-of-scale ratings', () => {
+  const answers = {
+    instrument: 'comparative-v2',
+    gaps: {
+      aspirationAction: { choice: 'multiple', exercises: ['challenge'] },
+      actionExperience: { choice: 'multiple', exercises: ['reflection', 'reflection'] },
+      aspirationExperience: { choice: 'multiple', exercises: ['philosophy', 'challenge', 'reflection'] },
+    },
+    mechanisms: { discovery: ['reflection', '=PRIVATE()'], acceptance: ['none'], extra: 'PRIVATE' },
+    initiative: { challenge: ['self', 'self'], philosophy: 'PRIVATE', reflection: [] },
+    complementarity: { distinctAspects: 8, crossExerciseInsights: '7', personalization: 0, combinedSupport: 1.5 },
+  };
+  const run = { ...paid, surveys: { comparative: { answers, submittedAt: paid.completedAt } } };
+  const { comparative } = projectRun(runPath, run);
+  assert.equal(comparative.gap_aspiration_experience_choice, 'multiple');
+  assert.equal(comparative.gap_aspiration_experience_exercises, 'challenge|reflection|philosophy');
+  for (const [key, value] of Object.entries(comparative)) {
+    if (/^(gap_aspiration_action|gap_action_experience|mechanism_|initiative_|complementarity_)/.test(key)) {
+      assert.equal(value, '', key);
+    }
+  }
+  answers.instrument = 'PRIVATE';
+  const unknown = projectRun(runPath, run);
+  assert.equal(unknown.comparative.comparative_instrument, '');
+  assert.equal(unknown.comparative.gap_aspiration_experience_exercises, '');
+  assert.equal(JSON.stringify(unknown).includes('PRIVATE'), false);
+});
+
+test('an explicitly skipped comparison cannot surface older comparative feedback', () => {
+  const run = { ...paid, surveys: { comparative: {
+    answers: {}, submittedAt: paid.completedAt, skippedAt: paid.completedAt,
+  } }, comparativeFeedback: { preferredExercise: 'philosophy', submittedAt: paid.startedAt },
+  comparativeFeedbackAnalysis: { preferredExercise: 'reflection' } };
+  const { comparative } = projectRun(runPath, run);
+  assert.equal(comparative.comparative_instrument, '');
+  assert.equal(comparative.preferred_exercise, '');
+  assert.equal(comparative.gap_aspiration_action_choice, '');
+});
+
 test('one saved exercise order drives exported sessions and nested comparative ratings', () => {
   const exerciseOrder = ['challenge', 'reflection', 'philosophy'];
   const sessionOrder = exerciseOrder.flatMap((exercise) =>
@@ -716,6 +839,9 @@ test('one saved exercise order drives exported sessions and nested comparative r
   assert.equal(result.run.gap_edited_growth_well_being, false);
   assert.equal(result.comparative.preferred_exercise, 'challenge');
   assert.equal(result.comparative.challenge_preferred_condition, 'active');
+  assert.equal(result.comparative.comparative_instrument, 'legacy');
+  assert.equal(result.comparative.gap_aspiration_action_choice, '');
+  assert.equal(result.comparative.initiative_challenge, '');
   assert.equal(JSON.stringify(result).includes('PRIVATE'), false);
   const sensitive = projectRun(runPath, assigned, events, { includeResponses: true });
   assert.equal(sensitive.responses.onboarding.quadrantGap.insights['Work & Learning'].gap,
