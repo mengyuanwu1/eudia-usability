@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type CSSProperties, type PointerEvent } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode, type RefObject } from 'react';
 import type { CalendarEvent } from './studyApi';
 import './CalendarDayGrid.css';
 
@@ -76,6 +76,79 @@ function placeEvents(timed: TimedEvent[], windowStart: number, windowEnd: number
   });
 }
 
+type EventEditor = {
+  eventId: string | null;
+  title: string;
+  onCancel: () => void;
+  form: ReactNode;
+};
+
+function EventPopover({ editor, gridRef }: { editor: EventEditor; gridRef: RefObject<HTMLDivElement | null> }) {
+  const dialogRef = useRef<HTMLDialogElement>(null);
+  useLayoutEffect(() => {
+    const dialog = dialogRef.current!;
+    const grid = gridRef.current!;
+    const anchor = grid.querySelector<HTMLElement>('.calendar-event-block.is-editing');
+    const viewport = window.visualViewport;
+    const position = () => {
+      const edge = 12;
+      const left = (viewport?.offsetLeft ?? 0) + edge;
+      const top = (viewport?.offsetTop ?? 0) + edge;
+      const right = left + (viewport?.width ?? document.documentElement.clientWidth) - 2 * edge;
+      const bottom = top + (viewport?.height ?? window.innerHeight) - 2 * edge;
+      dialog.style.maxHeight = `${bottom - top}px`;
+      dialog.style.maxWidth = `${right - left}px`;
+      anchor?.style.removeProperty('max-width');
+      const { width, height } = dialog.getBoundingClientRect();
+      const bounds = grid.getBoundingClientRect();
+      const block = anchor?.getBoundingClientRect() ?? bounds;
+      const start = Math.min(bounds.bottom, Math.max(bounds.top, block.top));
+      const end = Math.max(bounds.top, Math.min(bounds.bottom, block.bottom));
+      let x = block.right + edge;
+      let y = start - edge;
+      if (x + width > right) {
+        if (block.left - edge - width >= left) {
+          x = block.left - edge - width;
+        } else if (right - width - block.left >= 150) {
+          // Reserve room alongside the active block when the sidebar is hidden.
+          x = right - width;
+          if (anchor) anchor.style.maxWidth = `${x - edge - block.left}px`;
+        } else {
+          x = (left + right - width) / 2;
+          y = end + edge + height <= bottom ? end + edge : start - edge - height;
+          if (y < top && end < (top + bottom) / 2) y = bottom - height;
+        }
+      }
+      dialog.style.left = `${x}px`;
+      dialog.style.top = `${Math.max(top, Math.min(y, bottom - height))}px`;
+    };
+    // The top layer keeps the editor outside the scrollable grid's clipping region.
+    dialog.showModal();
+    position();
+    const observer = new ResizeObserver(position);
+    observer.observe(dialog);
+    observer.observe(grid);
+    window.addEventListener('resize', position);
+    window.addEventListener('scroll', position, true);
+    viewport?.addEventListener('resize', position);
+    viewport?.addEventListener('scroll', position);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener('resize', position);
+      window.removeEventListener('scroll', position, true);
+      viewport?.removeEventListener('resize', position);
+      viewport?.removeEventListener('scroll', position);
+      anchor?.style.removeProperty('max-width');
+      dialog.close();
+    };
+  }, [gridRef]);
+  return <dialog className="calendar-event-editor" id="event-editor" ref={dialogRef}
+    aria-labelledby="event-editor-heading" onCancel={editor.onCancel}>
+    {editor.form}
+    <button type="button" className="event-editor-close" aria-label="Close event editor" onClick={editor.onCancel}>×</button>
+  </dialog>;
+}
+
 type CalendarGridProps = {
   dateKey: string;
   events: CalendarEvent[];
@@ -85,6 +158,7 @@ type CalendarGridProps = {
   bedTime?: string;
   onSelectRange: (start: string, end: string, startDayOffset: number, endDayOffset: number) => void;
   onEdit: (event: CalendarEvent) => void;
+  editor?: EventEditor;
   onSelectEvent?: never;
   selectedEventIds?: never;
   dateLabel?: never;
@@ -92,6 +166,7 @@ type CalendarGridProps = {
   dateLabel: string;
   selectedEventIds: ReadonlySet<string>;
   onSelectEvent: (event: CalendarEvent) => void;
+  editor?: never;
   onSelectRange?: never;
   onEdit?: never;
   wakeTime?: never;
@@ -99,10 +174,12 @@ type CalendarGridProps = {
 });
 
 export function CalendarDayGrid({ dateKey, events, wakeTime, bedTime, disabled, dateLabel,
-  onSelectRange, onEdit, onSelectEvent, selectedEventIds }: CalendarGridProps) {
+  onSelectRange, onEdit, onSelectEvent, selectedEventIds, editor }: CalendarGridProps) {
   const picking = !!onSelectEvent;
   const slotHeight = picking ? PICK_SLOT_HEIGHT : EDIT_SLOT_HEIGHT;
   const scrollRef = useRef<HTMLDivElement>(null);
+  const canvasRef = useRef<HTMLDivElement>(null);
+  const [draftSlots, setDraftSlots] = useState<{ first: number; last: number } | null>(null);
   const selectionRef = useRef<{ pointerId: number; start: number; end: number } | null>(null);
   const [selection, setSelection] = useState<{ start: number; end: number } | null>(null);
   const [keyboardSlot, setKeyboardSlot] = useState(4);
@@ -154,6 +231,8 @@ export function CalendarDayGrid({ dateKey, events, wakeTime, bedTime, disabled, 
     const last = Math.max(start, end);
     const startMinute = windowStart + first * SLOT_MINUTES;
     const endMinute = windowStart + (last + 1) * SLOT_MINUTES;
+    setDraftSlots({ first, last });
+    canvasRef.current?.focus({ preventScroll: true });
     onSelectRange?.(timeFromMinutes(startMinute), timeFromMinutes(endMinute),
       Math.floor(startMinute / MINUTES_PER_DAY), Math.floor(endMinute / MINUTES_PER_DAY));
   };
@@ -199,9 +278,13 @@ export function CalendarDayGrid({ dateKey, events, wakeTime, bedTime, disabled, 
           {minute < 0 && <small>previous day</small>}{minute >= MINUTES_PER_DAY && <small>next day</small>}
         </span>)}
       </div>
-      <div className="calendar-day-canvas" style={{ height: canvasHeight, '--calendar-slot': `${slotHeight}px` } as CSSProperties} role="group" tabIndex={disabled || picking ? -1 : 0}
+      <div ref={canvasRef} className="calendar-day-canvas" style={{ height: canvasHeight, '--calendar-slot': `${slotHeight}px` } as CSSProperties} role="group" tabIndex={disabled || picking ? -1 : 0}
         aria-label={picking ? `Day schedule from ${labelForMinutes(windowStart)} to ${labelForMinutes(windowEnd)}.` : `Day schedule from ${labelForMinutes(windowStart)} to ${labelForMinutes(windowEnd)}. Drag to add an event. Use up and down arrow keys to choose a time, then press Enter. Selected time ${labelForMinutes(windowStart + keyboardSlot * SLOT_MINUTES)}.`}
         onPointerDown={pointerDown} onPointerMove={pointerMove} onPointerUp={pointerUp}
+        onTouchEnd={(event) => {
+          // A tap already opened the form on pointerup. Don't click a control under the finger.
+          if (!disabled && !picking && event.target === event.currentTarget) event.preventDefault();
+        }}
         onPointerCancel={() => { selectionRef.current = null; setSelection(null); }}
         onKeyDown={(event) => {
           if (disabled || picking || event.target !== event.currentTarget) return;
@@ -223,17 +306,25 @@ export function CalendarDayGrid({ dateKey, events, wakeTime, bedTime, disabled, 
           top: `${Math.min(selection.start, selection.end) * slotHeight}px`,
           height: `${(Math.abs(selection.start - selection.end) + 1) * slotHeight}px`,
         }} aria-hidden="true" />}
+        {editor && !editor.eventId && draftSlots && <div
+          className={`calendar-event-block is-editing is-draft${draftSlots.first === draftSlots.last ? ' is-short' : ''}`}
+          style={{ top: draftSlots.first * slotHeight, height: (draftSlots.last - draftSlots.first + 1) * slotHeight }}
+          aria-hidden="true">
+          <strong>{editor.title.trim() || 'New event'}</strong>
+          {draftSlots.first !== draftSlots.last && <span>{clockLabel(windowStart + draftSlots.first * SLOT_MINUTES)}–{clockLabel(windowStart + (draftSlots.last + 1) * SLOT_MINUTES)}</span>}
+        </div>}
         {placements.map(({ event, top, height, left, width }) => {
           const fixed = event.id === `system-wake:${dateKey}` || event.id === `system-sleep:${dateKey}`;
+          const editing = editor?.eventId === event.id;
           const selected = selectedEventIds?.has(event.id);
           const short = height < slotHeight * 2;
           const startLabel = labelForMinutes(eventMinutes(event.start, dateKey));
           const endLabel = labelForMinutes(eventMinutes(event.end, dateKey));
           const style = { top: `${top}px`, height: `${height}px`, left: `calc(${left}% + 3px)`,
             width: `calc(${width}% - 6px)` } as CSSProperties;
-          const contents = <><strong>{event.title}</strong>{!short && <span>{clockLabel(eventMinutes(event.start, dateKey))}–{clockLabel(eventMinutes(event.end, dateKey))}</span>}</>;
+          const contents = <><strong>{editing ? editor.title.trim() || event.title : event.title}</strong>{!short && <span>{clockLabel(eventMinutes(event.start, dateKey))}–{clockLabel(eventMinutes(event.end, dateKey))}</span>}</>;
           const label = `${event.title}, ${startLabel} to ${endLabel}`;
-          const classes = `calendar-event-block${fixed ? ' is-fixed' : ''}${short ? ' is-short' : ''}`;
+          const classes = `calendar-event-block${fixed ? ' is-fixed' : ''}${short ? ' is-short' : ''}${editing ? ' is-editing' : ''}`;
           if (fixed && !picking) return <div key={event.id} className={classes} role="note"
             onPointerDown={input => input.stopPropagation()} style={style}
             title={label} aria-label={label}>{contents}</div>;
@@ -252,5 +343,6 @@ export function CalendarDayGrid({ dateKey, events, wakeTime, bedTime, disabled, 
         })}
       </div>
     </div>
+    {editor && <EventPopover editor={editor} gridRef={scrollRef} />}
   </section>;
 }

@@ -34,6 +34,47 @@
 .is-picking .calendar-event-block[aria-pressed="true"] .calendar-pick-mark { border-color: #087972; background: #087972; }
 .calendar-event-block strong { font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .calendar-event-block span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.calendar-event-block.is-editing { z-index: 5; background: #c9efeb; border-color: #168d88; box-shadow: 0 0 0 2px #168d8833; }
+.calendar-event-block.is-draft { left: 3px; right: 3px; pointer-events: none; }
+.calendar-event-editor {
+  position: fixed;
+  inset: 12px auto auto 12px;
+  width: 334px;
+  margin: 0;
+  padding: 18px;
+  border: 1px solid #badcda;
+  border-radius: 16px;
+  background: #fff;
+  box-shadow: 0 12px 40px #103e4330, 0 2px 6px #103e4312;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.calendar-event-editor::backdrop { background: #0a3e450a; }
+.calendar-event-editor form { display: grid; gap: 13px; }
+.calendar-event-editor header { padding-right: 36px; }
+.calendar-event-editor h3 { margin: 0; }
+.calendar-event-editor header p { margin: 3px 0 0; font-size: 13px; color: #58787b; }
+.event-editor-close { position: absolute; top: 10px; right: 10px; width: 36px; height: 36px; border: 0; border-radius: 50%; background: transparent; color: #42686a; font-size: 23px; line-height: 1; }
+.event-editor-close:hover { background: #eef8f8; }
+.calendar-event-editor .field { min-width: 0; margin: 0; }
+.calendar-event-editor .field-label { margin-bottom: 5px; font-size: 13px; }
+.calendar-event-editor .text-input { min-width: 0; padding: 9px 10px; font-size: 14px; border-radius: 8px; }
+.calendar-event-editor .two-cols { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.calendar-event-editor .field-hint, .calendar-event-editor .field-error { margin: 4px 0 0; }
+.event-editor-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 4px; }
+.event-editor-actions .btn { padding-inline: 10px; }
+.event-editor-actions .event-editor-remove { margin-right: auto; padding-inline: 2px; color: #9b4141; }
+@media (max-width: 620px), (pointer: coarse) {
+  .calendar-event-editor { width: 360px; padding: 16px; }
+  .calendar-event-editor .text-input { font-size: 16px; padding-inline: 8px; }
+  .event-editor-actions .btn { min-height: 44px; }
+}
+@media (max-height: 620px) {
+  .calendar-event-editor { padding-block: 12px; }
+  .calendar-event-editor form { gap: 7px; }
+  .calendar-event-editor .text-input { padding-block: 6px; }
+  .calendar-event-editor .field-label { margin-bottom: 3px; }
+}
 @media (max-width: 620px) {
   .calendar-grid-heading, .calendar-grid-section.is-picking .calendar-grid-heading { gap: 6px; padding: 10px; }
   .is-picking .calendar-grid-scroll { max-height: clamp(218px, 42dvh, 450px); }

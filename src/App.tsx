@@ -779,7 +779,6 @@ export default function App() {
   const [comparativeDraft, setComparativeDraft] = useStoredState('eudia-study-comparative-draft-v2', createComparativeDraft());
   const [now, setNow] = useState(Date.now());
   const [eventTitle, setEventTitle] = useState('');
-  const eventTitleRef = useRef<HTMLInputElement>(null);
   const [eventStart, setEventStart] = useState('09:00');
   const [eventEnd, setEventEnd] = useState('10:00');
   const [eventStartDayOffset, setEventStartDayOffset] = useState(0);
@@ -1496,6 +1495,14 @@ export default function App() {
     }
   };
 
+  const closeEventEditor = () => {
+    setEventTitle('');
+    setEventNotes('');
+    setEventError('');
+    setEditingEventId(null);
+    setEventEditorOpen(false);
+  };
+
   const addEvent = () => {
     const title = eventTitle.trim();
     const start = calendarLocalDateTime(calendarDay, eventStart, eventStartDayOffset);
@@ -1526,7 +1533,7 @@ export default function App() {
       title, start: start.toISOString(), end: end.toISOString(), notes: eventNotes.trim(), dateKey: calendarDay,
     };
     setCalendarDraft((previous) => (editingEventId ? previous.map((item) => item.id === editingEventId ? event : item) : [...previous, event]).sort((a, b) => a.start.localeCompare(b.start)));
-    setEventTitle(''); setEventNotes(''); setEventError(''); setEditingEventId(null); setEventEditorOpen(false);
+    closeEventEditor();
   };
 
   const editEvent = (event: CalendarEvent) => {
@@ -1540,7 +1547,6 @@ export default function App() {
     setEventEndDayOffset(dayOffsetFromEvent(calendarDay, event.end));
     setEventNotes(event.notes ?? '');
     setEventError('');
-    requestAnimationFrame(() => eventTitleRef.current?.focus());
   };
 
   const selectEventRange = (start: string, end: string, startDayOffset: number, endDayOffset: number) => {
@@ -1557,7 +1563,6 @@ export default function App() {
     setEventStartDayOffset(startDayOffset);
     setEventEndDayOffset(endDayOffset);
     setEventError('');
-    requestAnimationFrame(() => eventTitleRef.current?.focus());
   };
 
   const standaloneSurvey = testSessionEdit && step.kind === 'survey' &&
@@ -2297,6 +2302,34 @@ export default function App() {
     if (localActive.day === calendarDay) {
       for (const eventId of Object.keys(asRecord(localActive.eventReflections))) protectedIds.add(eventId);
     }
+    const eventForm = eventEditorOpen && (
+      <form onSubmit={(event) => { event.preventDefault(); addEvent(); }} noValidate>
+        <header>
+          <h3 id="event-editor-heading">{editingEventId ? 'Edit event' : 'Event details'}</h3>
+          <p>{manualCount} of {MAX_EVENTS_PER_DATE - 2} activities added</p>
+        </header>
+        <label className="field"><span className="field-label">What happened?</span><input className="text-input" value={eventTitle} onChange={(event) => setEventTitle(event.target.value)} placeholder="For example, lunch with a friend" /></label>
+        <div className="two-cols">
+          <label className="field"><span className="field-label">Start</span><input className="text-input" type="time" value={eventStart} onChange={(event) => setEventStart(event.target.value)} />{eventStartDayOffset !== 0 && <span className="field-hint">{eventStartDayOffset > 0 ? 'Next day' : 'Previous day'}</span>}</label>
+          <label className="field"><span className="field-label">End</span><input className="text-input" type="time" value={eventEnd} onChange={(event) => setEventEnd(event.target.value)} />{eventEndDayOffset !== 0 && <span className="field-hint">{eventEndDayOffset > 0 ? 'Next day' : 'Previous day'}</span>}</label>
+        </div>
+        <label className="field"><span className="field-label">Notes <span className="muted small">Optional</span></span><input className="text-input" value={eventNotes} onChange={(event) => setEventNotes(event.target.value)} placeholder="Anything you want to remember" /></label>
+        {eventError && <p className="field-error" role="alert">{eventError}</p>}
+        {editingEventId && savedEdit && protectedIds.has(editingEventId) && <p className="field-hint">This event is used by a saved reflection, so it cannot be removed. You can still correct its details.</p>}
+        <div className="event-editor-actions">
+          {editingEventId && <button type="button" className="btn ghost small event-editor-remove"
+            disabled={lockedBaselineEvents || (savedEdit && protectedIds.has(editingEventId))}
+            onClick={() => {
+              setCalendarDraft((previous) => previous.filter((item) => item.id !== editingEventId));
+              closeEventEditor();
+            }}>Remove event</button>}
+          <button type="button" className="btn ghost small" onClick={closeEventEditor}>Cancel</button>
+          <button type="submit" className="btn small" disabled={busy || (!editingEventId && (lockedBaselineEvents || calendarDraft.length >= MAX_EVENTS_PER_DATE))}>
+            {editingEventId ? 'Save changes' : 'Add event'}
+          </button>
+        </div>
+      </form>
+    );
     return <>
       {savedEdit && <><h3>Edit your calendar</h3>{savedDatePicker}{addDateButton}<p className="body-copy">{dayLabel(calendarDay)}</p>
         <div className="calendar-sleep-times two-cols">
@@ -2305,22 +2338,9 @@ export default function App() {
         </div>{lockedBaselineEvents && <p className="field-hint">You can correct an event’s name, time, or notes. Events already used in your saved reflection cannot be added or removed.</p>}{calendarEditSaved && step.kind === 'calendar' && <p className="field-hint" role="status">Calendar changes saved.</p>}{eventError && !eventEditorOpen && <p className="field-error" role="alert">{eventError}</p>}</>}
       <CalendarDayGrid dateKey={calendarDay} events={calendarDraft} wakeTime={calendarTimes.wakeTime}
         bedTime={calendarTimes.bedTime} disabled={busy || (!savedEdit && calendarDraft.length >= MAX_EVENTS_PER_DATE)}
-        onSelectRange={selectEventRange} onEdit={editEvent} />
+        onSelectRange={selectEventRange} onEdit={editEvent}
+        editor={eventEditorOpen ? { eventId: editingEventId, title: eventTitle, onCancel: closeEventEditor, form: eventForm } : undefined} />
       {calendarDraft.length > MAX_EVENTS_PER_DATE && <p className="calendar-limit-note" role="alert">Remove {calendarDraft.length - MAX_EVENTS_PER_DATE} event{calendarDraft.length - MAX_EVENTS_PER_DATE === 1 ? '' : 's'} before saving this date.</p>}
-      {eventEditorOpen && <div className="panel" id="event-editor"><h3>{editingEventId ? 'Edit event' : 'Event details'}</h3>
-        <p className="body-copy" style={{ marginTop: 0 }}>{manualCount} of {MAX_EVENTS_PER_DATE - 2} activities added.</p>
-        <label className="field"><span className="field-label">What happened?</span><input ref={eventTitleRef} className="text-input" value={eventTitle} onChange={(event) => setEventTitle(event.target.value)} placeholder="For example, lunch with a friend" /></label>
-        <div className="two-cols">
-          <label className="field"><span className="field-label">Start</span><input className="text-input" type="time" value={eventStart} onChange={(event) => setEventStart(event.target.value)} />{eventStartDayOffset !== 0 && <span className="field-hint">{eventStartDayOffset > 0 ? 'Next day' : 'Previous day'}</span>}</label>
-          <label className="field"><span className="field-label">End</span><input className="text-input" type="time" value={eventEnd} onChange={(event) => setEventEnd(event.target.value)} />{eventEndDayOffset !== 0 && <span className="field-hint">{eventEndDayOffset > 0 ? 'Next day' : 'Previous day'}</span>}</label>
-        </div>
-        <label className="field"><span className="field-label">Notes <span className="muted small">Optional</span></span><input className="text-input" value={eventNotes} onChange={(event) => setEventNotes(event.target.value)} placeholder="Anything you want to remember" /></label>
-        {eventError && <p className="field-error" role="alert">{eventError}</p>}
-        <button className="btn secondary small" disabled={!editingEventId && (lockedBaselineEvents || calendarDraft.length >= MAX_EVENTS_PER_DATE)} onClick={addEvent}>{editingEventId ? 'Save changes' : 'Add event'}</button>
-        {editingEventId && <button className="btn ghost small" disabled={lockedBaselineEvents || (savedEdit && protectedIds.has(editingEventId))} onClick={() => { setCalendarDraft((previous) => previous.filter((item) => item.id !== editingEventId)); setEditingEventId(null); setEventEditorOpen(false); setEventTitle(''); setEventNotes(''); }}>Remove event</button>}
-        {editingEventId && savedEdit && protectedIds.has(editingEventId) && <p className="field-hint">This event is used by a saved reflection, so it cannot be removed. You can still correct its details.</p>}
-        <button className="btn ghost small" onClick={() => { setEditingEventId(null); setEventEditorOpen(false); setEventTitle(''); setEventNotes(''); }}>Cancel</button>
-      </div>}
       {!savedEdit && !eventEditorOpen && eventError && <p className="field-error" role="alert">{eventError}</p>}
       <div className="actions"><button className="btn" disabled={calendarDraft.length < 2 || calendarDraft.length > MAX_EVENTS_PER_DATE || busy || eventEditorOpen} onClick={() => void (savedEdit ? handleUpdateSavedCalendar() : handleSaveCalendar())}>{busy ? 'Saving…' : savedEdit ? 'Save calendar changes' : inline ? 'Save date and use it' : 'Save date and continue'}</button><button type="button" className="btn ghost" disabled={busy} onClick={() => {
         if (savedEdit) closeSavedCalendarEditor();
