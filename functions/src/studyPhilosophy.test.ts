@@ -92,7 +92,7 @@ test('fallback pairs the two feeling descriptions without cutting a short senten
 
 test('the episode may fit the expectation, be unclear or contain mixed feelings', () => {
   for (const actualFeeling of ['connected', 'unsure', 'nervous and proud']) {
-    assert.equal(parseExperience({ ...experience, actualFeeling }).actualFeeling, actualFeeling);
+    assert.deepEqual(parseExperience({ ...experience, actualFeeling }), { ...experience, actualFeeling });
   }
   for (const invalid of [{ episode: ' ' }, { aspiration: 2 }, { expectedFeeling: '' },
     { actualFeeling: 'x'.repeat(181) }, { extra: 'private' }]) {
@@ -147,4 +147,109 @@ test('every lens has distinct guided prompts and ends with a synthesis rather th
   });
   assert.equal(new Set(alternatives).size, PHILOSOPHERS.length);
   assert.ok(alternatives.every(answer => answer.endsWith('?')));
+});
+
+const focus = {
+  kind: 'aspiration_experience' as const,
+  aspiration: 'Build a neighborhood bookshop.',
+  episode: 'I listen to my family and mentor a friend.',
+};
+
+test('a confirmed pair requires two bounded accounts without any inferred or extra fields', () => {
+  assert.deepEqual(parseExperience(focus), focus);
+  const longest = { ...focus, aspiration: 'a'.repeat(600), episode: 'b'.repeat(900) };
+  assert.deepEqual(parseExperience(longest), longest);
+  for (const invalid of [{ kind: undefined }, { kind: 'unknown' }, { aspiration: ' ' }, { episode: [] },
+    { episode: '' }, { aspiration: 'a'.repeat(601) }, { episode: 'b'.repeat(901) }, { actualFeeling: 'sad' },
+    { expectedFeeling: 'proud', actualFeeling: 'confident' }, { essay: 'extra' }]) {
+    assert.throws(() => parseExperience({ ...focus, ...invalid }), { code: 'invalid-argument' });
+  }
+});
+
+test('the same aspiration elicits different lenses and explanations when lived experience changes', () => {
+  const a = matchExperience(focus);
+  const research = { ...focus, episode: 'I study and learn through research at school.' };
+  const b = matchExperience(research);
+  assert.equal(a.id, 'confucius');
+  assert.equal(b.id, 'john_dewey');
+  assert.notDeepEqual(a.options.map(p => p.id), b.options.map(p => p.id));
+  for (const [match, detail] of [[a, 'mentor a friend'], [b, 'research at school']] as const) {
+    assert.equal(new Set(match.options.map(p => p.question)).size, 4);
+    assert.equal(new Set(match.options.map(p => p.reason)).size, 4);
+    for (const option of match.options) {
+      assert.ok(option.reason.includes('neighborhood bookshop') && option.reason.includes(detail));
+      assert.ok(option.question?.includes(detail));
+      assert.doesNotMatch(option.reason + option.question, /undefined|you felt|you expected to feel|your gap/i);
+    }
+  }
+  assert.equal(matchExperience(experience).options.some(option => 'question' in option), false);
+});
+
+test('a complete model response supplies four distinct invitations using trusted catalog identities', () => {
+  const options = PHILOSOPHERS.slice(3, 7).map(person => ({
+    id: person.id, name: 'Untrusted name', reason: 'A link between the bookshop and ' + person.theme,
+    question: 'What might mentoring a friend teach you about ' + person.theme + '?',
+  }));
+  const accepted = matchExperience(focus, { options });
+  assert.deepEqual(accepted.options.map(option => option.question), options.map(opt => opt.question));
+  assert.deepEqual(accepted.options.map(option => option.reason), options.map(opt => opt.reason));
+  assert.equal(accepted.options[0].name, PHILOSOPHERS[3].name);
+  const fallback = matchExperience(focus);
+  for (const invalid of [{ id: 'unknown' }, { id: options[2].id }, { reason: ' ' },
+    { reason: 'x'.repeat(241) }, { reason: options[2].reason.toUpperCase() }, { question: 'No question' },
+    { question: 'One? Two?' }, { question: 'x'.repeat(180) + '?' }, { question: options[2].question }]) {
+    assert.deepEqual(matchExperience(focus, {
+      options: [{ ...options[0], ...invalid }, ...options.slice(1)],
+    }), fallback);
+  }
+});
+
+test('a chosen question stays with the dialogue through completion, including a corrected interpretation', () => {
+  const offered = matchExperience(focus);
+  const option = offered.options[2];
+  const selected = findPhilosopher(option.id)!;
+  const perspectiveQuestion = 'What were you hoping for when you offered to mentor your friend?';
+  const response = { philosopher: option.id, experience: focus, recommendation: offered.id,
+    recommendationOptions: offered.options.map(item => item.id), recommendationReason: option.reason,
+    perspectiveQuestion, messages: conversation(3), stance: 'keep' };
+  assert.doesNotThrow(() => validatePhilosophyResponse(response));
+  assert.equal(parsePerspective(response, 3).question, perspectiveQuestion);
+  for (const invalid of [' ', 'Not a question', 'Why? What?', 'x'.repeat(180) + '?', 42]) {
+    assert.throws(() => validatePhilosophyResponse({ ...response, perspectiveQuestion: invalid }),
+      { code: 'invalid-argument' });
+  }
+  const answers = ['I wanted a quiet space.', 'I actually liked the noise.', 'I want to keep this.'];
+  const replies = [0, 1, 2, 3].map(index => guidedPhilosophyReply(selected, focus, answers.slice(0, index),
+    option.reason, index === 3 ? 'keep' : undefined, perspectiveQuestion));
+  assert.ok(replies[0].includes(perspectiveQuestion));
+  assert.match(replies[1], /quiet space.*what you expected and how it actually felt/);
+  assert.match(replies[2], /liked the noise.*keep or reconsider/);
+  assert.match(replies[3], /Keep things as they are.*I want to keep this/);
+  assert.ok(replies.every((reply, i) => (reply.match(/[?？]/g)?.length ?? 0) === Number(i < 3)));
+  assert.ok(replies.every(reply => !reply.includes(option.reason)));
+  assert.match(philosophyPrompt(selected, 0, focus), /hoped it would feel like/);
+  assert.match(philosophyPrompt(selected, 1, focus), /correction.*different, tentative interpretation/);
+  assert.match(philosophyPrompt(selected, 2, focus), /setting aside.*keep or reconsider/);
+  assert.match(philosophyPrompt(selected, 3, focus), /only if they supplied them.*No question/);
+});
+
+test('all twelve guided lenses fit callable limits and ask a single question even with lengthy or punctuated text', () => {
+  const openings = new Set<string>();
+  const followups = new Set<string>();
+  for (const person of PHILOSOPHERS) {
+    const long = { ...focus, aspiration: 'a'.repeat(600), episode: person.signals.join(' ') + ' ' + 'b'.repeat(600) };
+    const offered = matchExperience(long);
+    const card = offered.options.find(option => option.id === person.id)!;
+    assert.ok(card && card.reason.length <= 240 && card.question && card.question.length <= 180);
+    assert.doesNotThrow(() => parsePerspective({
+      experience: long, recommendationReason: card.reason, perspectiveQuestion: card.question,
+    }, 0));
+    const ambiguous = { ...focus, episode: 'What happened? I still wonder.' };
+    openings.add(guidedPhilosophyReply(person, ambiguous, [], card.reason));
+    followups.add(guidedPhilosophyReply(person, ambiguous, ['Do I know? Maybe.'], card.reason));
+  }
+  for (const turns of [openings, followups]) {
+    assert.equal(turns.size, PHILOSOPHERS.length);
+    assert.ok([...turns].every(turn => turn.match(/[?？]/g)?.length === 1));
+  }
 });

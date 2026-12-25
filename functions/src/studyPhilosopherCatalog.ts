@@ -11,6 +11,7 @@ export type Philosopher = {
 
 export type PhilosopherOption = Pick<Philosopher, 'id' | 'name' | 'summary' | 'education'> & {
   reason: string;
+  question?: string;
 };
 
 export type PhilosopherRecommendation = Pick<PhilosopherOption, 'id' | 'name' | 'education' | 'reason'> & {
@@ -137,14 +138,18 @@ function signalMatch(text: string, signal: string): boolean {
   return new RegExp(`(^|[^a-z])${signal.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?=[^a-z]|$)`, 'i').test(text);
 }
 
-export function rankPhilosophersForContext(context: string): Philosopher[] {
+export function signalCount(person: Philosopher, text: string): number {
+  return person.signals.filter(signal => signalMatch(text, signal)).length;
+}
+
+export function rankPhilosophersForContext(context: string, lived?: string): Philosopher[] {
   const normalized = context.toLowerCase();
-  return [...PHILOSOPHERS].sort((a, b) => {
-    const score = (person: Philosopher) => person.signals.filter((signal) =>
-      signalMatch(normalized, signal)).length;
-    return score(b) - score(a) ||
-      hash(`${normalized}|${a.id}`) - hash(`${normalized}|${b.id}`);
-  });
+  // A signal from the lived account counts again even when the aspiration is long.
+  return PHILOSOPHERS.map(person => ({
+    person,
+    score: signalCount(person, normalized) + (lived ? signalCount(person, lived) : 0),
+    tie: hash(`${normalized}|${person.id}`),
+  })).sort((a, b) => b.score - a.score || a.tie - b.tie).map(item => item.person);
 }
 
 function fallbackReason(person: Philosopher, context: string): string {
