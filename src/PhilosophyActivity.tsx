@@ -29,7 +29,12 @@ function Transcript({ messages, name, portrait, sending, summary }: {
 }) {
   const stream = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    if (stream.current) stream.current.scrollTop = stream.current.scrollHeight;
+    const panel = stream.current;
+    const last = panel?.lastElementChild;
+    if (!panel || !last) return;
+    // For a long reply on a narrow phone, reveal its start, not just the last question.
+    const top = panel.scrollTop + last.getBoundingClientRect().top - panel.getBoundingClientRect().top;
+    panel.scrollTop = Math.min(panel.scrollHeight - panel.clientHeight, top - 4);
   }, [messages.length, sending]);
   const turns: ChatMessage[] = sending ? [...messages, { role: 'assistant', content: 'Thinking…' }] : messages;
   return <div ref={stream} className="chat-stream philosopher-chat-stream" role="log"
