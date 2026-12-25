@@ -133,7 +133,9 @@ test('exit survey exports use each exercise’s scale and keep written responses
       newRealization: 'PRIVATE INSIGHT', challengeDifficulty: 3, helpful: 4 },
     philosophy_active: { alternativePaths: 4, differentOutcomes: 7, aspirationOrApproach: 6,
       intendedChanges: 'PRIVATE CHANGE' },
-    challenge_baseline: { challengeFrequency: 'Weekly', actionAchievable: 7, challengeDifficulty: 4 },
+    challenge_baseline: { challengeFrequency: 'Weekly', actionAchievable: 7, challengeDifficulty: 4,
+      actionFit: 5, actionAuthenticity: 4, actionCalling: 6, actionPersonalRelevance: 3,
+      actionAutonomy: 2, actionPleasantness: 7 },
     challenge_active: { challengeFrequency: 'PRIVATE VALUE', actionAchievable: '7',
       challengeDifficulty: 8, challengeImprovement: 'PRIVATE IDEA' },
   };
@@ -157,12 +159,76 @@ test('exit survey exports use each exercise’s scale and keep written responses
   assert.equal(first.exit_challenge_frequency, 'Weekly');
   assert.equal(first.exit_challenge_difficulty, 4);
   assert.equal(first.exit_challenge_action_achievable, 7);
+  assert.equal(first.survey_instrument, 'exit-v1');
+  for (const name of ['fit', 'authenticity', 'calling', 'personal_relevance', 'autonomy', 'pleasantness']) {
+    assert.equal(first[`exit_challenge_action_${name}`], '', name);
+  }
   assert.equal(second.exit_challenge_frequency, '');
   assert.equal(second.exit_challenge_difficulty, '');
   assert.equal(second.exit_challenge_action_achievable, '');
   assert.equal(JSON.stringify(projected).includes('PRIVATE'), false);
   const full = projectRun(runPath, run, [], { includeResponses: true });
   assert.deepEqual(full.responses.surveys.postIntervention, run.surveys.postIntervention);
+});
+
+test('both exit-v2 Challenge conditions export new and original ratings without written feedback', () => {
+  const run = structuredClone(paid);
+  const submittedAt = paid.completedAt;
+  for (const key of ['challenge_baseline', 'challenge_active']) {
+    run.sessions[key] = { completedAt: submittedAt };
+    run.surveys.postIntervention[key] = { submittedAt, answers: {
+      instrument: 'exit-v2', actionFit: key === 'challenge_baseline' ? 1 : 7,
+      actionAuthenticity: 2, actionCalling: 3, actionPersonalRelevance: 4, actionAutonomy: 5,
+      actionPleasantness: 6, actionAchievable: 7, challengeDifficulty: 3, willingDespiteDiscomfort: 4,
+      stepTowardIdealSelf: 5, challengeFrequency: 'As needed', challengeImprovement: 'PRIVATE FEEDBACK',
+    } };
+  }
+  const result = projectRun(runPath, run);
+  const [legacy, baseline, active] = result.sessions;
+  assert.equal(legacy.exit_challenge_action_fit, '');
+  assert.equal(baseline.exit_challenge_action_fit, 1);
+  assert.equal(active.exit_challenge_action_fit, 7);
+  for (const row of [baseline, active]) {
+    assert.equal(row.survey_instrument, 'exit-v2');
+    assert.equal(row.exit_challenge_action_authenticity, 2);
+    assert.equal(row.exit_challenge_action_calling, 3);
+    assert.equal(row.exit_challenge_action_personal_relevance, 4);
+    assert.equal(row.exit_challenge_action_autonomy, 5);
+    assert.equal(row.exit_challenge_action_pleasantness, 6);
+    assert.equal(row.exit_challenge_action_achievable, 7);
+    assert.equal(row.exit_challenge_difficulty, 3);
+    assert.equal(row.exit_challenge_willing_despite_discomfort, 4);
+    assert.equal(row.exit_challenge_step_toward_ideal_self, 5);
+    assert.equal(row.exit_challenge_frequency, 'As needed');
+    assert.equal('exit_challenge_improvement' in row, false);
+  }
+  assert.equal(JSON.stringify(result).includes('PRIVATE'), false);
+  const full = projectRun(runPath, run, [], { includeResponses: true });
+  assert.deepEqual(full.responses.surveys.postIntervention, run.surveys.postIntervention);
+});
+
+test('exit-v2 is restricted to Challenge and excludes invalid ratings and non-survey fields', () => {
+  const run = structuredClone(paid);
+  for (const key of ['reflection_baseline', 'philosophy_baseline', 'challenge_active']) {
+    run.sessions[key] = { completedAt: paid.completedAt };
+    run.surveys.postIntervention[key] = { submittedAt: paid.completedAt, answers: {
+      instrument: 'exit-v2', helpful: 4, emotionConfusion: 3, alternativePaths: 2, actionFit: 0,
+      actionAuthenticity: '7', actionCalling: 1.5, actionPersonalRelevance: '=PRIVATE()',
+      actionAutonomy: 8, actionPleasantness: 7, challengeFrequency: 'PRIVATE',
+    } };
+  }
+  const result = projectRun(runPath, run);
+  assert.deepEqual(result.sessions.map(row => row.survey_instrument), ['', '', 'exit-v2']);
+  for (const row of result.sessions) {
+    assert.equal(row.helpful, '');
+    for (const [column, value] of Object.entries(row)) {
+      if (column.startsWith('exit_')) {
+        const valid = row.intervention === 'challenge' && column === 'exit_challenge_action_pleasantness';
+        assert.equal(value, valid ? 7 : '', column);
+      }
+    }
+  }
+  assert.equal(JSON.stringify(result).includes('PRIVATE'), false);
 });
 
 test('an empty skipped survey does not reintroduce earlier ratings', () => {

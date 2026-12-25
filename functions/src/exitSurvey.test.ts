@@ -1,20 +1,28 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  exitSurveys, frequencyOptions, scales, validateExitSurvey, quantitativeSurvey, TEXT_LIMIT, type SurveyAnswers,
+  exitInstrument, exitSurveys, frequencyOptions, scales, validateExitSurvey, quantitativeSurvey,
+  TEXT_LIMIT, type SurveyAnswers,
 } from './exitSurvey';
 
 for (const exercise of ['challenge', 'reflection', 'philosophy'] as const) {
   const items = exitSurveys[exercise];
-  const required: SurveyAnswers = { instrument: 'exit-v1' };
+  const required: SurveyAnswers = { instrument: exitInstrument(exercise) };
   for (const item of items) {
     if (!item.optional) required[item.key] = item.type === 'frequency' ? 'As needed' : 1;
   }
 
   test(`${exercise} accepts a complete set, keeps skipped items missing and enforces each scale`, () => {
-    assert.equal(items.length, exercise === 'challenge' ? 6 : 8);
+    assert.equal(items.length, exercise === 'challenge' ? 12 : 8);
+    assert.equal(required.instrument, exercise === 'challenge' ? 'exit-v2' : 'exit-v1');
     assert.equal(new Set(items.map(item => item.key)).size, items.length);
     assert.deepEqual(validateExitSurvey(exercise, required), required);
+    assert.deepEqual(quantitativeSurvey(exercise, required), required);
+    if (exercise !== 'challenge') {
+      const wrongVersion = { ...required, instrument: 'exit-v2' };
+      assert.throws(() => validateExitSurvey(exercise, wrongVersion));
+      assert.deepEqual(quantitativeSurvey(exercise, wrongVersion), {});
+    }
     assert.throws(() => validateExitSurvey(exercise, { ...required, unexpected: 5 }));
     assert.throws(() => validateExitSurvey(exercise, { ...required, instrument: 'unknown' }));
     for (const { key, type, optional } of items) {
@@ -38,3 +46,23 @@ for (const exercise of ['challenge', 'reflection', 'philosophy'] as const) {
     }
   });
 }
+
+test('the original Challenge instrument accepts only its original items', () => {
+  const original = {
+    instrument: 'exit-v1', actionAchievable: 4, challengeDifficulty: 3, willingDespiteDiscomfort: 7,
+    stepTowardIdealSelf: 1, challengeFrequency: 'Daily',
+  };
+  assert.deepEqual(validateExitSurvey('challenge', original), original);
+  assert.throws(() => validateExitSurvey('challenge', { ...original, instrument: 'exit-v2' }));
+  assert.throws(() => validateExitSurvey('challenge', { ...original, challengeDifficulty: 8 }));
+  const additions = exitSurveys.challenge.filter(item => item.since === 'exit-v2');
+  assert.equal(additions.length, 6);
+  for (const item of additions) {
+    assert.equal(item.optional, undefined);
+    assert.ok(item.type === 'agreement' || item.type === 'pleasantness');
+    assert.equal(scales[item.type].max, 7);
+    const mixed = { ...original, [item.key]: 4 };
+    assert.throws(() => validateExitSurvey('challenge', mixed));
+    assert.deepEqual(quantitativeSurvey('challenge', mixed), original);
+  }
+});

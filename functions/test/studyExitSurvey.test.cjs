@@ -23,6 +23,11 @@ const answers = {
   willingDespiteDiscomfort: 6, stepTowardIdealSelf: 3,
   challengeFrequency: 'Weekly', challengeImprovement: 'A private answer.',
 };
+const challengeV2 = {
+  ...answers, instrument: 'exit-v2',
+  actionFit: 7, actionAuthenticity: 6, actionCalling: 5,
+  actionPersonalRelevance: 4, actionAutonomy: 3, actionPleasantness: 1,
+};
 const key = 'challenge_baseline';
 const legacy = { helpful: 4, relevant: 3, clarity: 6, motivation: 7, comment: 'Private.' };
 
@@ -46,19 +51,21 @@ function mockRun(t, initial = {}) {
 
 test('preview survey saves separately before the activity and follows its later edits', async t => {
   const doc = mockRun(t);
-  const initial = await studySaveSurvey.run({ auth: preview, data: { key, answers } });
+  const initial = await studySaveSurvey.run({ auth: preview, data: { key, answers: challengeV2 } });
   assert.deepEqual(initial.sessions, {});
   assert.deepEqual(doc.sessions, {});
   assert.equal(doc.sessionAnalysis, undefined);
   const { submittedAt } = doc.surveys.postIntervention[key];
   assert.ok(submittedAt);
-  const edited = { ...answers, challengeDifficulty: 6 };
+  const edited = { ...challengeV2, challengeDifficulty: 6 };
   await studySaveSurvey.run({ auth: preview, data: { key, answers: edited } });
   for (const action of ['Write a note', 'Write a letter']) {
     const saved = await studySaveSession.run({ auth: preview, data: { key, data: { action } } });
     assert.deepEqual(saved.sessions[key].survey, edited);
     assert.equal(saved.sessions[key].surveySubmittedAt, submittedAt);
     const summary = doc.sessionAnalysis[key];
+    assert.equal(summary.survey.instrument, 'exit-v2');
+    assert.equal(summary.survey.actionFit, 7);
     assert.equal(summary.survey.challengeDifficulty, 6);
     assert.equal(summary.survey.challengeFrequency, 'Weekly');
     assert.equal('challengeImprovement' in summary.survey, false);
@@ -67,6 +74,41 @@ test('preview survey saves separately before the activity and follows its later 
   await assert.rejects(studySaveSurvey.run({ auth: preview, data: { key, answers: legacy } }),
     { code: 'failed-precondition' });
 });
+
+for (const key of ['challenge_baseline', 'challenge_active']) {
+  test(`${key} accepts the expanded survey once and rejects mismatched versions`, async t => {
+    const doc = mockRun(t, { sessions: { [key]: { completedAt: '2026-12-01T00:00:00Z', data: {} } } });
+    const send = answers => studySaveSurvey.run({ auth: participant, data: { key, answers } });
+    await assert.rejects(send({ ...answers, instrument: 'exit-v2' }), { code: 'invalid-argument' });
+    await assert.rejects(send({ ...challengeV2, instrument: 'exit-v1' }), { code: 'invalid-argument' });
+    await assert.rejects(send({ ...legacy, ...challengeV2 }), { code: 'invalid-argument' });
+    const saved = await send(challengeV2);
+    assert.deepEqual(saved.sessions[key].survey, challengeV2);
+    const { challengeImprovement, ...quantitative } = challengeV2;
+    assert.deepEqual(doc.sessionAnalysis[key].survey, quantitative);
+    await send(challengeV2);
+    await assert.rejects(send(answers), { code: 'failed-precondition' });
+    await assert.rejects(send({ ...challengeV2, actionFit: 1 }), { code: 'failed-precondition' });
+  });
+
+  test(`${key} accepts earlier clients but prevents downgrading edited preview surveys`, async t => {
+    const sessions = completedSessions();
+    delete sessions[key];
+    const doc = mockRun(t, { sessions, calendarSkippedAt: '2026-12-01T00:00:00Z' });
+    const send = answers => studySaveSurvey.run({ auth: preview, data: { key, answers } });
+    await send(legacy);
+    await send(answers);
+    assert.deepEqual(doc.surveys.postIntervention[key].answers, answers);
+    await assert.rejects(send(legacy), { code: 'failed-precondition' });
+    await send(challengeV2);
+    await studyAdminSkipStep.run({ auth: preview, data: { step: 'session', key } });
+    assert.deepEqual(doc.sessions[key].survey, challengeV2);
+    assert.equal(doc.sessionAnalysis[key].survey.actionPleasantness, 1);
+    assert.equal('challengeImprovement' in doc.sessionAnalysis[key].survey, false);
+    await assert.rejects(send(answers), { code: 'failed-precondition' });
+    await assert.rejects(send(legacy), { code: 'failed-precondition' });
+  });
+}
 
 test('skipping the activity keeps an admin’s preexisting survey and its timestamp', async t => {
   const key = 'reflection_baseline';

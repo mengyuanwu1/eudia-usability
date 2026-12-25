@@ -16,10 +16,10 @@ const exitSurveys = createRequire(import.meta.url)('../functions/src/exitSurveys
 const EXIT_FREQUENCIES = new Set(exitSurveys.frequencyOptions);
 const EXIT_ITEMS = EXERCISES.flatMap((exercise) => exitSurveys.exercises[exercise]
   .filter(({ type }) => type === 'frequency' || Object.hasOwn(exitSurveys.scales, type))
-  .map(({ key, type }) => {
+  .map(({ key, type, since = 'exit-v1' }) => {
     const name = columnName(key);
     const column = name.startsWith(`${exercise}_`) ? `exit_${name}` : `exit_${exercise}_${name}`;
-    return { exercise, key, type, column };
+    return { exercise, key, type, since, column };
   }));
 const GAP_DOMAINS = [
   'Work & Learning', 'Leisure & Enjoyment', 'Relationships', 'Growth & Well-being',
@@ -195,10 +195,12 @@ function surveyFields(survey, intervention) {
     clarity: rating(legacy.clarity),
     motivation: rating(legacy.motivation),
   };
-  const isExit = survey.instrument === 'exit-v1';
-  fields.survey_instrument = isExit ? 'exit-v1' : Object.values(fields).some(Boolean) ? 'legacy' : '';
-  for (const { exercise, key, type, column } of EXIT_ITEMS) {
-    const value = isExit && exercise === intervention ? survey[key] : undefined;
+  const isExit = survey.instrument === 'exit-v1' ||
+    (intervention === 'challenge' && survey.instrument === 'exit-v2');
+  fields.survey_instrument = isExit ? survey.instrument : Object.values(fields).some(Boolean) ? 'legacy' : '';
+  for (const { exercise, key, type, since, column } of EXIT_ITEMS) {
+    const included = isExit && exercise === intervention && (since === 'exit-v1' || since === survey.instrument);
+    const value = included ? survey[key] : undefined;
     fields[column] = type === 'frequency' ? allowed(value, EXIT_FREQUENCIES)
       : rating(value, exitSurveys.scales[type].max);
   }

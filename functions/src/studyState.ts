@@ -5,7 +5,7 @@ import { CallableRequest, HttpsError, onCall } from 'firebase-functions/v2/https
 import {
   COMPARATIVE_INSTRUMENT, parseComparativeAnswers, type ComparativeAnswers, type ComparativeAnswersV2,
 } from './comparativeFeedback';
-import { EXIT_INSTRUMENT, validateExitSurvey, type SurveyAnswers } from './exitSurvey';
+import { CHALLENGE_EXIT_INSTRUMENT, validateExitSurvey, type SurveyAnswers } from './exitSurvey';
 import {
   EXERCISES, PROTOCOL, SESSION_ORDER,
   buildProtocol, protocolForStorage, sessionCompleteForProgress, summarizeSession,
@@ -1603,7 +1603,7 @@ export function parseBaselineReflectionEdit(
 
 function parseSurvey(key: SessionKey, value: unknown): SurveyAnswers {
   const raw = asRecord(value);
-  if (raw['instrument'] === EXIT_INSTRUMENT) {
+  if ('instrument' in raw) {
     try {
       return validateExitSurvey(key.split('_')[0] as Intervention, raw);
     } catch (error) {
@@ -2721,7 +2721,9 @@ export const studySaveSurvey = onCall({ region: REGION }, async (request) => {
     if (previous) {
       if (isDeepStrictEqual(previous.answers, answers)) return state;
       if (!editableAdmin) throw new HttpsError('failed-precondition', 'Survey already submitted.');
-      if (previous.answers.instrument === EXIT_INSTRUMENT && !answers.instrument) {
+      if ((previous.answers.instrument && !answers.instrument) ||
+          (previous.answers.instrument === CHALLENGE_EXIT_INSTRUMENT &&
+            answers.instrument !== CHALLENGE_EXIT_INSTRUMENT)) {
         throw new HttpsError('failed-precondition', 'Reload the study to edit this exit survey.');
       }
     }

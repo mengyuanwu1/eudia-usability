@@ -1,5 +1,5 @@
 import {
-  EXIT_INSTRUMENT, exitSurveys, validResponse,
+  EXIT_INSTRUMENT, exitInstrument, exitSurveys, validResponse,
   validateExitSurvey, type SurveyAnswers,
 } from '../functions/src/exitSurvey';
 import { SurveyQuestion } from './SurveyQuestion';
@@ -31,12 +31,34 @@ const sectionStarts: Partial<Record<string, { heading: string; adminSubtitle: st
   perspectiveRelevance: { heading: 'Personal relevance', adminSubtitle: 'Personalization' },
   intendedChanges: { heading: 'Looking ahead', adminSubtitle: 'Open-ended feedback · Possible changes' },
 
-  actionAchievable: {
+  actionFit: {
     heading: 'Think about the action you chose, even if you didn’t finish it.',
+    adminSubtitle: 'Personal expressiveness · Adapted from the PEAQ and PEAQ-B',
+  },
+  actionAchievable: {
+    heading: 'The challenge and your goals',
     adminSubtitle: 'Eudia-specific · Aspiration–Action gap (enactment)',
   },
-  challengeFrequency: { heading: 'Your preferences', adminSubtitle: 'Personalization and feedback' },
+  actionPersonalRelevance: {
+    heading: 'How did the action fit your life?',
+    adminSubtitle: 'Personalization · Values, choice and experience',
+  },
+  challengeFrequency: { heading: 'Your preferences', adminSubtitle: 'Frequency and feedback' },
 };
+
+// Keep the six shared answers when resuming a draft or revisiting an older admin survey.
+// The added ratings must always start blank, even if a draft contains unrelated keys.
+function currentAnswers(exercise: ExerciseKind, source?: SurveyAnswers): SurveyAnswers | undefined {
+  if (!source) return;
+  const instrument = exitInstrument(exercise);
+  if (source.instrument === instrument) return source;
+  if (exercise !== 'challenge' || source.instrument !== EXIT_INSTRUMENT) return;
+  const answers: SurveyAnswers = { instrument };
+  for (const item of exitSurveys[exercise]) {
+    if (!item.since && validResponse(item, source[item.key])) answers[item.key] = source[item.key];
+  }
+  return answers;
+}
 
 export function ExitSurvey({ exercise, version, sessionLabel, saved, draft, busy, onChange,
   onSubmit, onSelectVersion, standalone }: {
@@ -52,9 +74,10 @@ export function ExitSurvey({ exercise, version, sessionLabel, saved, draft, busy
   standalone: boolean;
 }) {
   const items = exitSurveys[exercise];
-  const hasSaved = saved?.instrument === EXIT_INSTRUMENT;
-  const hasDraft = draft?.instrument === EXIT_INSTRUMENT;
-  const answers = hasDraft ? draft : hasSaved ? saved : { instrument: EXIT_INSTRUMENT };
+  const instrument = exitInstrument(exercise);
+  const hasSaved = saved?.instrument === instrument;
+  const currentDraft = hasSaved && draft?.instrument !== instrument ? undefined : currentAnswers(exercise, draft);
+  const answers = currentDraft ?? currentAnswers(exercise, saved) ?? { instrument };
   const update = (key: string, value?: number | string) => {
     const next = { ...answers };
     if (value === undefined) delete next[key];
@@ -62,7 +85,7 @@ export function ExitSurvey({ exercise, version, sessionLabel, saved, draft, busy
     onChange(next);
   };
   const remaining = items.filter(item => !item.optional && !validResponse(item, answers[item.key])).length;
-  const unchanged = standalone && hasSaved && !hasDraft;
+  const unchanged = standalone && hasSaved && !currentDraft;
   const submit = () => {
     if (!remaining && !busy) onSubmit(validateExitSurvey(exercise, answers));
   };
@@ -76,6 +99,8 @@ export function ExitSurvey({ exercise, version, sessionLabel, saved, draft, busy
     </div>
     {onSelectVersion && saved?.helpful !== undefined && !hasSaved &&
       <p className="survey-note">Saving these answers will replace the earlier four-question survey for this version in your admin run.</p>}
+    {onSelectVersion && exercise === 'challenge' && saved?.instrument === EXIT_INSTRUMENT &&
+      <p className="survey-note">This version has six new ratings. Your earlier answers are filled in. Saving will update this survey in your admin run.</p>}
     <fieldset className="survey-items" disabled={busy}>
       <legend className="sr-only">{sessionLabel} exit survey</legend>
       {items.map(item => {

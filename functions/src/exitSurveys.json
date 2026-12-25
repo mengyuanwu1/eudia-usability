@@ -11,6 +11,11 @@
       "middle": "About right",
       "high": "Much too difficult"
     },
+    "pleasantness": {
+      "max": 7,
+      "low": "Very unpleasant",
+      "high": "Very pleasant"
+    },
     "feeling": {
       "max": 5,
       "low": "Not at all",
@@ -33,10 +38,16 @@
   ],
   "exercises": {
     "challenge": [
+      { "key": "actionFit", "label": "I felt that this action was a particularly good fit for me.", "type": "agreement", "since": "exit-v2" },
+      { "key": "actionAuthenticity", "label": "This action gave me a strong sense of who I really am.", "type": "agreement", "since": "exit-v2" },
+      { "key": "actionCalling", "label": "I felt that this action was something I was meant to do.", "type": "agreement", "since": "exit-v2" },
       { "key": "actionAchievable", "label": "The action was achievable within the time available.", "type": "agreement" },
       { "key": "challengeDifficulty", "label": "How challenging was the action for you?", "type": "difficulty" },
       { "key": "willingDespiteDiscomfort", "label": "I would be willing to do similar actions even if they were uncomfortable or frustrating.", "type": "agreement" },
       { "key": "stepTowardIdealSelf", "label": "Through this action, I felt I was taking a step toward becoming the person I want to be.", "type": "agreement" },
+      { "key": "actionPersonalRelevance", "label": "The action was suited to my personal values and current circumstances.", "type": "agreement", "since": "exit-v2" },
+      { "key": "actionAutonomy", "label": "I felt that doing this action was my own choice.", "type": "agreement", "since": "exit-v2" },
+      { "key": "actionPleasantness", "label": "How pleasant or unpleasant was your experience of doing this action?", "type": "pleasantness", "since": "exit-v2" },
       { "key": "challengeFrequency", "label": "How often would you like this challenge?", "type": "frequency" },
       { "key": "challengeImprovement", "label": "How to make it better for you?", "type": "text", "optional": true }
     ],
