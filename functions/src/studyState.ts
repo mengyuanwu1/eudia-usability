@@ -1249,7 +1249,7 @@ function parseSessionKey(value: unknown): SessionKey {
   return value as SessionKey;
 }
 
-function parseSessionData(value: unknown): unknown {
+function parseSessionData(value: unknown, maxLength = 80000): unknown {
   if (value === undefined || value === null) {
     throw new HttpsError('invalid-argument', 'Session response is missing.');
   }
@@ -1259,7 +1259,7 @@ function parseSessionData(value: unknown): unknown {
   } catch {
     throw new HttpsError('invalid-argument', 'Session response is invalid.');
   }
-  if (!encoded || encoded.length > 80000) {
+  if (!encoded || encoded.length > maxLength) {
     throw new HttpsError('invalid-argument', 'Session response is too long.');
   }
   return JSON.parse(encoded) as unknown;
@@ -2533,7 +2533,9 @@ export const studySaveSession = onCall({ region: REGION }, async (request) => {
   const uid = uidOrThrow(request);
   const raw = asRecord(request.data);
   const key = parseSessionKey(raw['key']);
-  const submittedData = parseSessionData(raw['data']);
+  // Both Challenge conversations can approach 80k plain characters. Leave
+  // space for escaped punctuation and line breaks before per-field validation.
+  const submittedData = parseSessionData(raw['data'], key === 'challenge_active' ? 160000 : undefined);
   const ref = runRef(uid);
   return admin.firestore().runTransaction(async (tx) => {
     const snap = await tx.get(ref);

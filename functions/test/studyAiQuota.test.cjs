@@ -1,5 +1,6 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
+const { MAX_CHALLENGE_EXPLORATION_TURNS, MAX_CHALLENGE_USER_TURNS } = require('../lib/challengeDiscovery.js');
 const {
   aiLimit, nextQuotaCounts, parseSuggestedAlignment, parseSuggestedInsights,
   parseActionContext, parseProposedActions, parseSavedProfileDocument,
@@ -61,16 +62,19 @@ test('gap suggestions use a bounded daily quota', () => {
     'suggestGap', false), { suggestGap: 1 });
 });
 
-test('asking about a barrier leaves the challenge generation allowance intact', () => {
+test('long exploration leaves room for retries, the challenge and the full post-action conversation', () => {
   let counts = { challenge: 1 };
-  assert.equal(aiLimit('discovery', true), 20);
-  for (let i = 0; i < 5; i += 1) {
+  const limit = aiLimit('discovery', false);
+  assert.ok(limit > MAX_CHALLENGE_EXPLORATION_TURNS + 3);
+  assert.ok(aiLimit('discovery', true) >= limit);
+  assert.ok(aiLimit('challengeTurn', false) > MAX_CHALLENGE_USER_TURNS + 1);
+  for (let i = 0; i < limit; i += 1) {
     counts = nextQuotaCounts({ day: DAY, counts }, DAY, 'discovery', false);
   }
   assert.throws(() => nextQuotaCounts({ day: DAY, counts }, DAY, 'discovery', false),
     { code: 'resource-exhausted' });
   assert.deepEqual(nextQuotaCounts({ day: DAY, counts }, DAY, 'challenge', false),
-    { discovery: 5, challenge: 2 });
+    { discovery: limit, challenge: 2 });
 });
 
 test('aligned action suggestions have a separate bounded daily quota', () => {

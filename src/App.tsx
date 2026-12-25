@@ -6,6 +6,7 @@ import { COMPARATIVE_INSTRUMENT_V2 } from '../functions/src/comparativeFeedback'
 import { AuthGate, type AuthMode } from './AuthGate';
 import { COUNTRY_OPTIONS } from './countries';
 import { CurrentSelfWriteScreen, CurrentSelfDomainsScreen, QuadrantGapScreen, orderedByImportance, rankedDomains, type CurrentSelfDraft, type QuadrantGapDraft } from './OnboardingGap';
+import { MAX_CHALLENGE_USER_TURNS } from '../functions/src/challengeDiscovery';
 import { ChallengeConversation, sameDiscovery, type Preparation } from './ChallengeConversation';
 import { CalendarDayGrid } from './CalendarDayGrid';
 import { AffectReflection, type AffectCheckpoint, type AffectDraft, type AffectEventRatings } from './AffectReflection';
@@ -2632,8 +2633,7 @@ function ChallengeActive({ profile, draft, update, busy, onGenerateChallenge, on
     const requestStarted = performance.now();
     const accept = (generated: GeneratedChallenge) => {
       update({ proposal: generated, actions, discovery: next, action: generated.action, phase: 'proposal',
-        // Reopening an accepted proposal should show the questions they answered.
-        preparation: next && preparation && { ...next, stage: 'focus', opening: preparation.opening, question: preparation.question },
+        // Keep the local composer as-is so reopening can continue from the last question.
         outcome: '', startedAt: 0, returnedAt: 0, messages: [], chatInput: '',
         ifThenPlan: sameDiscovery(discovery, next) && !draft.startedAt ? ifThenPlan : '', chatUnavailable: false });
     };
@@ -2742,7 +2742,7 @@ function ChallengeActive({ profile, draft, update, busy, onGenerateChallenge, on
       </div>
       {chatUnavailable && <p className="inline-error" role="alert">Eudia could not reply. You can retry or finish without the conversation.</p>}
       {(messages.length === 0 || waitingForEudia) && !chatBusy && <div className="actions"><button type="button" className="btn secondary" disabled={busy} onClick={() => void requestEudia(messages, outcome)}>{messages.length ? 'Retry Eudia’s reply' : 'Start conversation'}</button></div>}
-      {messages.at(-1)?.role === 'assistant' && userTurns < 6 && !chatBusy && <div className="chat-compose"><label className="field" style={{ flex: 1, margin: 0 }}><span className="field-label">Your reply</span><textarea className="textarea" maxLength={1000} value={chatInput} onChange={(event) => update({ chatInput: event.target.value })} placeholder={outcome === 'not_today' ? 'What got in the way? What might fit better?' : 'What did you notice?'} /></label><button type="button" className="btn" disabled={busy || !chatInput.trim()} onClick={() => void requestEudia([...messages, { role: 'user', content: chatInput.trim() }], outcome)}>Send</button></div>}
+      {messages.at(-1)?.role === 'assistant' && userTurns < MAX_CHALLENGE_USER_TURNS && !chatBusy && <div className="chat-compose"><label className="field" style={{ flex: 1, margin: 0 }}><span className="field-label">Your reply</span><textarea className="textarea" maxLength={1000} value={chatInput} onChange={(event) => update({ chatInput: event.target.value })} placeholder={outcome === 'not_today' ? 'What got in the way? What might fit better?' : 'What did you notice?'} /></label><button type="button" className="btn" disabled={busy || !chatInput.trim()} onClick={() => void requestEudia([...messages, { role: 'user', content: chatInput.trim() }], outcome)}>Send</button></div>}
       {(conversationComplete || chatUnavailable) && <details className="challenge-plan">
         <summary>{ifThenPlan.trim() ? 'Your plan for next time' : 'Keep a plan for next time (optional)'}</summary>
         <label className="field">

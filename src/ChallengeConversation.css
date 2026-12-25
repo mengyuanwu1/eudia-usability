@@ -1,6 +1,9 @@
 .challenge-discovery h2 { font-size: clamp(24px, 4vw, 31px); }
 .challenge-discovery fieldset { min-width: 0; border: none; padding: 0; margin: 0; }
 .discovery-messages { display: grid; gap: 12px; margin: 19px 0; }
+.discovery-messages:empty { display: none; }
+.discovery-messages.chat-stream { grid-template-columns: minmax(0, 1fr); max-height: clamp(235px, 44dvh, 420px); }
+.discovery-messages:focus-visible { outline: 2px solid #137d78; outline-offset: 4px; }
 .discovery-messages .chat-line { min-width: 0; overflow-wrap: anywhere; }
 .discovery-messages .chat-speaker { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
 .discovery-edit { background: transparent; border: 0; padding: 4px 0 4px 8px; color: #146969; font-size: 13px; text-decoration: underline; }
@@ -8,6 +11,15 @@
 .discovery-gap { display: block; color: #164c50; font-size: 17px; font-weight: 700; margin: 5px 0 13px; }
 .challenge-discovery .textarea, .challenge-plan .textarea { min-height: 76px; }
 .challenge-discovery .actions { margin-top: 14px; }
+.discovery-hint, .discovery-revision { margin: 10px 0 0; font-size: 14px; line-height: 1.5; color: #466b71; }
+.discovery-revision { display: flex; align-items: center; gap: 12px; margin-bottom: 14px; }
+.discovery-revision button { flex-shrink: 0; }
+.discovery-actions .btn:first-child { min-width: 94px; }
+@media (max-width: 540px) {
+  .discovery-messages .chat-line { max-width: 95%; padding: 11px 13px; }
+  .discovery-actions.actions .btn { flex: 1 0 auto; min-width: 0; padding-inline: 12px; }
+  .discovery-actions.actions { gap: 8px; }
+}
 .discovery-topics { margin-top: 22px; font-size: 14px; color: #246260; }
 .discovery-topics summary { cursor: pointer; padding: 9px 0; font-weight: 700; }
 .discovery-topics button { background: transparent; text-align: left; padding: 12px 0; display: block; width: 100%; border: 0; border-top: 1px solid #d5e9e8; color: #355f65; overflow-wrap: anywhere; line-height: 1.5; }

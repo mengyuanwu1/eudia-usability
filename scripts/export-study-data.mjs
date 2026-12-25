@@ -96,7 +96,7 @@ const SESSION_COLUMNS = [
   'reflection_comparison_view', 'reflection_focus_selected', 'reflection_takeaway_status',
   'philosophy_inquiry_status', 'philosophy_chat_user_turns', 'philosophy_stance', 'philosophy_guided_fallback',
   'challenge_outcome', 'challenge_focus_source', 'challenge_barrier_answered',
-  'challenge_feeling_answered', 'challenge_plan_saved',
+  'challenge_feeling_answered', 'challenge_exploration_turns', 'challenge_plan_saved',
   'survey_expected', 'survey_submitted_at', 'survey_instrument',
   'helpful', 'relevant', 'clarity', 'motivation',
   ...EXIT_ITEMS.map(({ column }) => column),
@@ -524,6 +524,17 @@ function philosophyUserTurns(messages) {
   return turns;
 }
 
+function challengeExplorationTurns(exploration) {
+  // The first feeling is separate. An empty list means the participant went
+  // straight to a step. Older sessions have no list and remain unscored.
+  if (!Array.isArray(exploration) || exploration.length > 32) return '';
+  for (const entry of exploration) {
+    if (typeof entry?.question !== 'string' || !entry.question.trim() || entry.question.length > 400 ||
+        typeof entry.answer !== 'string' || !entry.answer.trim() || entry.answer.length > 800) return '';
+  }
+  return exploration.length;
+}
+
 // Export explicit choices and response presence, never the content of
 // responses, calendar identifiers, inferred emotions, or model suggestions.
 function interventionFields(key, raw) {
@@ -547,6 +558,7 @@ function interventionFields(key, raw) {
     challenge_focus_source: source,
     challenge_barrier_answered: source ? answered(discovery.barrier) : '',
     challenge_feeling_answered: source ? answered(discovery.feeling) : '',
+    challenge_exploration_turns: source ? challengeExplorationTurns(discovery.exploration) : '',
     challenge_plan_saved: source ? answered(raw.ifThenPlan) : '',
   };
 }

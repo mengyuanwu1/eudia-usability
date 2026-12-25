@@ -125,6 +125,43 @@ test('V2 process fields use explicit choices only and keep participant and model
   assert.doesNotMatch(JSON.stringify(projectRun(runPath, run, [])), /PRIVATE/);
 });
 
+test('challenge counts only completed follow-ups and keeps questions and answers in restricted responses', () => {
+  const discovery = {
+    gapSource: 'edited', gap: 'PRIVATE GAP', barrier: 'PRIVATE BARRIER',
+    feelingQuestion: 'PRIVATE FIRST QUESTION', feeling: 'PRIVATE FEELING',
+    exploration: [
+      { question: 'PRIVATE QUESTION 1', answer: 'PRIVATE ANSWER 1' },
+      { question: 'PRIVATE QUESTION 2', answer: 'PRIVATE ANSWER 2' },
+    ],
+  };
+  const session = { completedAt: paid.completedAt, data: { discovery, messages: dialogueMessages(3) } };
+  const run = { ...paid, sessions: { challenge_baseline: session, challenge_active: session } };
+  const projection = projectRun(runPath, run);
+  const [baseline, active] = projection.sessions;
+  assert.equal(baseline.challenge_exploration_turns, '');
+  assert.equal(active.challenge_exploration_turns, 2);
+  assert.equal(active.challenge_feeling_answered, true);
+  assert.doesNotMatch(JSON.stringify(projection), /PRIVATE/);
+  const full = projectRun(runPath, run, [], { includeResponses: true });
+  assert.deepEqual(full.responses.sessions.challenge_active.data.discovery, discovery);
+});
+
+test('challenge exports distinguish no follow-ups from older or malformed dialogue', () => {
+  const count = discovery => projectRun(runPath, { ...paid, sessions: {
+    challenge_active: { completedAt: paid.completedAt, data: { discovery: { gapSource: 'own', ...discovery } } },
+  } }).sessions[0].challenge_exploration_turns;
+  const pair = { question: 'q'.repeat(400), answer: 'a'.repeat(800) };
+  assert.equal(count({}), '');
+  assert.equal(count({ exploration: [] }), 0);
+  assert.equal(count({ exploration: Array(32).fill(pair) }), 32);
+  assert.equal(count({ gapSource: 'PRIVATE', exploration: [pair] }), '');
+  for (const exploration of [null, 'PRIVATE', [null], [pair, {}], [{ ...pair, question: ' ' }],
+    [{ ...pair, answer: false }], [{ ...pair, answer: ' ' }], [{ ...pair, question: 'q'.repeat(401) }],
+    [{ ...pair, answer: 'a'.repeat(801) }], Array(33).fill(pair)]) {
+    assert.equal(count({ exploration }), '');
+  }
+});
+
 function dialogueMessages(turns) {
   return Array.from({ length: 2 * turns + 1 }, (_, index) => ({
     role: index % 2 ? 'user' : 'assistant', content: 'PRIVATE DIALOGUE',

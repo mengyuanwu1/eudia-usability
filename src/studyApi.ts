@@ -853,7 +853,9 @@ async function callStudy<T>(name: string, data: unknown): Promise<T> {
   const app = getApp();
   const options = name === 'studyRecommendPhilosopher' || name === 'studyPhilosophyTurn' ||
     name === 'studySuggestQuadrantGap' || name === 'studySuggestAlignedActions' ||
-    name === 'studyReflectionTurn' || name === 'studyChallengeTurn'
+    name === 'studyReflectionTurn' || name === 'studyChallengeTurn' ||
+    name === 'studyChallengeDiscoveryTurn' || name === 'studyGenerateChallenge' ||
+    name === 'studyCategorizeBps' || name === 'studyCategorizeCurrentSelf'
     ? { timeout: 130000 } : undefined;
   const fn = httpsCallable<unknown, T>(getFunctions(app, 'us-central1'), name, options);
   const result = await fn(data);
@@ -1389,13 +1391,31 @@ export async function getChallengeOpening(): Promise<DiscoveryOpening> {
   return callStudy<DiscoveryOpening>('studyChallengeDiscoveryTurn', { stage: 'opening' });
 }
 
-export async function askAboutChallengeFeeling(discovery: ChallengeDiscovery): Promise<string> {
+export async function askChallengeQuestion(
+  stage: 'barrier' | 'feeling' | 'explore', discovery: ChallengeDiscovery,
+): Promise<string> {
   if (backendMode === 'demo') {
-    return /time|busy|deadline/i.test(discovery.barrier)
-      ? 'When you felt pressed for time, what was it like to think about taking that step?'
+    if (stage === 'barrier') return standardOpening.barrier;
+    if (stage === 'feeling') return /time|busy|deadline/i.test(discovery.barrier)
+      ? 'With so little time, what was it like to think about taking that step?'
       : 'When that happened, what did you notice yourself feeling, if anything?';
+    const turns = discovery.exploration ?? [];
+    const last = turns.at(-1)?.answer ?? discovery.feeling;
+    if (!turns.length && /tired|exhausted|drained/i.test(last)) {
+      return 'What was that tiredness like for you as you thought about starting?';
+    }
+    const prompts = [
+      'What stands out to you about that moment?',
+      'How did that influence what you wanted to do next?',
+      'Was there a time when this felt different? What was different then?',
+      'What would you want to make room for, given how that felt?',
+      'What else feels important to understand about this?',
+    ];
+    return prompts[turns.length % prompts.length];
   }
-  const { question } = await callStudy<{ question: string }>('studyChallengeDiscoveryTurn', { discovery });
+  // Existing deployments and older clients use an untagged first feeling request.
+  const { question } = await callStudy<{ question: string }>('studyChallengeDiscoveryTurn',
+    stage === 'feeling' ? { discovery } : { stage, discovery });
   return question;
 }
 
@@ -1522,7 +1542,9 @@ export async function generateChallenge(discovery?: ChallengeDiscovery, actions?
     const rankedAction = !discovery && (actions ?? profile?.quadrantGap?.actions)?.userInput
       ?.slice().sort((a, b) => a.rank - b.rank).find((item) => item.text.trim())?.text.trim();
     const topArea = profile?.quadrantGap?.importanceOrder?.[0];
-    const shortOnTime = /time|busy|overwhelm/i.test((discovery?.barrier ?? '') + ' ' + (discovery?.feeling ?? ''));
+    const shortOnTime = /time|busy|overwhelm|tired|exhausted/i.test([
+      discovery?.barrier, discovery?.feeling, ...(discovery?.exploration ?? []).map(turn => turn.answer),
+    ].join(' '));
     const proposal: GeneratedChallenge = discovery ? {
       title: shortOnTime ? 'A one-minute start' : 'Give yourself a first draft',
       action: shortOnTime

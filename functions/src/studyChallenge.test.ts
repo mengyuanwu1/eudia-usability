@@ -3,6 +3,10 @@ import test from 'node:test';
 import { actionSuggestionSource, challengeContextFromDocument } from './studyAi';
 import { parseOnboardingProfile, parseQuadrantActions } from './studyState';
 import {
+  MAX_CHALLENGE_EXPLORATION_TURNS, MAX_CHALLENGE_EXPLORATION_ANSWER,
+  MAX_CHALLENGE_QUESTION, MAX_CHALLENGE_USER_TURNS,
+} from './challengeDiscovery';
+import {
   challengeChatDraft, isChallengeSaveRetry, parseChallengeFinalResponse, parseChallengeMessages,
   parseChallengeDiscovery, challengeCoachingPrompt, challengeSuggestionPrompt,
   parseStoredChallengeDraft, validateChallengeFinalResponse,
@@ -54,6 +58,52 @@ test('discovery accepts uncertainty without inventing a barrier or emotion', () 
     { gapSource: 'predicted' }, { barrier: {} }, { feeling: 'x'.repeat(501) }]) {
     assert.throws(() => parseChallengeDiscovery({ ...discovery, ...change }), { code: 'invalid-argument' });
   }
+});
+
+test('optional exploration distinguishes no follow-ups from a legacy run and validates every pair', () => {
+  const question = 'How did the tiredness show up?';
+  const answer = '  I had trouble focusing.  ';
+  const turn = { question, answer, extra: 'unsubmitted content' };
+  assert.equal(parseChallengeDiscovery(discovery).exploration, undefined);
+  assert.deepEqual(parseChallengeDiscovery({ ...discovery, feeling: '', exploration: [] }).exploration, []);
+  assert.deepEqual(parseChallengeDiscovery({ ...discovery, exploration: [turn] }).exploration,
+    [{ question, answer: answer.trim() }]);
+  for (const invalid of [
+    { exploration: null }, { exploration: [null] }, { exploration: [turn], feeling: '' },
+    { barrierQuestion: [] }, { feelingQuestion: 'a'.repeat(MAX_CHALLENGE_QUESTION + 1) },
+    { exploration: [{ question, answer: '' }] }, { exploration: [{ question: '', answer }] },
+    { exploration: [{ question, answer: 'a'.repeat(MAX_CHALLENGE_EXPLORATION_ANSWER + 1) }] },
+    { exploration: [{ question: 'a'.repeat(MAX_CHALLENGE_QUESTION + 1), answer }] },
+    { exploration: Array(MAX_CHALLENGE_EXPLORATION_TURNS + 1).fill(turn) },
+  ]) {
+    assert.throws(() => parseChallengeDiscovery({ ...discovery, ...invalid }), { code: 'invalid-argument' });
+  }
+});
+
+test('long discovery reaches the proposal, coaching, resume and retry without dropping corrections', () => {
+  const history = { ...discovery, barrierQuestion: 'What made it hard?', feelingQuestion: 'How did that feel?',
+    exploration: Array.from({ length: MAX_CHALLENGE_EXPLORATION_TURNS }, (_, index) => ({
+      question: 'q'.repeat(MAX_CHALLENGE_QUESTION - 1) + '?',
+      answer: String(index).padEnd(MAX_CHALLENGE_EXPLORATION_ANSWER, 'a'),
+    })),
+  };
+  history.exploration.at(-1)!.answer = 'I changed my mind. Reading aloud would fit better.';
+  const proposal = parseStoredChallengeDraft({ phase: 'proposal', proposal: context.proposal,
+    discovery: history, updatedAt: context.startedAt });
+  assert.deepEqual(proposal?.discovery, history);
+  const chat = parseStoredChallengeDraft(challengeChatDraft(proposal!, context, exchanged));
+  assert.deepEqual(chat?.discovery, history);
+  for (const draft of [proposal, chat]) {
+    const saved = challengeContextFromDocument({ onboarding: profile }, undefined, draft!.discovery);
+    assert.deepEqual(JSON.parse(saved.context).discovery, history);
+  }
+  const payload = { ...context, messages: exchanged, chatStatus: 'completed', discovery: history };
+  const saved = validateChallengeFinalResponse(payload, chat);
+  assert.deepEqual(saved.discovery, history);
+  assert.equal(isChallengeSaveRetry(saved, payload), true);
+  const stale = { ...payload, discovery: { ...history, exploration: history.exploration.slice(0, -1) } };
+  assert.equal(isChallengeSaveRetry(saved, stale), false);
+  assert.throws(() => validateChallengeFinalResponse(stale, chat), /focus changed/);
 });
 
 test('challenge uses one chosen area and avoids the previous action on regeneration', () => {
@@ -113,7 +163,8 @@ test('coach distinguishes partial progress from not starting and only offers a p
   assert.match(challengeCoachingPrompt('not_today', 0), /Do not assume they started/);
   assert.doesNotMatch(challengeCoachingPrompt('done', 0), /then I will/);
   assert.match(challengeCoachingPrompt('partly', 1), /own line.*then I will/);
-  assert.match(challengeCoachingPrompt('not_today', 6), /Close without another question/);
+  assert.doesNotMatch(challengeCoachingPrompt('not_today', 6), /Close without another question/);
+  assert.match(challengeCoachingPrompt('not_today', MAX_CHALLENGE_USER_TURNS), /Close without another question/);
 });
 
 test('onboarding ends with a complete values map and preserves legacy rankings on edits', () => {
@@ -212,7 +263,7 @@ test('challenge messages must alternate and have a bounded number of turns', () 
   assert.throws(() => parseChallengeMessages([
     { role: 'user', content: 'I should not open the chat.' },
   ]));
-  assert.throws(() => parseChallengeMessages(Array.from({ length: 14 }, (_, index) => ({
+  assert.throws(() => parseChallengeMessages(Array.from({ length: MAX_CHALLENGE_USER_TURNS * 2 + 2 }, (_, index) => ({
     role: index % 2 === 0 ? 'assistant' : 'user', content: 'message',
   }))));
 });

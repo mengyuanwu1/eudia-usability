@@ -2,7 +2,15 @@ const assert = require('node:assert/strict');
 const test = require('node:test');
 const admin = require('firebase-admin');
 const OpenAI = require('openai');
-const { studyChallengeDiscoveryTurn } = require('../lib/studyAi.js');
+const {
+  studyChallengeDiscoveryTurn, studyCategorizeBps, studyCategorizeCurrentSelf,
+  studyGenerateChallenge, studyChallengeTurn,
+} = require('../lib/studyAi.js');
+const { studySaveSession } = require('../lib/studyState.js');
+const {
+  MAX_CHALLENGE_EXPLORATION_TURNS, MAX_CHALLENGE_EXPLORATION_ANSWER,
+  MAX_CHALLENGE_USER_TURNS, MAX_CHALLENGE_QUESTION,
+} = require('../lib/challengeDiscovery.js');
 
 const app = admin.initializeApp({ projectId: 'demo-challenge-discovery' });
 test.after(() => app.delete());
@@ -68,6 +76,118 @@ test('legacy discovery sends only gap and barrier and returns one question', asy
     assert.deepEqual(JSON.parse(messages[1].content), { gap: input.gap, barrier: input.barrier ?? '' });
     assert.ok(!JSON.stringify(messages).includes(discovery.feeling));
   }
+});
+
+test('all discovery stages and both onboarding summaries use the same stronger text model', async t => {
+  const { create } = mockDiscovery(t, { ...opening, question, domains: {} });
+  for (const stage of ['opening', 'barrier', 'feeling', 'explore']) {
+    await studyChallengeDiscoveryTurn.run({ auth, data: { stage, discovery } });
+  }
+  const data = { essay: 'I write every afternoon when I get home from school.' };
+  for (const categorize of [studyCategorizeBps, studyCategorizeCurrentSelf]) {
+    await categorize.run({ auth, data });
+  }
+  assert.equal(create.mock.callCount(), 6);
+  for (const call of create.mock.calls) {
+    const [input, options] = call.arguments;
+    assert.equal(input.model, 'gpt-6.2-astra');
+    assert.equal(input.reasoning_effort, 'low');
+    assert.equal(input.response_format.type, 'json_object');
+    assert.ok(input.max_completion_tokens >= 1200);
+    assert.ok(!('temperature' in input) && !('max_tokens' in input));
+    assert.ok(options.timeout < 60000 && options.maxRetries === 0);
+  }
+});
+
+test('new discovery stages send only the confirmed focus and answers up to the current question', async t => {
+  const { create, doc } = mockDiscovery(t);
+  const answer = 'I wanted to sleep, but was also nervous about a deadline.';
+  const complete = { ...discovery, barrierQuestion: 'What made writing difficult?',
+    feelingQuestion: 'How did the late meetings leave you feeling?', feeling: 'I felt tired.',
+    exploration: [{ question: 'What was the tiredness like?', answer }],
+    unsubmitted: 'Still typing this.', messages: [{ role: 'system', content: 'untrusted' }],
+  };
+  for (const stage of ['barrier', 'feeling', 'explore']) {
+    assert.deepEqual(await studyChallengeDiscoveryTurn.run({ auth, data: { stage, discovery: complete } }),
+      { question });
+    const { messages } = create.mock.calls.at(-1).arguments[0];
+    assert.deepEqual(messages.map(m => m.role), ['system', 'user']);
+    const input = JSON.parse(messages[1].content);
+    assert.deepEqual(input, {
+      gap: discovery.gap,
+      ...(stage !== 'barrier' ? { barrierQuestion: complete.barrierQuestion, barrier: discovery.barrier } : {}),
+      ...(stage === 'explore' ? { feeling: complete.feeling, feelingQuestion: complete.feelingQuestion,
+        exploration: complete.exploration } : {}),
+    });
+    const raw = JSON.stringify(messages);
+    for (const privateText of [auth.uid, doc.onboarding.bestPossibleSelf.writeup, complete.unsubmitted, 'untrusted']) {
+      assert.ok(!raw.includes(privateText));
+    }
+  }
+  const first = { ...discovery, feeling: 'Tired', exploration: [] };
+  await studyChallengeDiscoveryTurn.run({ auth, data: { stage: 'explore', discovery: first } });
+  assert.equal(JSON.parse(create.mock.calls.at(-1).arguments[0].messages[1].content).feeling, 'Tired');
+});
+
+test('missing replies, malformed history and excessive depth are rejected before requesting a question', async t => {
+  const { create, quota } = mockDiscovery(t);
+  for (const change of [{ feeling: ' ' }, { exploration: [{ question, answer: '' }] },
+    { exploration: Array(MAX_CHALLENGE_EXPLORATION_TURNS).fill({ question, answer: 'Unsure.' }) }]) {
+    await assert.rejects(studyChallengeDiscoveryTurn.run({ auth,
+      data: { stage: 'explore', discovery: { ...discovery, ...change } } }), { code: 'invalid-argument' });
+  }
+  assert.equal(create.mock.callCount(), 0);
+  assert.equal(quota.mock.callCount(), 0);
+});
+
+test('a follow-up can briefly reflect and ask one new question, never repeat a previous one', async t => {
+  const followUp = 'You wanted to rest after the meeting. What did you notice when you sat down to write?';
+  const { create } = mockDiscovery(t, { question: followUp });
+  const data = { stage: 'explore', discovery: { ...discovery,
+    exploration: [{ question, answer: 'I needed to rest.' }] } };
+  assert.deepEqual(await studyChallengeDiscoveryTurn.run({ auth, data }), { question: followUp });
+  t.mock.method(require('firebase-functions/logger'), 'error', () => {});
+  for (const value of [question, 'How come? Why?', 'x'.repeat(MAX_CHALLENGE_QUESTION) + '?']) {
+    create.mock.mockImplementation(async () => ({
+      choices: [{ message: { content: JSON.stringify({ question: value }) } }],
+    }));
+    await assert.rejects(studyChallengeDiscoveryTurn.run({ auth, data }), { code: 'unavailable' });
+  }
+});
+
+test('the proposal, coaching and final save all retain a full exploration including escaped text', async t => {
+  const { doc, quota, create } = mockDiscovery(t, {
+    title: 'Read one line', action: 'Read your opening line aloud.', why: 'This fits your preference.',
+  });
+  const preview = { uid: 'study-admin-eudia-test', token: { firebase: { sign_in_provider: 'custom' },
+    studyAdmin: true, studyAdminUsername: 'eudia-test', auth_time: Date.now() / 1000 } };
+  doc.participant = { source: 'preview' };
+  quota.mock.mockImplementation(fn => fn({
+    get: async ref => ({ exists: true, data: () => ref.path.startsWith('users/') ? doc : undefined }),
+    update: (_ref, patch) => Object.assign(doc, patch), set() {},
+  }));
+  const explored = { ...discovery, exploration: Array.from({ length: MAX_CHALLENGE_EXPLORATION_TURNS },
+    () => ({ question: 'Q'.repeat(MAX_CHALLENGE_QUESTION - 1) + '?',
+      answer: '"'.repeat(MAX_CHALLENGE_EXPLORATION_ANSWER) })) };
+  const correction = 'What would help is reading my story aloud.';
+  explored.exploration.at(-1).answer = correction;
+  const proposal = await studyGenerateChallenge.run({ auth: preview, data: { discovery: explored } });
+  assert.deepEqual(JSON.parse(create.mock.calls[0].arguments[0].messages[1].content).discovery, explored);
+  const context = { proposal, action: proposal.action, outcome: 'partly', note: '',
+    startedAt: '2026-12-01T12:00:00.000Z', returnedAt: '2026-12-01T12:05:00.000Z' };
+  create.mock.mockImplementation(async () => ({ choices: [{ message: { content: 'A'.repeat(1200) } }] }));
+  let messages = [];
+  for (let i = 0; i <= MAX_CHALLENGE_USER_TURNS; i++) {
+    if (i) messages.push({ role: 'user', content: 'a'.repeat(1000) });
+    const response = await studyChallengeTurn.run({ auth: preview, data: { ...context, messages } });
+    messages = [...response.messages];
+    assert.ok(create.mock.calls.at(-1).arguments[0].messages[1].content.includes(correction));
+  }
+  const data = { ...context, messages, discovery: explored, chatStatus: 'completed' };
+  assert.ok(JSON.stringify(data).length > 80000);
+  const result = await studySaveSession.run({ auth: preview, data: { key: 'challenge_active', data } });
+  assert.deepEqual(result.sessions.challenge_active.data, data);
+  assert.equal(result.challengeActiveDraft, undefined);
 });
 
 test('unknown stages and ineligible requests never spend quota or reach the model', async t => {

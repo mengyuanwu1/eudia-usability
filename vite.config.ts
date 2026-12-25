@@ -8,6 +8,7 @@ export default defineConfig(({ mode }) => ({
     rollupOptions: {
       output: {
         manualChunks: {
+          'firebase': ['firebase/app', 'firebase/auth', 'firebase/functions'],
           'study-surveys': ['./src/ExitSurvey.tsx', './src/ComparativeFeedback.tsx'],
           'philosopher-profiles': ['./src/philosopherIntroductions.ts', './src/philosopherPortraits.ts'],
         },
