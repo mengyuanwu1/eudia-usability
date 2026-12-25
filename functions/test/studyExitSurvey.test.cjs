@@ -4,7 +4,7 @@ const admin = require('firebase-admin');
 const { studyAdminSkipStep, studySaveComparativeFeedback, studySaveSession, studySaveSurvey, studySaveReflectionActiveDraft,
   studyUpdateBaselineReflection, studyUpdateReflectionCalendarDate } = require('../lib/studyState.js');
 const { SESSION_ORDER } = require('../lib/studyAnalysis.js');
-const { parseComparativeAnswers, COMPARATIVE_TEXT_LIMIT } = require('../lib/comparativeFeedback.js');
+const { parseComparativeAnswers, COMPARATIVE_TEXT_LIMIT, DIMENSION_KEYS } = require('../lib/comparativeFeedback.js');
 
 // Exercise the callable handlers against an in-memory snapshot. No Firestore reads or writes.
 const app = admin.initializeApp({ projectId: 'demo-exit-survey' });
@@ -274,6 +274,16 @@ const comparison = {
     sequencingExample: 'Private sequence.' },
   complementarity: { distinctAspects: 7, crossExerciseInsights: 1, personalization: 6, combinedSupport: 4 },
 };
+const { mechanisms, ...sharedComparison } = comparison;
+const dimensionComparison = {
+  ...sharedComparison, instrument: 'comparative-v3',
+  dimensions: {
+    autonomy: ['challenge'], competence: ['reflection'], environmentalMastery: ['challenge', 'reflection'],
+    personalGrowth: ['reflection', 'philosophy'], purpose: ['philosophy'],
+    closeRelationships: 'none', selfAcceptance: ['challenge', 'reflection', 'philosophy'],
+    contribution: ['challenge', 'philosophy'],
+  },
+};
 const oldComparison = { preferredExercise: 'reflection',
   preferredConditionByExercise: { reflection: 'active', philosophy: 'baseline', challenge: 'same' },
   comment: 'Private comment.' };
@@ -298,6 +308,25 @@ test('comparative feedback requires every structured response and allows optiona
   assert.throws(() => parse({ unrecognized: 'unknown' }));
   assert.throws(() => parse({ unmetNeeds: 'x'.repeat(COMPARATIVE_TEXT_LIMIT + 1) }));
   assert.throws(() => parse({ sequencingExample: 123 }));
+});
+
+test('v3 requires a selection or None for every dimension and rejects mixed survey versions', () => {
+  const { dimensions } = dimensionComparison;
+  assert.deepEqual(DIMENSION_KEYS, Object.keys(dimensions));
+  assert.deepEqual(parseComparativeAnswers(dimensionComparison), dimensionComparison);
+  for (const key of DIMENSION_KEYS) {
+    const incomplete = structuredClone(dimensionComparison);
+    delete incomplete.dimensions[key];
+    assert.throws(() => parseComparativeAnswers(incomplete));
+  }
+  for (const autonomy of [[], ['unknown'], ['none', 'challenge'], ['reflection', 'reflection']]) {
+    assert.throws(() => parseComparativeAnswers({ ...dimensionComparison, dimensions: { ...dimensions, autonomy } }));
+  }
+  for (const invalid of [
+    { ...dimensionComparison, mechanisms }, { ...comparison, dimensions },
+    { ...comparison, instrument: 'comparative-v3' }, { ...dimensionComparison, instrument: 'comparative-v2' },
+    { ...dimensionComparison, dimensions: { ...dimensions, discovery: ['challenge'] } },
+  ]) assert.throws(() => parseComparativeAnswers(invalid));
 });
 
 test('follow-up choices use the options for each question even without written replies', () => {
@@ -374,6 +403,35 @@ test('preview admins can replace skips and edit v2 answers without retaining sta
   assert.deepEqual(doc.comparativeFeedback, { ...edited, submittedAt });
   assert.deepEqual(doc.comparativeFeedbackAnalysis.gaps, edited.gaps);
   assert.equal(doc.comparativeFeedbackAnalysis.skippedAt, undefined);
+  await assert.rejects(submitComparison(preview, oldComparison), { code: 'failed-precondition' });
+});
+
+test('v3 saves dimensions without text in analysis and protects completed participant responses', async t => {
+  const doc = mockRun(t, { sessions: completedSessions() });
+  const send = data => submitComparison(participant, data);
+  await assert.rejects(send({ ...dimensionComparison, mechanisms }), { code: 'invalid-argument' });
+  const saved = await send(dimensionComparison);
+  const { submittedAt, answers } = doc.surveys.comparative;
+  assert.deepEqual(answers, dimensionComparison);
+  assert.equal(saved.completedAt, submittedAt);
+  const { followUp, ...structured } = dimensionComparison;
+  assert.deepEqual(doc.comparativeFeedbackAnalysis, { ...structured, submittedAt });
+  const retry = await send({ ...dimensionComparison, dimensions: {
+    ...dimensionComparison.dimensions, environmentalMastery: ['reflection', 'challenge'],
+  } });
+  assert.deepEqual(retry.comparativeFeedback, { ...dimensionComparison, submittedAt });
+  await assert.rejects(send(comparison), { code: 'failed-precondition' });
+});
+
+test('preview admins can upgrade v2 to v3, but stale clients cannot downgrade or mix the two', async t => {
+  const doc = mockRun(t);
+  await submitComparison(preview, comparison);
+  const { submittedAt } = doc.surveys.comparative;
+  await submitComparison(preview, dimensionComparison);
+  assert.deepEqual(doc.surveys.comparative, { answers: dimensionComparison, submittedAt });
+  assert.equal('mechanisms' in doc.comparativeFeedbackAnalysis, false);
+  assert.deepEqual(doc.comparativeFeedbackAnalysis.dimensions, dimensionComparison.dimensions);
+  await assert.rejects(submitComparison(preview, comparison), { code: 'failed-precondition' });
   await assert.rejects(submitComparison(preview, oldComparison), { code: 'failed-precondition' });
 });
 

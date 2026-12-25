@@ -658,6 +658,7 @@ test('comparative-v2 exports all structured answers by stable exercise ID and pr
       expectationAdjustment: ['reflection'],
       acceptance: ['challenge'],
     },
+    dimensions: { selfAcceptance: ['challenge'] },
     initiative: {
       reflection: ['scheduled', 'self'], challenge: 'none',
       philosophy: ['exercise', 'pattern', 'context'],
@@ -693,6 +694,9 @@ test('comparative-v2 exports all structured answers by stable exercise ID and pr
     follow_up_overlap: 'both', follow_up_unmet_needs: 'unsure', complementarity_distinct_aspects: 7,
     complementarity_cross_exercise_insights: 1, complementarity_personalization: 5,
     complementarity_combined_support: 2,
+    dimension_autonomy: '', dimension_competence: '', dimension_environmental_mastery: '',
+    dimension_personal_growth: '', dimension_purpose: '', dimension_close_relationships: '',
+    dimension_self_acceptance: '', dimension_contribution: '',
   });
   assert.equal(JSON.stringify(result).includes('PRIVATE'), false);
   const full = projectRun(runPath, run, [], { includeResponses: true });
@@ -702,6 +706,65 @@ test('comparative-v2 exports all structured answers by stable exercise ID and pr
   delete summary.followUp;
   assert.deepEqual(projectRun(runPath, { ...paid, comparativeFeedbackAnalysis: summary }).comparative,
     result.comparative);
+});
+
+test('comparative-v3 exports dimensions separately from v2 mechanisms and preserves shared sections', () => {
+  const answers = {
+    instrument: 'comparative-v3',
+    gaps: { aspirationAction: { choice: 'multiple', exercises: ['reflection', 'challenge'] } },
+    dimensions: {
+      autonomy: ['philosophy', 'reflection', 'challenge'], competence: ['reflection', 'challenge'],
+      environmentalMastery: ['challenge'],
+      personalGrowth: ['reflection'], purpose: ['philosophy'],
+      closeRelationships: ['philosophy', 'challenge'], selfAcceptance: 'none', contribution: ['reflection', 'philosophy'],
+    },
+    mechanisms: { discovery: ['reflection'], acceptance: ['challenge'] },
+    initiative: { reflection: ['context', 'self'] },
+    followUpChoices: { mostHelpful: 'challenge', overlap: 'different', unmetNeeds: 'yes' },
+    followUp: { mostHelpful: 'PRIVATE EXPLANATION', sequencingExample: 'PRIVATE SEQUENCE' },
+    complementarity: { combinedSupport: 7 },
+  };
+  const submittedAt = paid.completedAt;
+  const run = { ...paid, surveys: { comparative: { answers, submittedAt } } };
+  const result = projectRun(runPath, run);
+  const row = result.comparative;
+  assert.equal(row.comparative_instrument, 'comparative-v3');
+  assert.equal(row.gap_aspiration_action_exercises, 'challenge|reflection');
+  assert.equal(row.initiative_reflection, 'self|context');
+  assert.equal(row.follow_up_most_helpful, 'challenge');
+  assert.equal(row.complementarity_combined_support, 7);
+  assert.equal(row.preferred_exercise, '');
+  for (const [key, value] of Object.entries(row)) {
+    if (key.startsWith('mechanism_')) assert.equal(value, '', key);
+  }
+  assert.equal(row.dimension_autonomy, 'challenge|reflection|philosophy');
+  assert.equal(row.dimension_competence, 'challenge|reflection');
+  assert.equal(row.dimension_environmental_mastery, 'challenge');
+  assert.equal(row.dimension_personal_growth, 'reflection');
+  assert.equal(row.dimension_purpose, 'philosophy');
+  assert.equal(row.dimension_close_relationships, 'challenge|philosophy');
+  assert.equal(row.dimension_self_acceptance, 'none');
+  assert.equal(row.dimension_contribution, 'reflection|philosophy');
+  assert.equal(JSON.stringify(result).includes('PRIVATE'), false);
+  const full = projectRun(runPath, run, [], { includeResponses: true });
+  assert.deepEqual(full.comparative, row);
+  assert.deepEqual(full.responses.surveys.comparative.answers.followUp, answers.followUp);
+  const summary = { ...answers, submittedAt };
+  delete summary.followUp;
+  assert.deepEqual(projectRun(runPath, { ...paid, comparativeFeedbackAnalysis: summary }).comparative, row);
+});
+
+test('dimension exports reject unsafe or invalid selections and ignore unknown fields', () => {
+  const answers = { instrument: 'comparative-v3', dimensions: {
+    autonomy: ['reflection', '=PRIVATE()'], environmentalMastery: ['challenge', 'challenge'],
+    personalGrowth: ['none'], purpose: 'PRIVATE', closeRelationships: [], unexpected: 'PRIVATE',
+  } };
+  const run = { ...paid, surveys: { comparative: { answers, submittedAt: paid.completedAt } } };
+  const result = projectRun(runPath, run);
+  for (const [key, value] of Object.entries(result.comparative)) {
+    if (key.startsWith('dimension_')) assert.equal(value, '', key);
+  }
+  assert.equal(JSON.stringify(result).includes('PRIVATE'), false);
 });
 
 test('comparative follow-up codes are allowlisted per question and never inferred from written answers', () => {
@@ -841,6 +904,8 @@ test('one saved exercise order drives exported sessions and nested comparative r
   assert.equal(result.comparative.challenge_preferred_condition, 'active');
   assert.equal(result.comparative.comparative_instrument, 'legacy');
   assert.equal(result.comparative.gap_aspiration_action_choice, '');
+  assert.equal(result.comparative.dimension_self_acceptance, '');
+  assert.equal(result.comparative.mechanism_acceptance, '');
   assert.equal(result.comparative.initiative_challenge, '');
   assert.equal(JSON.stringify(result).includes('PRIVATE'), false);
   const sensitive = projectRun(runPath, assigned, events, { includeResponses: true });

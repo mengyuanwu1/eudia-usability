@@ -1,7 +1,7 @@
 import { useRef } from 'react';
 import {
   AGREEMENT_KEYS, COMPARATIVE_EXERCISES, COMPARATIVE_TEXT_LIMIT, FOLLOW_UP_KEYS, FOLLOW_UP_OPTIONS, GAP_KEYS,
-  INITIATIVE_KEYS, MECHANISM_KEYS, type ComparativeAnswers,
+  INITIATIVE_KEYS, DIMENSION_KEYS, type ComparativeAnswers, type ComparativeAnswersV2,
 } from '../functions/src/comparativeFeedback';
 import { SurveyQuestion } from './SurveyQuestion';
 import type { ComparativeInput, ExerciseKind } from './studyApi';
@@ -19,12 +19,12 @@ const sections = [
     instructions: 'Which exercise helped most with each gap? Choose one answer per row. For a tie, specify which exercises helped equally.',
   },
   {
-    name: 'mechanisms', title: 'Mechanisms of support', rowHeading: 'Mechanism',
-    instructions: 'Which exercises helped you in the following ways? Select all that apply in each row, or choose None.',
+    name: 'dimensions', title: 'Dimensions of eudaimonia', rowHeading: 'Dimension',
+    instructions: 'Which exercises helped you in each area of your life? Select all that apply in each row, or choose None.',
   },
   {
-    name: 'initiative', title: 'Preferred system initiative', rowHeading: 'How to start',
-    instructions: 'If these exercises were available to you in everyday life, how would you prefer Eudia to initiate each exercise? Select all that apply in each column.',
+    name: 'initiative', title: 'Preferred system initiative', rowHeading: 'Exercise',
+    instructions: 'If these exercises were available to you in everyday life, how would you prefer Eudia to initiate each exercise? Select all that apply in each row.',
   },
   {
     name: 'follow-up', title: 'Qualitative follow-up', rowHeading: 'Question',
@@ -42,13 +42,15 @@ const gaps = {
   aspirationExperience: ['Aspiration–Experience', 'Which exercise best helped you understand or reconsider the discrepancy between how you aspire to experience life and how you currently experience it?'],
 };
 
-const mechanisms = {
-  discovery: ['Discovery', 'Which exercise helped you recognize discrepancies or tensions in your life that you had not previously considered?'],
-  valueClarification: ['Value clarification', 'Which exercise helped you better understand what genuinely matters to you?'],
-  behavioralAdjustment: ['Behavioral adjustment', 'Which exercise helped you identify changes you could make to your everyday behaviors?'],
-  aspirationRefinement: ['Aspiration refinement', 'Which exercise helped you reconsider your existing aspirations or priorities?'],
-  expectationAdjustment: ['Expectation adjustment', 'Which exercise helped you reconsider your expectations about how pursuing a meaningful life should feel?'],
-  acceptance: ['Acceptance', 'Which exercise helped you better accept circumstances or limitations that you cannot currently change?'],
+const dimensions = {
+  autonomy: ['Autonomy', 'Which exercises helped you make choices that reflect what you believe and care about?'],
+  competence: ['Competence', 'Which exercises helped you feel capable of doing things that matter to you?'],
+  environmentalMastery: ['Environmental mastery', 'Which exercises helped you manage everyday demands or shape your surroundings to fit your needs and values?'],
+  personalGrowth: ['Personal growth', 'Which exercises helped you grow as a person?'],
+  purpose: ['Purpose', 'Which exercises helped you see what gives your life and efforts meaning?'],
+  closeRelationships: ['Close relationships', 'Which exercises helped you feel connected to others or build caring, trusting relationships?'],
+  selfAcceptance: ['Self-acceptance', 'Which exercises helped you recognize and accept yourself, including your limitations and your past?'],
+  contribution: ['Contribution', 'Which exercises helped you choose actions that improve other people’s lives?'],
 };
 
 const initiative = {
@@ -57,6 +59,7 @@ const initiative = {
   context: ['Context-triggered', 'Eudia would suggest the exercise when it identifies a relevant situation in my everyday life.'],
   pattern: ['Pattern-triggered', 'Eudia would suggest the exercise when it recognizes a recurring pattern or discrepancy over time.'],
   exercise: ['Exercise-triggered', 'Eudia would suggest the exercise based on insights gained from another exercise.'],
+  none: ['Opt out', 'I would prefer not to receive this exercise.'],
 };
 
 const followUp = {
@@ -75,10 +78,10 @@ const agreement = {
 
 type ComparativeDraft = { page: number; answers: ComparativeInput };
 
-export function createComparativeDraft(saved?: ComparativeAnswers): ComparativeDraft {
+export function createComparativeDraft(saved?: ComparativeAnswers | ComparativeAnswersV2): ComparativeDraft {
   return { page: 0, answers: {
     gaps: saved?.gaps ?? {},
-    mechanisms: saved?.mechanisms ?? {},
+    dimensions: saved && 'dimensions' in saved ? saved.dimensions : {},
     initiative: saved?.initiative ?? {},
     followUpChoices: saved?.followUpChoices ?? {},
     followUp: saved?.followUp ?? {},
@@ -107,19 +110,20 @@ function ExerciseHeaders({ order }: { order: ExerciseKind[] }) {
   ));
 }
 
-function MatrixCell({ type, name, value, row = name, column = value, checked, onChange }: {
+function MatrixCell({ type, name, value, compactLabel, description, checked, onChange }: {
   type: 'radio' | 'checkbox';
   name: string;
   value: string | number;
-  row?: string;
-  column?: string | number;
+  compactLabel?: string;
+  description?: string;
   checked: boolean;
   onChange: () => void;
 }) {
   return <td className="matrix-cell">
     <label>
-      <input type={type} name={name} value={value} aria-labelledby={`${row} column-${column}`}
+      <input type={type} name={name} value={value} aria-labelledby={`${name} column-${value}`} aria-describedby={description}
         checked={checked} onChange={onChange} />
+      {compactLabel && <span className="matrix-short" aria-hidden="true">{compactLabel}</span>}
     </label>
   </td>;
 }
@@ -149,7 +153,7 @@ function GapRow({ id, order, value, onChange }: {
   </>;
 }
 
-// The same exclusive choice applies to a mechanism row or an exercise column.
+// “None” and “Opt out” each clear the other choices in their row.
 function selection<T extends string>(current: T[] | 'none' | undefined, option: T | 'none') {
   if (option === 'none') return current === 'none' ? [] : 'none';
   return toggle(Array.isArray(current) ? current : [], option);
@@ -165,18 +169,19 @@ function remainingByPage(answers: ComparativeInput) {
       const gap = answers.gaps[key];
       return !gap || (gap.choice === 'multiple' && gap.exercises.length < 2);
     }).length,
-    MECHANISM_KEYS.filter(key => !answers.mechanisms[key]?.length).length,
+    DIMENSION_KEYS.filter(key => !answers.dimensions[key]?.length).length,
     COMPARATIVE_EXERCISES.filter(key => !answers.initiative[key]?.length).length,
     choiceQuestions.filter(key => !answers.followUpChoices?.[key]).length,
     AGREEMENT_KEYS.filter(key => !answers.complementarity[key]).length,
   ];
 }
 
-export function ComparativeFeedbackScreen({ order, draft, busy, replacingLegacy, editing, onChange, onSubmit }: {
+export function ComparativeFeedbackScreen({ order, draft, busy, replacingLegacy, replacingV2, editing, onChange, onSubmit }: {
   order: ExerciseKind[];
   draft: ComparativeDraft;
   busy: boolean;
   replacingLegacy: boolean;
+  replacingV2: boolean;
   editing: boolean;
   onChange: (next: ComparativeDraft) => void;
   onSubmit: (data: ComparativeInput) => void;
@@ -200,9 +205,8 @@ export function ComparativeFeedbackScreen({ order, draft, busy, replacingLegacy,
     if (incomplete !== -1) return move(incomplete);
     onSubmit(answers);
   };
-  const exerciseColumns = name === 'gaps' || name === 'mechanisms' || name === 'initiative';
-  const showNone = name === 'gaps' || name === 'mechanisms';
-  const mechanismOptions = [...order, 'none'] as const;
+  const exerciseColumns = name === 'gaps' || name === 'dimensions';
+  const dimensionOptions = [...order, 'none'] as const;
   const initiativeOptions = [...INITIATIVE_KEYS, 'none'] as const;
 
   return <div className="comparative-survey">
@@ -210,13 +214,14 @@ export function ComparativeFeedbackScreen({ order, draft, busy, replacingLegacy,
     <h2 ref={heading} id="comparison-title" tabIndex={-1}>{title}</h2>
     <p className="lead" id="comparison-instructions">{instructions}</p>
     {replacingLegacy && <p className="survey-note">Submitting will replace the earlier version preferences in this admin run.</p>}
+    {replacingV2 && page === 1 && <p className="survey-note">Section 2 has changed. Your other answers are filled in. Saving will replace the earlier feedback in this admin run.</p>}
     <fieldset className="survey-items" disabled={busy} key={page}>
       <legend className="sr-only">{title}</legend>
       <table className={`comparison-matrix matrix-${name}`} aria-labelledby="comparison-title"
         aria-describedby="comparison-instructions">
         <thead>
           {exerciseColumns && <tr className="matrix-key-row" aria-hidden="true">
-            <td colSpan={order.length + 1 + Number(showNone) + Number(name === 'gaps')}>
+            <td colSpan={order.length + 2 + Number(name === 'gaps')}>
               <ol className="matrix-key">
                 {order.map((exercise, index) => <li key={exercise}>
                   <strong>E{index + 1}</strong>{exerciseNames[exercise]}
@@ -231,7 +236,10 @@ export function ComparativeFeedbackScreen({ order, draft, busy, replacingLegacy,
               <span className="matrix-full">Multiple exercises equally</span>
               <span className="matrix-short" aria-hidden="true">Tie</span>
             </th>}
-            {showNone && <th scope="col" id="column-none">None</th>}
+            {exerciseColumns && <th scope="col" id="column-none">None</th>}
+            {name === 'initiative' && initiativeOptions.map(option => (
+              <th scope="col" key={option} id={`column-${option}`}>{initiative[option][0]}</th>
+            ))}
             {name === 'follow-up' && <>
               <th scope="col">Choose one</th>
               <th scope="col" id="column-explanation">Explanation <small>(optional)</small></th>
@@ -245,20 +253,19 @@ export function ComparativeFeedbackScreen({ order, draft, busy, replacingLegacy,
         <tbody>
           {name === 'gaps' && GAP_KEYS.map(key => <GapRow key={key} id={key} order={order} value={answers.gaps[key]}
             onChange={answer => update({ gaps: { ...answers.gaps, [key]: answer } })} />)}
-          {name === 'mechanisms' && MECHANISM_KEYS.map(key => <tr key={key}>
-            <th scope="row" id={`mechanism-${key}`}><strong>{mechanisms[key][0]}</strong>{mechanisms[key][1]}</th>
-            {mechanismOptions.map(option => <MatrixCell type="checkbox" key={option}
-              name={`mechanism-${key}`} value={option} checked={isSelected(answers.mechanisms[key], option)}
-              onChange={() => update({ mechanisms: { ...answers.mechanisms,
-                [key]: selection<ExerciseKind>(answers.mechanisms[key], option) } })} />)}
+          {name === 'dimensions' && DIMENSION_KEYS.map(key => <tr key={key}>
+            <th scope="row" id={`dimension-${key}`}><strong>{dimensions[key][0]}</strong>{dimensions[key][1]}</th>
+            {dimensionOptions.map(option => <MatrixCell type="checkbox" key={option}
+              name={`dimension-${key}`} value={option} checked={isSelected(answers.dimensions[key], option)}
+              onChange={() => update({ dimensions: { ...answers.dimensions,
+                [key]: selection<ExerciseKind>(answers.dimensions[key], option) } })} />)}
           </tr>)}
-          {name === 'initiative' && initiativeOptions.map(option => <tr key={option}>
-            <th scope="row" id={`initiative-row-${option}`}>
-              {option === 'none' ? 'I would prefer not to receive this exercise.'
-                : <><strong>{initiative[option][0]}</strong>{initiative[option][1]}</>}
+          {name === 'initiative' && order.map((exercise, index) => <tr key={exercise}>
+            <th scope="row" id={`initiative-${exercise}`}>
+              <small>Exercise {index + 1}</small> <strong>{exerciseNames[exercise]}</strong>
             </th>
-            {order.map(exercise => <MatrixCell type="checkbox" key={exercise} name={`initiative-${exercise}`}
-              value={option} row={`initiative-row-${option}`} column={exercise}
+            {initiativeOptions.map(option => <MatrixCell type="checkbox" key={option} name={`initiative-${exercise}`}
+              value={option} compactLabel={initiative[option][0]} description={`description-${option}`}
               checked={isSelected(answers.initiative[exercise], option)}
               onChange={() => update({ initiative: { ...answers.initiative,
                 [exercise]: selection<typeof INITIATIVE_KEYS[number]>(answers.initiative[exercise], option) } })} />)}
@@ -293,6 +300,12 @@ export function ComparativeFeedbackScreen({ order, draft, busy, replacingLegacy,
           </tr>)}
         </tbody>
       </table>
+      {name === 'initiative' && <dl className="initiative-definitions">
+        {initiativeOptions.map(option => <div key={option}>
+          <dt>{initiative[option][0]}</dt>
+          <dd id={`description-${option}`}>{initiative[option][1]}</dd>
+        </div>)}
+      </dl>}
       {name === 'agreement' && <SurveyQuestion item={{ key: 'sequencingExample', type: 'text',
         label: followUp.sequencingExample, optional: true }} value={answers.followUp.sequencingExample}
         textLimit={COMPARATIVE_TEXT_LIMIT} change={value => update({ followUp: { ...answers.followUp,

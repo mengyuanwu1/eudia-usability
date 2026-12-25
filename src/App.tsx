@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import './App.css';
 import { ExitSurvey } from './ExitSurvey';
 import { ComparativeFeedbackScreen, createComparativeDraft } from './ComparativeFeedback';
-import { COMPARATIVE_INSTRUMENT } from '../functions/src/comparativeFeedback';
+import { COMPARATIVE_INSTRUMENT_V2 } from '../functions/src/comparativeFeedback';
 import { AuthGate, type AuthMode } from './AuthGate';
 import { COUNTRY_OPTIONS } from './countries';
 import { CurrentSelfWriteScreen, CurrentSelfDomainsScreen, QuadrantGapScreen, orderedByImportance, rankedDomains, type CurrentSelfDraft, type QuadrantGapDraft } from './OnboardingGap';
@@ -241,11 +241,24 @@ function initialCalendarDrafts(): Record<string, CalendarEvent[]> {
   return {};
 }
 
-function useStoredState<T>(key: string, initial: T): [T, (value: T | ((prior: T) => T)) => void] {
+const previousComparativeKey = 'eudia-study-comparative-draft-v2';
+
+function previousComparativeDraft() {
+  const raw = localStorage.getItem(previousComparativeKey);
+  if (!raw) return;
+  const draft = JSON.parse(raw);
+  if (!draft?.answers?.mechanisms || 'dimensions' in draft.answers) return;
+  // Keep the unchanged sections, then return to the new questions before submission.
+  const next = createComparativeDraft(draft.answers);
+  if (draft.page > 0) next.page = 1;
+  return next;
+}
+
+function useStoredState<T>(key: string, initial: T, fallback?: () => T | undefined): [T, (value: T | ((prior: T) => T)) => void] {
   const [value, setValue] = useState<T>(() => {
     try {
       const saved = localStorage.getItem(key);
-      return saved ? JSON.parse(saved) as T : initial;
+      return saved ? JSON.parse(saved) as T : fallback?.() ?? initial;
     } catch {
       return initial;
     }
@@ -776,7 +789,9 @@ export default function App() {
   const [resetConfirmKey, setResetConfirmKey] = useState<SessionKey | null>(null);
   const [resetNonce, setResetNonce] = useState(0);
   const resetEpochRef = useRef(0);
-  const [comparativeDraft, setComparativeDraft] = useStoredState('eudia-study-comparative-draft-v2', createComparativeDraft());
+  const [comparativeDraft, setComparativeDraft] = useStoredState(
+    'eudia-study-comparative-draft-v3', createComparativeDraft(), previousComparativeDraft,
+  );
   const [now, setNow] = useState(Date.now());
   const [eventTitle, setEventTitle] = useState('');
   const [eventStart, setEventStart] = useState('09:00');
@@ -818,6 +833,7 @@ export default function App() {
       setSurveyDrafts({});
       setComparativeDraft(createComparativeDraft());
     }
+    localStorage.removeItem(previousComparativeKey);
     localStorage.setItem('eudia-study-draft-owner', uid);
   };
 
@@ -1699,7 +1715,7 @@ export default function App() {
     }
     if (target.kind === 'comparative') {
       const saved = study.surveys?.comparative?.answers ?? study.comparativeFeedback;
-      if (saved) setComparativeDraft(createComparativeDraft(saved.instrument === COMPARATIVE_INSTRUMENT ? saved : undefined));
+      if (saved) setComparativeDraft(createComparativeDraft(saved.instrument ? saved : undefined));
     }
     if (target.kind === 'onboarding') {
       const saved = study.onboarding;
@@ -2057,6 +2073,7 @@ export default function App() {
                 onSubmit={answers => handleSurvey(step.key, answers)} />}
               {step.kind === 'comparative' && <ComparativeFeedbackScreen order={exerciseOrder} draft={comparativeDraft}
                 busy={busy} onChange={setComparativeDraft} editing={testSessionEdit}
+                replacingV2={authUser.isAdmin && study.comparativeFeedback?.instrument === COMPARATIVE_INSTRUMENT_V2}
                 replacingLegacy={authUser.isAdmin && !!study.comparativeFeedback && !study.comparativeFeedback.instrument && !study.comparativeFeedback.skippedAt}
                 onSubmit={data => void commit(() => saveComparativeFeedback(data), () => {
                   setComparativeDraft(createComparativeDraft());

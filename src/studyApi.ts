@@ -1,5 +1,5 @@
 import { reflectionEvidence, TAKEAWAY_LIMIT, type ReflectionComparison, type ReflectionFocus } from '../functions/src/reflectionEvidence';
-import { COMPARATIVE_INSTRUMENT, parseComparativeAnswers, type ComparativeAnswers } from '../functions/src/comparativeFeedback';
+import { COMPARATIVE_INSTRUMENT, parseComparativeAnswers, type ComparativeAnswers, type ComparativeAnswersV2 } from '../functions/src/comparativeFeedback';
 import { validateExitSurvey, type SurveyAnswers } from '../functions/src/exitSurvey';
 import type { ChallengeDiscovery, DiscoveryOpening } from '../functions/src/challengeDiscovery';
 export type { SurveyAnswers } from '../functions/src/exitSurvey';
@@ -205,7 +205,7 @@ export type ComparativeInput = {
 };
 
 // Earlier runs used a version preference for each exercise. Skips have no answers.
-type StoredComparativeAnswers = ComparativeAnswers | {
+type StoredComparativeAnswers = ComparativeAnswers | ComparativeAnswersV2 | {
   instrument?: never;
   preferredExercise?: ExerciseKind;
   preferredConditionByExercise?: Record<ExerciseKind, ConditionPreference>;

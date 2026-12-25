@@ -114,6 +114,8 @@ const PREFERRED_CONDITIONS = new Set(['baseline', 'active', 'same']);
 const COMPARATIVE_GAPS = ['aspirationAction', 'actionExperience', 'aspirationExperience'];
 const MECHANISMS = ['discovery', 'valueClarification', 'behavioralAdjustment',
   'aspirationRefinement', 'expectationAdjustment', 'acceptance'];
+const DIMENSIONS = ['autonomy', 'competence', 'environmentalMastery', 'personalGrowth',
+  'purpose', 'closeRelationships', 'selfAcceptance', 'contribution'];
 const INITIATIVE_OPTIONS = ['self', 'scheduled', 'context', 'pattern', 'exercise'];
 const FOLLOW_UP_CHOICES = {
   mostHelpful: new Set([...COMPARATIVE_EXERCISES, 'multiple', 'none']),
@@ -224,8 +226,9 @@ function comparativeFields(answers, summary = {}) {
       PREFERRED_CONDITIONS);
   }
   const isV2 = answers.instrument === 'comparative-v2';
-  fields.comparative_instrument = isV2 ? 'comparative-v2' : Object.values(fields).some(Boolean) ? 'legacy' : '';
-  const survey = isV2 ? answers : {};
+  const isV3 = answers.instrument === 'comparative-v3';
+  const survey = isV2 || isV3 ? answers : {};
+  fields.comparative_instrument = survey.instrument ?? (Object.values(fields).some(Boolean) ? 'legacy' : '');
   for (const key of COMPARATIVE_GAPS) {
     const gap = object(object(survey.gaps)[key]);
     const column = `gap_${columnName(key)}`;
@@ -233,8 +236,11 @@ function comparativeFields(answers, summary = {}) {
     fields[`${column}_choice`] = tied ? 'multiple' : allowed(gap.choice, GAP_CHOICES);
     fields[`${column}_exercises`] = tied;
   }
+  // Section 2 measures different constructs in each version. Never populate
+  // one instrument's columns from the other's answers, even on mixed records.
+  const mechanisms = isV2 ? object(survey.mechanisms) : {};
   for (const key of MECHANISMS) {
-    fields[`mechanism_${columnName(key)}`] = selectionCodes(object(survey.mechanisms)[key], COMPARATIVE_EXERCISES);
+    fields[`mechanism_${columnName(key)}`] = selectionCodes(mechanisms[key], COMPARATIVE_EXERCISES);
   }
   for (const exercise of EXERCISES) {
     fields[`initiative_${exercise}`] = selectionCodes(object(survey.initiative)[exercise], INITIATIVE_OPTIONS);
@@ -245,6 +251,10 @@ function comparativeFields(answers, summary = {}) {
   }
   for (const key of COMPLEMENTARITY) {
     fields[`complementarity_${columnName(key)}`] = rating(object(survey.complementarity)[key]);
+  }
+  const dimensions = isV3 ? object(survey.dimensions) : {};
+  for (const key of DIMENSIONS) {
+    fields[`dimension_${columnName(key)}`] = selectionCodes(dimensions[key], COMPARATIVE_EXERCISES);
   }
   return fields;
 }

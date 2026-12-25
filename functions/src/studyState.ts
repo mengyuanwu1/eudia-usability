@@ -3,7 +3,7 @@ import { randomBytes } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { CallableRequest, HttpsError, onCall } from 'firebase-functions/v2/https';
 import {
-  COMPARATIVE_INSTRUMENT, parseComparativeAnswers, type ComparativeAnswers,
+  COMPARATIVE_INSTRUMENT, parseComparativeAnswers, type ComparativeAnswers, type ComparativeAnswersV2,
 } from './comparativeFeedback';
 import { EXIT_INSTRUMENT, validateExitSurvey, type SurveyAnswers } from './exitSurvey';
 import {
@@ -164,7 +164,7 @@ interface StudySurveys {
   comparative?: SubmittedSurvey<ComparativeFeedbackInput>;
 }
 
-type ComparativeFeedbackInput = ComparativeAnswers | {
+type ComparativeFeedbackInput = ComparativeAnswers | ComparativeAnswersV2 | {
   instrument?: never;
   preferredExercise?: Intervention;
   preferredConditionByExercise?: Record<Intervention, 'baseline' | 'active' | 'same'>;
@@ -1635,7 +1635,7 @@ function parseSurvey(key: SessionKey, value: unknown): SurveyAnswers {
 
 function parseComparativeFeedback(value: unknown): ComparativeFeedbackInput {
   const raw = asRecord(value);
-  if (raw['instrument'] === COMPARATIVE_INSTRUMENT) {
+  if ('instrument' in raw) {
     try {
       return parseComparativeAnswers(raw);
     } catch (error) {
@@ -2844,7 +2844,8 @@ export const studySaveComparativeFeedback = onCall({ region: REGION }, async (re
       if (!isEditableAdminRun(request, state)) {
         throw new HttpsError('failed-precondition', 'Comparative feedback already submitted.');
       }
-      if (saved.instrument === COMPARATIVE_INSTRUMENT && !feedback.instrument) {
+      if ((saved.instrument && !feedback.instrument) ||
+          (saved.instrument === COMPARATIVE_INSTRUMENT && feedback.instrument !== COMPARATIVE_INSTRUMENT)) {
         throw new HttpsError('failed-precondition', 'Reload the study to edit comparative feedback.');
       }
     }
@@ -2858,10 +2859,11 @@ export const studySaveComparativeFeedback = onCall({ region: REGION }, async (re
       surveys: { ...state.surveys, comparative: canonicalSurvey } };
     const patch = {
       surveys: { comparative: canonicalSurvey },
-      comparativeFeedbackAnalysis: feedback.instrument === COMPARATIVE_INSTRUMENT ? {
+      comparativeFeedbackAnalysis: feedback.instrument ? {
         instrument: feedback.instrument,
         gaps: feedback.gaps,
-        mechanisms: feedback.mechanisms,
+        ...(feedback.instrument === COMPARATIVE_INSTRUMENT
+          ? { dimensions: feedback.dimensions } : { mechanisms: feedback.mechanisms }),
         initiative: feedback.initiative,
         followUpChoices: feedback.followUpChoices,
         complementarity: feedback.complementarity,

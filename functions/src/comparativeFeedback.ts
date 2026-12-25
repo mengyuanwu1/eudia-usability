@@ -1,9 +1,15 @@
 // Shared by the web form and the callable. Keys identify the exercise, independent
 // of its position in a participant's randomized study order.
-export const COMPARATIVE_INSTRUMENT = 'comparative-v2';
+export const COMPARATIVE_INSTRUMENT = 'comparative-v3';
+export const COMPARATIVE_INSTRUMENT_V2 = 'comparative-v2';
 export const COMPARATIVE_TEXT_LIMIT = 2000;
 export const COMPARATIVE_EXERCISES = ['challenge', 'reflection', 'philosophy'] as const;
 export const GAP_KEYS = ['aspirationAction', 'actionExperience', 'aspirationExperience'] as const;
+export const DIMENSION_KEYS = [
+  'autonomy', 'competence', 'environmentalMastery', 'personalGrowth',
+  'purpose', 'closeRelationships', 'selfAcceptance', 'contribution',
+] as const;
+// The previous survey asked about mechanisms. Those answers cannot be mapped to dimensions.
 export const MECHANISM_KEYS = [
   'discovery', 'valueClarification', 'behavioralAdjustment',
   'aspirationRefinement', 'expectationAdjustment', 'acceptance',
@@ -21,14 +27,22 @@ export const AGREEMENT_KEYS = [
 
 type Exercise = typeof COMPARATIVE_EXERCISES[number];
 type GapAnswer = { choice: Exercise | 'none' } | { choice: 'multiple'; exercises: Exercise[] };
-export interface ComparativeAnswers {
-  instrument: typeof COMPARATIVE_INSTRUMENT;
+interface SharedComparativeAnswers {
   gaps: Record<typeof GAP_KEYS[number], GapAnswer>;
-  mechanisms: Record<typeof MECHANISM_KEYS[number], Exercise[] | 'none'>;
   initiative: Record<Exercise, (typeof INITIATIVE_KEYS[number])[] | 'none'>;
   followUpChoices: { [K in keyof typeof FOLLOW_UP_OPTIONS]: (typeof FOLLOW_UP_OPTIONS)[K][number] };
   followUp: Partial<Record<typeof FOLLOW_UP_KEYS[number], string>>;
   complementarity: Record<typeof AGREEMENT_KEYS[number], number>;
+}
+
+export interface ComparativeAnswers extends SharedComparativeAnswers {
+  instrument: typeof COMPARATIVE_INSTRUMENT;
+  dimensions: Record<typeof DIMENSION_KEYS[number], Exercise[] | 'none'>;
+}
+
+export interface ComparativeAnswersV2 extends SharedComparativeAnswers {
+  instrument: typeof COMPARATIVE_INSTRUMENT_V2;
+  mechanisms: Record<typeof MECHANISM_KEYS[number], Exercise[] | 'none'>;
 }
 
 function fields(value: unknown, keys: readonly string[]): Record<string, unknown> {
@@ -72,11 +86,21 @@ function singleChoice<T extends string>(value: unknown, options: readonly T[]): 
   return choice;
 }
 
-export function parseComparativeAnswers(value: unknown): ComparativeAnswers {
+function exerciseSelections(answer: unknown): Exercise[] | 'none' {
+  return answer === 'none' ? 'none' : selections(answer, COMPARATIVE_EXERCISES);
+}
+
+export function parseComparativeAnswers(value: unknown): ComparativeAnswers | ComparativeAnswersV2 {
   const raw = fields(value, [
-    'instrument', 'gaps', 'mechanisms', 'initiative', 'followUpChoices', 'followUp', 'complementarity',
+    'instrument', 'gaps', 'dimensions', 'mechanisms', 'initiative',
+    'followUpChoices', 'followUp', 'complementarity',
   ]);
-  if (raw.instrument !== COMPARATIVE_INSTRUMENT) throw new Error('Unknown comparative survey.');
+  if (raw.instrument !== COMPARATIVE_INSTRUMENT && raw.instrument !== COMPARATIVE_INSTRUMENT_V2) {
+    throw new Error('Unknown comparative survey.');
+  }
+  if ('dimensions' in raw && 'mechanisms' in raw) {
+    throw new Error('These answers mix different comparative survey versions.');
+  }
   const choices = fields(raw.followUpChoices, Object.keys(FOLLOW_UP_OPTIONS));
   const responses = fields(raw.followUp === undefined ? {} : raw.followUp, FOLLOW_UP_KEYS);
   const followUp: ComparativeAnswers['followUp'] = {};
@@ -88,11 +112,8 @@ export function parseComparativeAnswers(value: unknown): ComparativeAnswers {
     }
     if (text.trim()) followUp[key] = text.trim();
   }
-  return {
-    instrument: COMPARATIVE_INSTRUMENT,
+  const shared: SharedComparativeAnswers = {
     gaps: requiredItems(raw.gaps, GAP_KEYS, parseGap),
-    mechanisms: requiredItems(raw.mechanisms, MECHANISM_KEYS, answer =>
-      answer === 'none' ? 'none' : selections(answer, COMPARATIVE_EXERCISES)),
     initiative: requiredItems(raw.initiative, COMPARATIVE_EXERCISES, answer =>
       answer === 'none' ? 'none' : selections(answer, INITIATIVE_KEYS)),
     followUpChoices: {
@@ -107,5 +128,12 @@ export function parseComparativeAnswers(value: unknown): ComparativeAnswers {
       }
       return answer;
     }),
+  };
+  return raw.instrument === COMPARATIVE_INSTRUMENT ? {
+    instrument: raw.instrument, ...shared,
+    dimensions: requiredItems(raw.dimensions, DIMENSION_KEYS, exerciseSelections),
+  } : {
+    instrument: raw.instrument, ...shared,
+    mechanisms: requiredItems(raw.mechanisms, MECHANISM_KEYS, exerciseSelections),
   };
 }

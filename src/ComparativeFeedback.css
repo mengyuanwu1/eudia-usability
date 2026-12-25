@@ -53,11 +53,24 @@
 
 .matrix-gaps { --columns: 5; }
 .matrix-gaps thead th:first-child { width: 37%; }
-.matrix-mechanisms { --columns: 4; }
-.matrix-mechanisms thead th:first-child { width: 44%; }
-.matrix-gaps #column-none, .matrix-mechanisms #column-none { width: 8%; }
+.matrix-dimensions { --columns: 4; }
+.matrix-dimensions thead th:first-child { width: 44%; }
+.matrix-gaps #column-none, .matrix-dimensions #column-none { width: 8%; }
 .matrix-initiative { --columns: 3; }
-.matrix-initiative thead th:first-child { width: 49%; }
+.matrix-initiative thead th:first-child { width: 22%; }
+.matrix-initiative thead th { text-wrap: balance; }
+.matrix-initiative tbody th small { color: #42716f; font-size: 12px; }
+.matrix-initiative tbody th strong { margin: 2px 0 0; text-wrap: balance; }
+.initiative-definitions {
+  margin: 20px 0 0;
+  color: #355b5e;
+  font-size: 14px;
+  line-height: 1.45;
+}
+.initiative-definitions div { display: grid; grid-template-columns: 145px 1fr; gap: 10px; }
+.initiative-definitions div + div { margin-top: 9px; }
+.initiative-definitions dt { font-weight: 700; color: #126965; }
+.initiative-definitions dd { margin: 0; }
 .matrix-agreement { --columns: 7; }
 .matrix-agreement thead th:first-child { width: 46%; }
 .matrix-agreement thead th { font-size: 15px; }
@@ -121,7 +134,7 @@
   }
   .matrix-key strong { color: #0c7470; margin-right: 7px; }
   .matrix-short { display: block; }
-  .matrix-full, .comparison-matrix thead th:first-child, .matrix-follow-up thead {
+  .matrix-full, .comparison-matrix thead th:first-child, .matrix-follow-up thead, .matrix-initiative thead {
     position: absolute;
     width: 1px;
     height: 1px;
@@ -141,9 +154,26 @@
   .comparison-matrix .matrix-cell { min-height: 48px; }
   .comparison-matrix tbody .matrix-cell, .comparison-matrix .tie-count { border-top: 1px solid #e3eeee; }
   .comparison-matrix tbody th + td { border-left: 0; }
-  .comparison-matrix tbody tr:last-child th { border-bottom-left-radius: 0; }
+  .comparison-matrix tbody tr:last-child th:first-child { border-bottom-left-radius: 0; }
   .comparison-matrix tbody tr:last-child td:first-of-type { border-bottom-left-radius: 11px; }
   .comparison-matrix .tie-count { grid-column: span 2; display: grid; place-items: center; }
+  .matrix-initiative tbody th[scope="row"] { background: #e4f5f3; }
+  .matrix-initiative tbody tr:first-child th { border-radius: 11px 11px 0 0; }
+  .matrix-initiative tbody th strong { display: inline; margin-left: 6px; }
+  .matrix-initiative .matrix-cell label {
+    position: static;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 10px;
+    font-size: 13px;
+    font-weight: 600;
+    min-height: 60px;
+    height: 100%;
+    line-height: 1.35;
+    text-wrap: balance;
+  }
+  .matrix-initiative tbody tr:last-child td:first-of-type { border-bottom-left-radius: 0; }
   .matrix-follow-up tr { display: block; }
   .matrix-follow-up tbody th, .matrix-follow-up tbody td { display: block; }
   .matrix-follow-up tbody th { font-weight: 700; padding-bottom: 4px; }
@@ -154,4 +184,16 @@
   .matrix-explanation .textarea { font-size: 16px; min-height: 76px; }
   .comparative-survey .actions .btn { flex: 1 1 auto; padding-inline: 13px; }
   .comparative-survey .actions .survey-note { flex-basis: 100%; }
+}
+
+@container (min-width: 461px) and (max-width: 680px) {
+  .matrix-initiative tbody tr td:nth-of-type(3n+1) { border-left: 0; }
+  .matrix-initiative tbody tr:last-child td:nth-last-child(3) { border-bottom-left-radius: 11px; }
+}
+@container (max-width: 460px) {
+  .matrix-initiative { --columns: 2; }
+  .matrix-initiative tbody tr td:nth-of-type(odd) { border-left: 0; }
+  .matrix-initiative tbody tr:last-child td:nth-last-child(2) { border-bottom-left-radius: 11px; }
+  .matrix-initiative .matrix-cell label { padding-inline: 8px; gap: 6px; }
+  .initiative-definitions div { display: block; }
 }
