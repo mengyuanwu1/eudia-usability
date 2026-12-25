@@ -14,8 +14,10 @@
 .focus-row > p:not(.field-error), .focus-summary dd { margin: 0; color: #254d50; font-size: 16px; line-height: 1.55; overflow-wrap: anywhere; white-space: pre-wrap; }
 .focus-hint { color: #527174; font-size: 14px; line-height: 1.55; margin: 15px 0 0; }
 .philosophy-experience .actions, .philosopher-grid + .actions { margin-top: 20px; }
+.focus-source { margin-top: 8px; font-size: 13px; color: #316d6c; }
+.focus-source p { margin: 6px 0; line-height: 1.5; white-space: pre-wrap; }
 .focus-previous { margin-top: 14px; color: #316d6c; font-size: 14px; }
-.focus-previous summary { cursor: pointer; font-weight: 700; line-height: 1.5; padding-block: 5px; }
+.focus-previous summary, .focus-source summary { cursor: pointer; font-weight: 700; line-height: 1.5; padding-block: 5px; }
 .focus-previous .philosophy-feelings { margin-top: 8px; }
 .focus-summary { margin: 16px 0; display: grid; gap: 14px; }
 .focus-summary dd { margin-top: 3px; font-size: 15px; }

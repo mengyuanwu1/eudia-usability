@@ -1604,7 +1604,7 @@ export default function App() {
       return;
     }
     void commit(() => saveSession(key, data), () => {
-      if (testSessionEdit || key !== 'philosophy_baseline') setSessionDrafts((previous) => {
+      if (testSessionEdit || key === 'reflection_active' || key === 'reflection_baseline' || key === 'challenge_active' || key === 'challenge_baseline' || key === 'philosophy_active') setSessionDrafts((previous) => {
         const next = { ...previous };
         if (testSessionEdit) next[key] = draftFromSavedTestSession(key, data);
         else delete next[key];
@@ -2600,7 +2600,8 @@ function PhilosophyActive({ profile, draft, update, busy, onComplete }: {
         : `A conversation with ${selected?.name}`}</h2>
     {localError && <div className="inline-error" role="alert">{localError}</div>}
     {phase === 'choose' && <>
-      <p className="lead focus-lead">Each philosopher offers a different way to look at what you shared. Choose the question you’d like to explore.</p>
+      <p className="lead focus-lead">Choose a question to explore with one of these four philosophers.</p>
+      <details className="focus-previous"><summary>What you shared</summary><FocusSummary value={experience} /></details>
       <div className="philosopher-grid" role="group" aria-label="Choose a philosopher">
         {options.map(person => <button type="button" key={person.id}
           className={`philosopher-option ${selectedId === person.id ? 'selected' : ''}`}
@@ -2635,7 +2636,7 @@ function PhilosophyActive({ profile, draft, update, busy, onComplete }: {
       <div className="actions"><button className="btn" disabled={sending} onClick={() => void sendTurn()}>{sending ? 'Beginning…' : 'Start conversation'}</button><button className="btn ghost" disabled={sending} onClick={() => update({ phase: 'education' })}>Back to introduction</button></div>
     </>}
     {phase === 'chat' && selected && <>
-      <p className="body-copy">Eudia is speaking from {selected.name}’s perspective. You can disagree or correct the interpretation at any point.</p>
+      <p className="body-copy">Eudia is using AI to explore {selected.name}’s ideas with you. You can disagree or correct the interpretation at any point.</p>
       <details className="focus-previous"><summary>What you shared</summary><FocusSummary value={experience} /></details>
       <div className="chat-stream philosopher-chat-stream" aria-live="polite">{messages.map((message, index) => <div className={`philosopher-chat-turn ${message.role}`} key={`${index}-${message.role}`}>{message.role === 'assistant' && portrait && <img className="philosopher-chat-avatar" src={portrait.src} alt="" aria-hidden="true" />}<div className={`chat-line ${message.role}`}><span className="chat-speaker">{message.role === 'assistant' ? selected.name : 'You'}</span><span>{message.content}</span></div></div>)}{sending && <div className="philosopher-chat-turn assistant">{portrait && <img className="philosopher-chat-avatar" src={portrait.src} alt="" aria-hidden="true" />}<div className="chat-line assistant" aria-live="off"><span className="chat-speaker">{selected.name}</span><span>Thinking…</span></div></div>}<div ref={chatEnd} /></div>
       {!sending && (!messages.length || awaitingAssistant) && <div className="actions">
