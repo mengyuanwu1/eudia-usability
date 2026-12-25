@@ -247,13 +247,13 @@ h3 { font: 800 18px/1.25 Manrope,sans-serif; letter-spacing: -.025em; color: #23
 .bullseye-copy p { color: #557579; margin: 5px 0 0; line-height: 1.5; font-size: 14px; }
 
 .philosopher-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px; margin-top: 16px; }
-.philosopher-option { text-align: left; border: 1px solid #d2e7e8; background: #fff; border-radius: 12px; padding: 17px; min-height: 112px; }
+.philosopher-option { display: flex; flex-direction: column; gap: 4px; overflow-wrap: anywhere; text-align: left; border: 1px solid #d2e7e8; background: #fff; border-radius: 12px; padding: 17px; min-height: 112px; }
 .philosopher-option:hover { border-color: #70c6c1; }
 .philosopher-option.selected { border-color: #55bab3; background: #e8f8f6; box-shadow: 0 0 0 2px rgba(105,203,197,.16); }
 .philosopher-option strong { display: block; color: #225054; font-family: Manrope,sans-serif; font-size: 15px; margin-bottom: 6px; }
 .philosopher-option span { display: block; color: #688388; font-size: 13px; line-height: 1.45; }
-.philosopher-option .philosopher-option-reason { margin-top: 9px; padding-top: 9px; border-top: 1px solid #e3efef; color: #326f70; }
-.philosopher-option .recommended-tag { display: inline-block; margin-left: 7px; color: #16847e; font-size: 11px; font-weight: 800; text-transform: uppercase; letter-spacing: .05em; }
+.philosopher-option .philosopher-question { color: #365f64; font-size: 15px; line-height: 1.5; }
+.philosopher-option .recommended-tag { display: inline-block; margin-left: 7px; color: #0c6964; font-size: 11px; font-weight: 800; text-transform: uppercase; letter-spacing: .05em; }
 .philosopher-intro { display: grid; grid-template-columns: minmax(135px, 170px) minmax(0, 1fr); gap: 22px; align-items: start; margin: 22px 0; }
 .philosopher-portrait { margin: 0; }
 .philosopher-portrait img { display: block; width: 100%; aspect-ratio: 4 / 5; object-fit: cover; object-position: center top; border-radius: 13px; border: 1px solid #c8e2e1; background: #e9f5f4; }

@@ -1,46 +1,137 @@
+import { useState } from 'react';
 import {
-  experienceLimits, philosophyStances, validExperience,
+  experienceLimits, focusLimits, philosophyStances, validExperience,
   type PhilosophyExperience, type PhilosophyStance,
 } from '../functions/src/philosophyExperience';
-import { DOMAINS, type ParticipantProfile } from './studyApi';
+import { orderedByImportance } from './OnboardingGap';
+import type { ParticipantProfile } from './studyApi';
 import './PhilosophyExperience.css';
 
-export function initialExperience(profile: ParticipantProfile): PhilosophyExperience {
-  const areas = profile.quadrantGap?.importanceOrder ?? DOMAINS;
-  const idea = areas.map(area => profile.bestPossibleSelf.domains[area]?.trim()).find(Boolean)
-    || profile.bestPossibleSelf.writeup.trim().split(/(?<=[.!?])\s+|\n/)[0] || '';
-  return { aspiration: idea.slice(0, experienceLimits.aspiration), episode: '', expectedFeeling: '', actualFeeling: '' };
+type Topic = { label: string; value: PhilosophyExperience };
+type TopicEdits = Record<string, PhilosophyExperience>;
+const own = 'My own example';
+const earlier = 'Previous example';
+
+function onboardingText(value?: string) {
+  const text = value?.trim() ?? '';
+  return /^(Preview admin skip:|Synthetic (?:preview summary for|current situation for|current self response for preview testing))/i.test(text) ? '' : text;
 }
 
-export function ExperienceForm({ value, change, proceed, busy }: {
-  value: PhilosophyExperience; change: (next: PhilosophyExperience) => void;
-  proceed: () => void; busy: boolean;
+// Keep both sides in the same area. Never fill a missing lived account with a
+// model's gap prediction, another exercise's answers or an inferred emotion.
+function topicsFor(profile: ParticipantProfile): Topic[] {
+  const areas = orderedByImportance(profile.quadrantGap?.importanceOrder);
+  const topics: Topic[] = [];
+  for (const label of areas) {
+    const aspiration = onboardingText(profile.bestPossibleSelf.domains?.[label]);
+    const episode = onboardingText(profile.currentSelf?.domains?.[label]);
+    if (aspiration || episode) topics.push({ label, value: { kind: 'aspiration_experience', aspiration, episode } });
+  }
+  if (!topics.length) {
+    const aspiration = onboardingText(profile.bestPossibleSelf.writeup);
+    const episode = onboardingText(profile.currentSelf?.writeup);
+    if (aspiration || episode) topics.push({ label: 'My reflections', value: { kind: 'aspiration_experience', aspiration, episode } });
+  }
+  topics.push({ label: own, value: { kind: 'aspiration_experience', aspiration: '', episode: '' } });
+  return topics;
+}
+
+export function philosophyTopic(profile: ParticipantProfile, draft: Record<string, unknown>) {
+  const topics = topicsFor(profile);
+  const edits = (draft.topicEdits ?? {}) as TopicEdits;
+  const saved = draft.experience as PhilosophyExperience | undefined;
+  const previous = edits[earlier] ?? (!draft.topic && saved);
+  if (previous) topics.unshift({ label: earlier, value: previous });
+  const selected = topics.find(t => t.label === draft.topic)
+    ?? (previous ? topics[0] : topics.find(t => t.value.aspiration && t.value.episode) ?? topics[0]);
+  const value = saved ?? selected.value;
+  // Old drafts created before participants answered either feeling question
+  // can move straight into the dialogue without losing any text.
+  const experience: PhilosophyExperience = !('kind' in value) && !value.expectedFeeling && !value.actualFeeling
+    ? { kind: 'aspiration_experience', aspiration: value.aspiration, episode: value.episode } : value;
+  return { topics, topic: selected.label, experience, edits };
+}
+
+const labels = { aspiration: 'What I hope for', episode: 'What I’ve experienced' };
+const placeholders = {
+  aspiration: 'Something you want for yourself…',
+  episode: 'A moment you remember or what everyday life has been like…',
+};
+
+function FocusRow({ name, text, limit, change }: {
+  name: keyof typeof labels; text: string; limit: number; change: (value: string) => void;
 }) {
-  const field = (key: keyof PhilosophyExperience, label: string, placeholder: string) => (
-    <label className="field">
-      <span className="field-label">{label}</span>
-      <textarea className="textarea" rows={2} placeholder={placeholder} maxLength={experienceLimits[key]}
-        value={value[key]} onChange={event => change({ ...value, [key]: event.target.value })} />
-    </label>
-  );
+  const [editing, setEditing] = useState(!text || text.length > limit);
+  const id = 'philosophy-' + name;
+  const tooLong = text.length > limit;
+  return <div className="focus-row">
+    <div className="focus-row-heading">
+      <label htmlFor={editing ? id : undefined}>{labels[name]}</label>
+      <button className="focus-edit" type="button" aria-label={(editing ? 'Done editing ' : 'Edit ') + labels[name]}
+        disabled={editing && (!text.trim() || tooLong)} onClick={() => setEditing(!editing)}>
+        {editing ? 'Done' : 'Edit'}
+      </button>
+    </div>
+    {editing ? <>
+      <textarea className="textarea" id={id} rows={3} value={text} placeholder={placeholders[name]}
+        maxLength={limit} onChange={event => change(event.target.value)}
+        aria-invalid={tooLong} aria-describedby={tooLong ? id + '-hint' : undefined} />
+      {tooLong && <p className="field-error" id={id + '-hint'}>Choose a shorter excerpt to explore ({text.length} of {limit} characters).</p>}
+    </> : <p>{text}</p>}
+  </div>;
+}
+
+export function ExperienceForm({ focus, change, proceed, busy, matched }: {
+  focus: ReturnType<typeof philosophyTopic>; change: (value: PhilosophyExperience, topic: string) => void;
+  proceed: () => void; busy: boolean; matched: boolean;
+}) {
+  const { topics, topic, experience: value, edits } = focus;
+  const limits = 'kind' in value ? focusLimits : experienceLimits;
+  const edit = (patch: Partial<Pick<PhilosophyExperience, 'aspiration' | 'episode'>>) => change({ ...value, ...patch }, topic);
   return <>
-    <h2>What did pursuing a goal feel like?</h2>
-    <p className="lead">Choose one goal and a moment when you worked toward it. A few words are enough.</p>
+    <h2>What would you like to explore?</h2>
+    <p className="lead focus-lead">{topic === own
+      ? 'Choose one hope and a real experience that goes with it. A few words are enough.'
+      : 'How does what you hoped for compare with everyday life? You can edit either part or choose another topic.'}</p>
     <fieldset className="philosophy-experience" disabled={busy}>
-      {field('aspiration', 'What did you want to do or become?', 'Use a goal from your best possible self or write another one.')}
-      {field('episode', 'What happened in one specific moment?', 'For example, I led my first team meeting.')}
-      <div className="philosophy-feelings">
-        {field('expectedFeeling', 'How did you expect to feel?', 'I expected…')}
-        {field('actualFeeling', 'How did you feel at the time?', 'I felt…')}
+      {topics.length > 1 && <label className="focus-topic">
+        <span>Topic</span>
+        <select className="select-input" value={topic} onChange={event => {
+          const next = topics.find(item => item.label === event.target.value)!;
+          change(edits[next.label] ?? next.value, next.label);
+        }}>
+          {topics.map(item => <option key={item.label}>{item.label}</option>)}
+        </select>
+      </label>}
+      <div className="focus-pair" key={topic}>
+        <FocusRow name="aspiration" text={value.aspiration} limit={limits.aspiration} change={aspiration => edit({ aspiration })} />
+        <FocusRow name="episode" text={value.episode} limit={limits.episode} change={episode => edit({ episode })} />
       </div>
-      <p className="field-hint">The feelings can be the same, different or mixed. “I’m unsure” is fine too.</p>
+      {!('kind' in value) && <details className="focus-previous" open={!validExperience(value)}>
+        <summary>Your earlier feelings</summary>
+        <div className="philosophy-feelings">
+          {(['expectedFeeling', 'actualFeeling'] as const).map(key => <label className="field" key={key}>
+            <span className="field-label">{key === 'expectedFeeling' ? 'What I expected to feel' : 'How I felt'}</span>
+            <textarea className="textarea" value={value[key]} maxLength={experienceLimits[key]}
+              onChange={event => change({ ...value, [key]: event.target.value }, topic)} />
+          </label>)}
+        </div>
+      </details>}
+      <p className="focus-hint">Eudia will use these two reflections to suggest four philosophers. It’s fine if your experience matches what you hoped for.</p>
       <div className="actions">
         <button className="btn" type="button" disabled={!validExperience(value)} onClick={proceed}>
-          {busy ? 'Finding perspectives…' : 'Find four perspectives'}
+          {busy ? 'Finding perspectives…' : matched ? 'See my choices' : 'Find my philosophers'}
         </button>
       </div>
     </fieldset>
   </>;
+}
+
+export function FocusSummary({ value }: { value: PhilosophyExperience }) {
+  return <dl className="focus-summary">
+    <div><dt>{labels.aspiration}</dt><dd>{value.aspiration}</dd></div>
+    <div><dt>{labels.episode}</dt><dd>{value.episode}</dd></div>
+  </dl>;
 }
 
 export function StanceChoices({ value, change }: {

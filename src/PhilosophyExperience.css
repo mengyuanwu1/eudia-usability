@@ -1,5 +1,27 @@
 .philosophy-experience, .philosophy-stance { border: 0; margin: 0; padding: 0; min-width: 0; }
 .philosophy-experience .textarea { min-height: 76px; }
+.focus-lead { margin-bottom: 20px; }
+.focus-topic { display: flex; align-items: center; gap: 14px; margin-bottom: 16px; color: #244f53; font-weight: 700; font-size: 15px; }
+.focus-topic .select-input { width: auto; max-width: 100%; min-width: 0; padding: 9px 28px 9px 12px; color: #126d6b; }
+.focus-pair { background: white; border: 1px solid #bedfde; border-radius: 14px; overflow: hidden; }
+.focus-row { padding: 13px 20px 18px; }
+.focus-row + .focus-row { border-top: 1px solid #d3e9e8; background: #effaf8; }
+.focus-row-heading { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 4px; }
+.focus-row-heading label, .focus-summary dt { color: #176f6a; font: 800 14px/1.5 Manrope,sans-serif; }
+.focus-edit { background: transparent; color: #236867; border: 0; border-radius: 6px; font-size: 13px; font-weight: 700; min-height: 34px; padding: 5px 9px; margin-right: -6px; text-decoration: underline; text-underline-offset: 3px; }
+.focus-edit:hover:not(:disabled) { background: #dcf2f0; }
+.focus-edit:disabled { opacity: .55; }
+.focus-row > p:not(.field-error), .focus-summary dd { margin: 0; color: #254d50; font-size: 16px; line-height: 1.55; overflow-wrap: anywhere; white-space: pre-wrap; }
+.focus-hint { color: #527174; font-size: 14px; line-height: 1.55; margin: 15px 0 0; }
+.philosophy-experience .actions, .philosopher-grid + .actions { margin-top: 20px; }
+.focus-previous { margin-top: 14px; color: #316d6c; font-size: 14px; }
+.focus-previous summary { cursor: pointer; font-weight: 700; line-height: 1.5; padding-block: 5px; }
+.focus-previous .philosophy-feelings { margin-top: 8px; }
+.focus-summary { margin: 16px 0; display: grid; gap: 14px; }
+.focus-summary dd { margin-top: 3px; font-size: 15px; }
+.focus-question { font-size: 17px; font-weight: 700; color: #184f52; line-height: 1.5; }
+.philosopher-chat-turn .chat-line { overflow-wrap: anywhere; min-width: 0; }
+.philosopher-chat-stream { grid-template-columns: minmax(0,1fr); }
 .philosophy-feelings { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .philosophy-feelings .field { margin-bottom: 6px; }
 .philosophy-stance { margin: 16px 0; }
@@ -8,5 +30,8 @@
 .philosophy-stance button { margin: 4px 6px 2px 0; padding: 8px 12px; min-height: 40px; border: 1px solid #b5d6d6; border-radius: 10px; color: #285c5d; background: white; font-size: 14px; }
 .philosophy-stance button[aria-pressed=true] { color: #075b57; background: #c9efeb; border-color: #36a8a0; }
 @media (max-width: 640px) {
+  .focus-row { padding: 10px 14px 15px; }
+  .focus-row > p:not(.field-error) { font-size: 15px; }
+  .focus-topic .select-input { flex: 1; padding-right: 6px; font-size: 14px; }
   .philosophy-feelings { grid-template-columns: minmax(0, 1fr); }
 }

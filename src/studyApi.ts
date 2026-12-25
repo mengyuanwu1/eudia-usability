@@ -1424,13 +1424,14 @@ export async function runPhilosophy(input: {
   messages: ChatMessage[];
   experience: PhilosophyExperience;
   recommendationReason: string;
+  perspectiveQuestion?: string;
   stance?: PhilosophyStance;
 }): Promise<{ reply: string; guided?: boolean }> {
   if (backendMode === 'demo') {
     const person = PHILOSOPHERS.find(item => item.id === input.philosopher);
     if (!person) throw new Error('Choose a listed philosopher.');
     const replies = input.messages.filter(message => message.role === 'user').map(message => message.content);
-    return { reply: guidedPhilosophyReply(person, input.experience, replies, input.recommendationReason, input.stance), guided: true };
+    return { reply: guidedPhilosophyReply(person, input.experience, replies, input.recommendationReason, input.stance, input.perspectiveQuestion), guided: true };
   }
   return callStudy<{ reply: string; guided?: boolean }>('studyPhilosophyTurn', input);
 }
