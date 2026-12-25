@@ -2455,14 +2455,14 @@ function ReflectionBaseline({ state, draft, update, busy, editing, editingCalend
 
   return <div className="reflection-writing">
     <h2 tabIndex={-1} ref={heading}>Look back and reflect.</h2>
-    <p className="lead">Write a few words about what you remember from each event.</p>
+    <p className="lead">Take a moment to reflect on each event. What comes to mind?</p>
     <ReflectionSelection dayLabel={dayLabel(dayKey)} count={selected.length} busy={busy}
       onChange={() => update({ choosingEvents: true })} />
     {selected.map(event => {
       const value = answers[event.id]?.reflection ?? '';
       return <ReflectionEventCard key={event.id} event={event} day={dayKey} status={value.trim() ? 'Reflected' : undefined}>
         <textarea className="textarea" aria-label={`Your reflection on ${event.title}`} maxLength={2000} rows={2}
-          placeholder="What do you remember about this event?" disabled={busy} value={value}
+          placeholder="Write your reflection here…" disabled={busy} value={value}
           onChange={input => update({ eventReflections: { ...answers,
             [event.id]: { reflection: input.target.value, skipped: false },
           } })} />
