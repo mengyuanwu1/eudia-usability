@@ -323,7 +323,7 @@ export function AffectReflection({ dateKey, dayText, events, draft, update, busy
             </div>
           </>}
           {view === 'alignment' && <>
-            <Scale name={`meaning-${event.id}`} title="How meaningful was this moment to you?" low="Not meaningful" high="Very meaningful" value={item.meaningRating} disabled={controlsDisabled} onChange={(value) => updateEvent(event.id, { meaningRating: value })} />
+            <Scale name={`meaning-${event.id}`} title="How much did this event support your aspirations?" low="Not at all" high="A great deal" value={item.meaningRating} disabled={controlsDisabled} onChange={(value) => updateEvent(event.id, { meaningRating: value })} />
           </>}
           {view === 'now' && <>
             <div className="affect-rating-pair">
@@ -437,8 +437,8 @@ export function AffectReflection({ dateKey, dayText, events, draft, update, busy
       count: ratedEvents.length, ready: duringRated, next: 'alignment', action: 'Continue to meaning',
     },
     {
-      phase: 'alignment', label: 'Meaning', title: 'How meaningful were these events to you?',
-      hint: 'Rate each event from 1 to 5.',
+      phase: 'alignment', label: 'Meaning', title: 'How did these events support the future you want?',
+      hint: 'Think back to the life you imagined and the person you hope to become.',
       count: meaningEvents.length, ready: meaningRated, next: 'now',
       action: affectSkipped ? 'Continue to Eudia' : 'Continue to how you feel now',
     },

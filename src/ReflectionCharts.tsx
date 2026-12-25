@@ -78,7 +78,7 @@ export function ReflectionCharts({ events, metricKey, showDay, selectedId, onMet
         </div>
       </> : <>
         <h3>How did each part of your day feel?</h3>
-        <p className="reflection-caption">How you felt during each event and how meaningful it was to you, from 1 to 5.</p>
+        <p className="reflection-caption">Compare your 1–5 ratings and consider how each event supported your aspirations.</p>
       </>}
       <div className="reflection-event-list" role="group" aria-label="Choose an event to explore">
         {!metric && <div className="reflection-columns reflection-day-row" aria-hidden="true">
