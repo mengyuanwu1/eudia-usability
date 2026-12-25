@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { CalendarEvent } from './studyApi';
+import { CalendarDayGrid } from './CalendarDayGrid';
 import './ReflectionEvents.css';
 
 export const MIN_REFLECTION_EVENTS = 3;
@@ -48,8 +49,7 @@ export function ReflectionEventPicker({ day, dateLabel, events, initialIds, onCo
   const [selected, setSelected] = useState(() => new Set(initialIds));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
-  const [changed, setChanged] = useState(false);
-  const ids = selectionForDay(events, [...selected]).map(event => event.id);
+  const ids = events.filter(event => selected.has(event.id)).map(event => event.id);
   const needed = MIN_REFLECTION_EVENTS - ids.length;
   const unavailable = busy || saving || disabled;
   const header = useRef<HTMLHeadingElement>(null);
@@ -67,35 +67,24 @@ export function ReflectionEventPicker({ day, dateLabel, events, initialIds, onCo
   };
   return <section className="reflection-picker" aria-labelledby="reflection-picker-title">
     <h2 ref={header} tabIndex={-1} id="reflection-picker-title">Choose events to reflect on</h2>
-    <p className="lead">Select at least {MIN_REFLECTION_EVENTS} events from your calendar.
-      {next === 'write' ? ' You’ll write a few words about each one.' : ' You’ll rate how each one felt and how much it mattered.'}</p>
+    <p className="lead">{fromBaseline
+      ? <>Your Version 1 events are preselected. Tap to change them and keep at least {MIN_REFLECTION_EVENTS}.</>
+      : <>Tap at least {MIN_REFLECTION_EVENTS} events to {next === 'write' ? 'write about' : 'rate'}. Tap again to deselect.</>}</p>
     {controls}
-    {events.length < MIN_REFLECTION_EVENTS ? (
+    {!disabled && events.length < MIN_REFLECTION_EVENTS && (
       <p className="affect-notice" role="status">Choose or add a day with at least {MIN_REFLECTION_EVENTS} events to continue.</p>
-    ) : <>
-      <fieldset className="reflection-picker-list" disabled={unavailable}>
-        <legend>{dateLabel}</legend>
-        {fromBaseline && !changed && <p className="reflection-picker-hint">Your events from Version 1 are checked. Keep them or choose others.</p>}
-        <div className="reflection-picker-rows">
-          {events.map(event => (
-            <label key={event.id} className={selected.has(event.id) ? 'is-chosen' : ''}>
-              <input type="checkbox" checked={selected.has(event.id)} onChange={() => {
-                setError('');
-                setChanged(true);
-                setSelected(previous => {
-                  const result = new Set(previous);
-                  if (result.has(event.id)) result.delete(event.id);
-                  else result.add(event.id);
-                  return result;
-                });
-              }} />
-              <strong>{event.title}</strong>
-              <span>{eventTime(event, day)}</span>
-            </label>
-          ))}
-        </div>
-      </fieldset>
-      {disabled && <p className="field-hint">Save or cancel your calendar changes to continue.</p>}
+    )}
+    {!disabled && events.length > 0 && <>
+      <CalendarDayGrid dateKey={day} dateLabel={dateLabel} events={events} disabled={unavailable}
+        selectedEventIds={selected} onSelectEvent={event => {
+          setError('');
+          setSelected(previous => {
+            const result = new Set(previous);
+            if (result.has(event.id)) result.delete(event.id);
+            else result.add(event.id);
+            return result;
+          });
+        }} />
       {error && <p className="field-error" role="alert">{error}</p>}
       <div className="reflection-picker-actions">
         <span role="status" aria-live="polite">{ids.length} selected{needed > 0 && <span> · Choose {needed} more</span>}</span>

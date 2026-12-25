@@ -1666,7 +1666,7 @@ export default function App() {
           setStudy(saved);
           setSessionDrafts(previous => ({
             ...previous,
-            reflection_baseline: draftFromSavedTestSession('reflection_baseline', next),
+            reflection_baseline: draftFromSavedTestSession('reflection_baseline', saved.sessions.reflection_baseline?.data ?? next),
             ...(next.day !== previousDay ? { reflection_active: {} } : {}),
           }));
           setViewOverride({ step: { kind: 'survey', key, index: sessionOrder.indexOf(key) }, testSessionEdit: true });
@@ -2427,9 +2427,22 @@ function ReflectionBaseline({ state, draft, update, busy, editing, editingCalend
   const ready = confirmed && selected.every(event => answers[event.id]?.reflection.trim());
   const day = reflectionDay(dayKey);
   const savedBaseline = asRecord(state.sessions.reflection_baseline?.data);
-  const legacyMode = editing === true && typeof savedBaseline.reflection === 'string' &&
-    !Array.isArray(savedBaseline.eventReflections) && typeof draft.legacyReflection === 'string';
-  const legacyReflection = typeof draft.legacyReflection === 'string' ? draft.legacyReflection : '';
+  const hasEarlierNote = editing && typeof savedBaseline.reflection === 'string';
+  const earlierNote = typeof draft.legacyReflection === 'string' ? draft.legacyReflection : '';
+  const noteDay = typeof savedBaseline.reflectionDay === 'string' ? savedBaseline.reflectionDay : savedBaseline.day;
+  const noteLabel = typeof noteDay === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(noteDay) ? dayLabel(noteDay) : '';
+  const noteEditor = hasEarlierNote && <details className="reflection-earlier-note">
+    <summary>Your earlier day reflection{noteLabel ? ' · ' + noteLabel : ''}</summary>
+    <label className="field">
+      <span className="field-label">Reflection on the whole day</span>
+      <textarea className="textarea" maxLength={12000} value={earlierNote} disabled={busy}
+        onChange={input => update({ legacyReflection: input.target.value })} />
+    </label>
+    {!confirmed && !Array.isArray(savedBaseline.eventReflections) && <button type="button" className="btn secondary small"
+      disabled={busy || editingCalendar || !earlierNote.trim()}
+      onClick={() => onComplete({ day: savedBaseline.day, reflection: earlierNote.trim() })}>Save earlier reflection</button>}
+    {!earlierNote.trim() && <p className="field-hint">Your saved reflection will be kept if you leave this blank.</p>}
+  </details>;
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
     if (confirmed && heading.current) {
@@ -2438,20 +2451,13 @@ function ReflectionBaseline({ state, draft, update, busy, editing, editingCalend
     }
   }, [confirmed]);
 
-  if (legacyMode) return <>
-    <h2>Look back and reflect.</h2>
-    <p className="lead">Look over your calendar, then reflect on the day as a whole.</p>
-    {calendarControls}
-    {calendar && !editingCalendar && <CalendarDayGrid dateKey={day.key} events={calendar.events} wakeTime={calendar.wakeTime} bedTime={calendar.bedTime} readOnly heading="Your calendar" onSelectRange={() => {}} onEdit={() => {}} />}
-    <label className="field"><span className="field-label">Reflect on your day overall</span><textarea className="textarea lined" maxLength={12000} value={legacyReflection} onChange={(event) => update({ legacyReflection: event.target.value })} placeholder="Looking back on the day, I remember…" /></label>
-    {editingCalendar && <p className="field-hint">Save or cancel your calendar changes before saving the reflection text.</p>}
-    <div className="actions"><button className="btn" disabled={!calendar || !legacyReflection.trim() || busy || editingCalendar} onClick={() => onComplete({ day: day.key, reflection: legacyReflection.trim() })}>{busy ? 'Saving…' : 'Save reflection changes'}</button></div>
+  if (!confirmed) return <>
+    <ReflectionEventPicker key={dayKey} day={dayKey} dateLabel={dayKey ? dayLabel(dayKey) : ''}
+      events={events} controls={calendarControls} busy={busy} disabled={editingCalendar} next="write"
+      initialIds={selected.length ? selected.map(event => event.id) : previousIds}
+      onContinue={ids => update({ day: dayKey, selectedEventIds: ids, choosingEvents: false })} />
+    {!Array.isArray(savedBaseline.eventReflections) && !editingCalendar && noteEditor}
   </>;
-
-  if (!confirmed) return <ReflectionEventPicker key={dayKey} day={dayKey} dateLabel={dayKey ? dayLabel(dayKey) : ''}
-    events={events} controls={calendarControls} busy={busy} disabled={editingCalendar} next="write"
-    initialIds={selected.length ? selected.map(event => event.id) : previousIds}
-    onContinue={ids => update({ day: dayKey, selectedEventIds: ids, choosingEvents: false })} />;
 
   return <div className="reflection-writing">
     <h2 tabIndex={-1} ref={heading}>Look back and reflect.</h2>
@@ -2468,8 +2474,12 @@ function ReflectionBaseline({ state, draft, update, busy, editing, editingCalend
           } })} />
       </ReflectionEventCard>;
     })}
+    {noteEditor}
     <div className="actions"><button className="btn" disabled={!ready || busy || editingCalendar}
-      onClick={() => onComplete(baselineResponsesForEvents(day.key, events, answers, selected.map(event => event.id)))}>
+      onClick={() => onComplete({
+        ...baselineResponsesForEvents(day.key, events, answers, selected.map(event => event.id)),
+        ...(hasEarlierNote && earlierNote.trim() ? { reflection: earlierNote.trim() } : {}),
+      })}>
       {busy ? 'Saving…' : editing ? 'Save reflection changes' : 'Finish reflection'}
     </button></div>
   </div>;

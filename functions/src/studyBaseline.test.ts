@@ -93,3 +93,26 @@ test('only a previously saved legacy baseline can edit the old overall textbox',
   assert.throws(() => parseBaselineReflectionEdit(
     { day, reflection: '   ' }, legacy, ids));
 });
+
+test('adding event responses keeps a legacy note attached to its original date across later edits', () => {
+  const saved = { day: '2026-11-29', reflection: 'My whole day.' };
+  const eventReflections = [...ids].map(eventId => ({ eventId, skipped: false, reflection: 'One event.' }));
+  const selected = { day, eventReflections, selectedEventIds: [...ids] };
+  const converted = parseBaselineReflectionEdit(selected, saved, ids);
+  assert.deepEqual(converted, { day, eventReflections, reflection: saved.reflection, reflectionDay: saved.day });
+  const revised = parseBaselineReflectionEdit(
+    { ...selected, reflection: '  New wording.  ' }, converted, ids);
+  assert.deepEqual(revised, { ...converted, reflection: 'New wording.' });
+  assert.deepEqual(parseBaselineReflectionEdit(selected, revised, ids), revised);
+  const moved = { ...selected, day: '2026-12-03' };
+  assert.deepEqual(parseBaselineReflectionEdit(moved, revised, ids), { ...revised, day: moved.day });
+  assert.deepEqual(parseBaselineReflectionEdit({ ...selected, day: saved.day }, revised, ids),
+    { day: saved.day, eventReflections, reflection: 'New wording.' });
+  assert.throws(() => parseBaselineReflectionEdit({ ...selected, reflectionDay: day }, saved, ids));
+  assert.throws(() => parseBaselineReflectionEdit({ ...selected, reflection: 'Unexpected note' }, response([]), ids));
+  assert.throws(() => parseBaselineReflectionEdit({ day, reflection: 'Stale overall tab.' }, revised, ids));
+  assert.throws(() => parseBaselineReflectionEdit({ ...selected, selectedEventIds: ['meeting'] }, saved, ids));
+  for (const invalid of [null, 2, '   ', 'x'.repeat(12001)]) {
+    assert.throws(() => parseBaselineReflectionEdit({ ...selected, reflection: invalid }, saved, ids));
+  }
+});

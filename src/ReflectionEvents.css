@@ -1,20 +1,13 @@
-.reflection-picker h2, .reflection-writing h2, .affect-flow > h2 { margin-bottom: 9px; font-size: clamp(24px, 4vw, 30px); }
-.reflection-picker h2:focus, .reflection-writing h2:focus, .affect-flow > h2:focus { outline: none; }
+.reflection-picker > h2, .reflection-writing h2, .affect-flow > h2 { margin-bottom: 9px; font-size: clamp(24px, 4vw, 30px); }
+.reflection-picker > h2:focus, .reflection-writing h2:focus, .affect-flow > h2:focus { outline: none; }
 .reflection-picker .lead, .reflection-writing .lead { margin-bottom: 20px; }
-.reflection-picker-list { padding: 0; margin: 0; border: 0; min-width: 0; }
-.reflection-picker-list legend { padding: 0; margin-bottom: 10px; color: #214f53; font-size: 16px; font-weight: 750; }
-.reflection-picker-hint { margin: -1px 0 13px; color: #47686d; font-size: 14px; line-height: 1.5; }
-.reflection-picker-rows { background: white; border: 1px solid #c6dfdf; border-radius: 14px; overflow: hidden; }
-.reflection-picker-rows label { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 12px; min-height: 54px; padding: 11px 16px; cursor: pointer; color: #224e53; }
-.reflection-picker-rows label + label { border-top: 1px solid #dcebea; }
-.reflection-picker-rows label:hover { background: #f3faf9; }
-.reflection-picker-rows label.is-chosen { background: #e5f7f4; color: #0a6865; }
-.reflection-picker-rows label:focus-within { outline: 2px solid #13827e; outline-offset: -2px; }
-.reflection-picker-rows input { width: 20px; height: 20px; margin: 0; accent-color: #087974; cursor: pointer; }
-.reflection-picker-rows strong, .reflection-question header strong { font-size: 15px; font-weight: 700; line-height: 1.35; overflow-wrap: anywhere; }
-.reflection-picker-rows span, .reflection-question header div span { color: #516f74; font-size: 13px; line-height: 1.4; font-variant-numeric: tabular-nums; }
+.reflection-earlier-note { margin-top: 20px; color: #345d60; font-size: 14px; }
+.reflection-earlier-note summary { cursor: pointer; padding: 8px 0; font-weight: 700; }
+.reflection-earlier-note .field { margin: 12px 0; }
+.reflection-question header strong { font-size: 15px; font-weight: 700; line-height: 1.35; overflow-wrap: anywhere; }
+.reflection-question header div span { color: #516f74; font-size: 13px; line-height: 1.4; font-variant-numeric: tabular-nums; }
 .reflection-picker-actions, .reflection-selection-summary { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; justify-content: space-between; color: #176963; font-weight: 700; font-size: 14px; }
-.reflection-picker-actions { position: sticky; bottom: 0; background: #f9fdfd; padding: 14px 0; margin: 5px 0 -12px; z-index: 1; }
+.reflection-picker-actions { margin-top: 16px; }
 .reflection-picker-actions span span { font-weight: 500; color: #536e74; }
 .reflection-picker-actions button { min-width: 120px; }
 .reflection-selection-summary { margin: 0 0 16px; color: #4b6e73; }
@@ -28,13 +21,10 @@
 .reflection-question .field { margin: 0; }
 .reflection-questions { margin-top: 17px; }
 @media (max-width: 620px) {
-  .reflection-picker-rows label { grid-template-columns: auto minmax(0, 1fr); padding: 12px 13px; gap: 3px 12px; }
-  .reflection-picker-rows input { grid-row: 1 / span 2; }
-  .reflection-picker-rows span { grid-column: 2; }
   .reflection-question { padding: 14px; }
   .reflection-question header { align-items: flex-start; }
   .reflection-picker-actions > span { font-size: 13px; }
-  .reflection-picker-actions span span { display: block; }
+  .reflection-picker-actions span span { display: inline; }
   .reflection-picker-actions button { min-width: 104px; }
   .reflection-selection-summary { gap: 0 8px; font-size: 13px; }
 }

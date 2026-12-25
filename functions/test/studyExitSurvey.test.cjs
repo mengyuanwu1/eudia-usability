@@ -205,6 +205,34 @@ test('admins retain reflection and calendar editing after the survey, including 
   assert.deepEqual(doc.sessions[key].survey, legacy);
 });
 
+test('editing an overall admin reflection with chosen events preserves the prior note and exit survey', async t => {
+  const doc = reflectionRun(t);
+  const key = 'reflection_baseline';
+  const selectedEventIds = ['walk', 'writing', 'lunch'];
+  doc.onboarding.calendarByDate[day].events = selectedEventIds.map(id => ({ ...event, id }));
+  const completedAt = '2026-11-30T12:00:00.000Z';
+  const original = { day: '2026-11-30', reflection: 'PRIVATE OVERALL NOTE' };
+  doc.sessions[key] = { completedAt, data: original };
+  await studySaveSurvey.run({ auth: preview, data: { key, answers: legacy } });
+  const { surveySubmittedAt } = doc.sessions[key];
+  const eventReflections = selectedEventIds.map(eventId => ({ eventId, skipped: false, reflection: 'My walk.' }));
+  const next = { day, selectedEventIds, eventReflections };
+  const edit = data => studyUpdateBaselineReflection.run({ auth: preview, data: { data } });
+  await edit({ ...next, reflection: original.reflection });
+  const upgraded = doc.sessions[key];
+  assert.deepEqual(upgraded.data, { day, eventReflections, reflection: original.reflection, reflectionDay: original.day });
+  assert.equal(upgraded.completedAt, completedAt);
+  assert.equal(upgraded.surveySubmittedAt, surveySubmittedAt);
+  assert.deepEqual(upgraded.survey, legacy);
+  assert.equal(doc.sessionAnalysis[key].reflectedEventCount, 3);
+  assert.equal(JSON.stringify(doc.sessionAnalysis[key]).includes(original.reflection), false);
+  await edit(next);
+  assert.equal(doc.sessions[key], upgraded);
+  await assert.rejects(edit({ day, reflection: 'An outdated open tab.' }), { code: 'invalid-argument' });
+  await studySaveSession.run({ auth: preview, data: { key, data: next } });
+  assert.equal(doc.sessions[key], upgraded);
+});
+
 test('a preview admin can replace a skipped survey without changing the activity or another version', async t => {
   const completedAt = '2026-12-01T00:00:00Z';
   const other = { answers: legacy, submittedAt: completedAt };

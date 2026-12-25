@@ -1569,29 +1569,32 @@ export function validateBaselineReflection(
   parseBaselineReflection(value, savedEventIds);
 }
 
-/** Earlier completed baselines contained one overall textbox. Keep those
- * responses editable without allowing new sessions to use the old format. */
+/** A whole-day note belongs to its original date, even when the admin later
+ * chooses events on a different day. Only saved notes can be carried forward. */
 export function parseBaselineReflectionEdit(
   value: unknown, previous: unknown, savedEventIds: ReadonlySet<string>,
-): BaselineReflection | { day: string; reflection: string } {
+): BaselineReflection | { day: string; reflection: string; reflectionDay?: string; eventReflections?: BaselineEventReflection[] } {
   const response = asRecord(value);
   const old = asRecord(previous);
-  if (typeof old['reflection'] === 'string' &&
-    !Array.isArray(old['eventReflections']) && response['eventReflections'] === undefined) {
-    const day = response['day'];
-    if (!isCalendarDateKey(day)) {
-      throw new HttpsError('invalid-argument', 'Choose a saved reflection date.');
-    }
-    if (Object.keys(response).some((key) => key !== 'day' && key !== 'reflection')) {
+  if (typeof old['reflection'] !== 'string') return parseBaselineReflection(value, savedEventIds);
+  const { reflection: submitted, ...events } = response;
+  const day = response['day'];
+  if (!isCalendarDateKey(day)) {
+    throw new HttpsError('invalid-argument', 'Choose a saved reflection date.');
+  }
+  const reflection = cleanText(submitted === undefined && Array.isArray(events['eventReflections'])
+    ? old['reflection'] : submitted, 12000, 'Day reflection');
+  if (!reflection) throw new HttpsError('invalid-argument', 'Reflect on your day before continuing.');
+  const original = old['reflectionDay'] ?? old['day'];
+  const note = { reflection, ...(isCalendarDateKey(original) && original !== day ? { reflectionDay: original } : {}) };
+  // An open, old tab may edit only the note until event responses have been added.
+  if (!Array.isArray(old['eventReflections']) && events['eventReflections'] === undefined) {
+    if (Object.keys(events).some(key => key !== 'day')) {
       throw new HttpsError('invalid-argument', 'Day reflection contains an unsupported field.');
     }
-    const reflection = cleanText(response['reflection'], 12000, 'Day reflection');
-    if (!reflection) {
-      throw new HttpsError('invalid-argument', 'Reflect on your day before continuing.');
-    }
-    return { day, reflection };
+    return { day, ...note };
   }
-  return parseBaselineReflection(value, savedEventIds);
+  return { ...parseBaselineReflection(events, savedEventIds), ...note };
 }
 
 function parseSurvey(key: SessionKey, value: unknown): SurveyAnswers {
@@ -2559,7 +2562,9 @@ export const studySaveSession = onCall({ region: REGION }, async (request) => {
       }
       const ids = new Set(dayEvents.map((event) => event.id));
       if (key === 'reflection_baseline') {
-        data = parseBaselineReflection(sessionData, ids);
+        data = editableAdmin && previous?.completedAt && !previous.skippedAt && Array.isArray(sessionData['eventReflections'])
+          ? parseBaselineReflectionEdit(sessionData, previous.data, ids)
+          : parseBaselineReflection(sessionData, ids);
       } else {
         validateActiveReflection(sessionData, ids);
         if (selectedReflection) {
