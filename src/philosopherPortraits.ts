@@ -1,6 +1,7 @@
 export type PhilosopherPortrait = {
   src: string;
   alt: string;
+  position?: string;
   credit: string;
   sourceUrl: string;
   license: string;
@@ -14,6 +15,7 @@ const commons = (filename: string) =>
 export const PHILOSOPHER_PORTRAITS: Record<string, PhilosopherPortrait> = {
   aristotle: {
     src: asset('aristotle.jpg'),
+    position: 'center 90%',
     alt: 'Sculptural bust depicting Aristotle; this is a later artistic representation.',
     credit: 'Bust photograph by Ktrepas',
     sourceUrl: commons('Aristotle bust.jpg'),
@@ -37,6 +39,7 @@ export const PHILOSOPHER_PORTRAITS: Record<string, PhilosopherPortrait> = {
   },
   confucius: {
     src: asset('confucius.jpg'),
+    position: 'center 46%',
     alt: 'Eighteenth-century painted depiction of Confucius, not a contemporary portrait.',
     credit: 'Painting by Kano Michinobu',
     sourceUrl: commons('Portrait of Confucius by Michinobu Kano.jpg'),
@@ -44,6 +47,7 @@ export const PHILOSOPHER_PORTRAITS: Record<string, PhilosopherPortrait> = {
   },
   bell_hooks: {
     src: asset('bell_hooks.jpg'),
+    position: 'right center',
     alt: 'Photograph of bell hooks speaking in 2014.',
     credit: 'Alex Lozupone (Tduk), cropped',
     sourceUrl: commons('Bell hooks, October 2014 (cropped).jpg'),
@@ -81,6 +85,7 @@ export const PHILOSOPHER_PORTRAITS: Record<string, PhilosopherPortrait> = {
   },
   laozi: {
     src: asset('laozi.jpg'),
+    position: 'center 48%',
     alt: 'Thirteenth-century painted depiction of Laozi, not a contemporary portrait.',
     credit: 'Painting by Mokkei; Okayama Prefectural Museum of Art',
     sourceUrl: commons('Laozi by Mokkei (Okayama Prefectural Museum of Art).jpg'),

@@ -10,7 +10,7 @@ import {
   type PhilosophyInquiry, type PhilosophyStage,
 } from '../functions/src/philosophyDialogue';
 import { PHILOSOPHER_INTRODUCTIONS } from './philosopherIntroductions';
-import { PHILOSOPHER_PORTRAITS } from './philosopherPortraits';
+import { PHILOSOPHER_PORTRAITS, type PhilosopherPortrait } from './philosopherPortraits';
 
 type Props = {
   profile: ParticipantProfile; draft: Record<string, unknown>;
@@ -25,7 +25,7 @@ const emptyChat = {
 };
 
 function Transcript({ messages, name, portrait, sending, summary }: {
-  messages: ChatMessage[]; name: string; portrait?: string; sending: boolean; summary: boolean;
+  messages: ChatMessage[]; name: string; portrait?: PhilosopherPortrait; sending: boolean; summary: boolean;
 }) {
   const stream = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -40,7 +40,7 @@ function Transcript({ messages, name, portrait, sending, summary }: {
   return <div ref={stream} className="chat-stream philosopher-chat-stream" role="log"
     aria-label={`Conversation with ${name}`} tabIndex={0}>
     {turns.map(({ role, content }, index) => <div className={`philosopher-chat-turn ${role}`} key={index}>
-      {role === 'assistant' && portrait && <img className="philosopher-chat-avatar" src={portrait} alt="" />}
+      {role === 'assistant' && portrait && <img className="philosopher-chat-avatar" src={portrait.src} style={{ objectPosition: portrait.position }} alt="" />}
       <div className={`chat-line ${role}`}>
         <span className="chat-speaker">{role === 'assistant' ? name : 'You'}
           {summary && index === turns.length - 1 && ' · Summary'}</span>
@@ -65,9 +65,11 @@ export function PhilosophyActive({ profile, draft, update, busy, onComplete, tra
   const suggestion = typeof draft.tension === 'string' ? draft.tension : previousQuestion;
   const wording = inquiry?.status === 'edited' ? inquiry.text : suggestion;
   const editTension = () => update({ phase: 'inquiry', editingInquiry: true, correction: wording });
-  const phase = draft.phase === 'experience' || !validExperience(draft.experience) ? 'experience'
-    : draft.phase === 'inquiry' && suggestion ? 'inquiry' : !recommendation ? 'experience'
-    : selected && ['education', 'reason', 'chat'].includes(String(draft.phase)) ? draft.phase : 'choose';
+  // Older drafts may have stopped on the separate rationale screen.
+  const savedPhase = draft.phase === 'reason' ? 'education' : draft.phase;
+  const phase = savedPhase === 'experience' || !validExperience(draft.experience) ? 'experience'
+    : savedPhase === 'inquiry' && suggestion ? 'inquiry' : !recommendation ? 'experience'
+    : selected && (savedPhase === 'education' || savedPhase === 'chat') ? savedPhase : 'choose';
   const messages = Array.isArray(draft.messages) ? draft.messages as ChatMessage[] : [];
   const stages = Array.isArray(draft.stages) ? draft.stages as PhilosophyStage[] : [];
   const input = typeof draft.input === 'string' ? draft.input : '';
@@ -199,7 +201,7 @@ export function PhilosophyActive({ profile, draft, update, busy, onComplete, tra
   return <>
     <h2 ref={heading} tabIndex={-1}>{phase === 'inquiry' ? 'Does this capture it?'
       : phase === 'choose' ? 'Who would you like to talk with?'
-      : phase === 'education' ? `Meet ${selected?.name}.` : phase === 'reason' ? `Why ${selected?.name}?`
+      : phase === 'education' ? `Meet ${selected?.name}.`
         : `A conversation with ${selected?.name}`}</h2>
     {phase === 'inquiry' && <InquiryReview experience={experience} wording={wording}
       original={suggestion} own={inquiry?.status === 'edited'} earlier={!!previousQuestion}
@@ -228,28 +230,49 @@ export function PhilosophyActive({ profile, draft, update, busy, onComplete, tra
     </>}
     {phase === 'education' && selected && <>
       <div className="philosopher-intro">
-        {portrait && <figure className="philosopher-portrait"><img src={portrait.src} alt={portrait.alt} /><figcaption>Image: <a href={portrait.sourceUrl} target="_blank" rel="noopener noreferrer">{portrait.credit}</a> · <a href={portrait.licenseUrl ?? portrait.sourceUrl} target="_blank" rel="noopener noreferrer">{portrait.license}</a></figcaption></figure>}
-        <div className="philosopher-bio"><p className="prompt-meta">ABOUT {selected.name.toUpperCase()}</p><p>{introduction?.bio ?? selected.summary}</p>{introduction?.bioSourceUrl && <a className="philosopher-source" href={introduction.bioSourceUrl} target="_blank" rel="noopener noreferrer">Learn more about {selected.name}</a>}</div>
+        {portrait && <figure className="philosopher-portrait">
+          <img src={portrait.src} style={{ objectPosition: portrait.position }} alt={portrait.alt} />
+          <figcaption>
+            <a href={portrait.sourceUrl} target="_blank" rel="noopener noreferrer">{portrait.credit}</a>
+            {' · '}<a href={portrait.licenseUrl ?? portrait.sourceUrl} target="_blank" rel="noopener noreferrer">{portrait.license}</a>
+          </figcaption>
+        </figure>}
+        <p className="philosopher-bio">{introduction?.bio ?? selected.summary}</p>
+        {introduction && <div className="philosopher-quote">
+          <blockquote>“{introduction.quote}”</blockquote>
+          <a className="philosopher-source" href={introduction.quoteSourceUrl} target="_blank" rel="noopener noreferrer">
+            {introduction.quoteAttribution}
+          </a>
+        </div>}
+        <details className="focus-previous philosopher-more">
+          <summary>More about this idea</summary>
+          <p>{idea}</p>
+          {introduction?.bioSourceUrl && <a className="philosopher-source" href={introduction.bioSourceUrl}
+            target="_blank" rel="noopener noreferrer">Learn more about {selected.name}</a>}
+        </details>
       </div>
-      <div className="education-card philosophy-learning-card">
-        <div><p className="prompt-meta">ONE IDEA TO EXPLORE</p><p>{idea}</p></div>
-        {introduction && <div className="philosopher-quote"><blockquote>“{introduction.quote}”</blockquote>
-          <a className="philosopher-source" href={introduction.quoteSourceUrl} target="_blank" rel="noopener noreferrer">{introduction.quoteAttribution}</a></div>}
-      </div>
-      <div className="actions"><button className="btn" onClick={() => update({ phase: 'reason' })}>Why this philosopher?</button><button className="btn ghost" onClick={() => update({ phase: 'choose' })}>Back to choices</button></div>
-    </>}
-    {phase === 'reason' && selected && <>
-      <FocusSummary value={experience} inquiry={inquiry} />
-      <div className="panel tint"><p className="prompt-meta">{chosenForSuggestion ? 'WHY EUDIA SUGGESTED THIS PERSON' : 'HOW THIS PERSPECTIVE COULD FIT'}</p>
+      <section className="panel tint philosopher-match">
+        <h3>{chosenForSuggestion ? `Why Eudia suggested ${selected.name}` : 'How this perspective fits'}</h3>
         <p className="body-copy">{whyThisPerson}</p>
         {selected.question && <p className="focus-question">{selected.question}</p>}
+        <details className="focus-previous">
+          <summary>What you shared</summary>
+          <FocusSummary value={experience} inquiry={inquiry} />
+        </details>
+      </section>
+      <div className="actions philosopher-actions">
+        <button className="btn" disabled={busy || sending} onClick={() => void sendTurn()}>
+          {sending ? 'Beginning…' : 'Start conversation'}
+        </button>
+        <button className="btn ghost" disabled={busy || sending} onClick={() => update({ phase: 'choose' })}>
+          Back to choices
+        </button>
       </div>
-      <div className="actions"><button className="btn" disabled={sending} onClick={() => void sendTurn()}>{sending ? 'Beginning…' : 'Start conversation'}</button><button className="btn ghost" disabled={sending} onClick={() => update({ phase: 'education' })}>Back to introduction</button></div>
     </>}
     {phase === 'chat' && selected && <>
       <p className="body-copy">Eudia is using AI to explore {selected.name}’s ideas with you. Ask a question, disagree, or follow a thought that interests you.</p>
       <details className="focus-previous"><summary>What you shared</summary><FocusSummary value={experience} inquiry={inquiry} /></details>
-      <Transcript messages={messages} name={selected.name} portrait={portrait?.src} sending={sending} summary={completed} />
+      <Transcript messages={messages} name={selected.name} portrait={portrait} sending={sending} summary={completed} />
       {localError && <div className="inline-error" role="alert">{localError}</div>}
       {!sending && (!messages.length || awaitingAssistant) && <div className="dialogue-recovery">
         {backup && <p className="body-copy" role="status">The live reply wasn’t available. You can try again or use a guided {draft.closing ? 'summary' : 'prompt'} for this turn.</p>}
