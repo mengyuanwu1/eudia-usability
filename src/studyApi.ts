@@ -1407,15 +1407,13 @@ export async function askChallengeQuestion(
     const prompts = [
       'What stands out to you about that moment?',
       'How did that influence what you wanted to do next?',
-      'Was there a time when this felt different? What was different then?',
+      'Looking back, when did this feel different for you?',
       'What would you want to make room for, given how that felt?',
       'What else feels important to understand about this?',
     ];
     return prompts[turns.length % prompts.length];
   }
-  // Existing deployments and older clients use an untagged first feeling request.
-  const { question } = await callStudy<{ question: string }>('studyChallengeDiscoveryTurn',
-    stage === 'feeling' ? { discovery } : { stage, discovery });
+  const { question } = await callStudy<{ question: string }>('studyChallengeDiscoveryTurn', { stage, discovery });
   return question;
 }
 

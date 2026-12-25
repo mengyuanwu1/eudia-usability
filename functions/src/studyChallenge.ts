@@ -130,7 +130,7 @@ export const challengeBarrierPrompt = [
 
 export const challengeFeelingPrompt = [
   discoveryInstructions,
-  'In at most 25 words, ask how one concrete moment felt as they considered acting on their goal. Distinguish practical circumstances from emotions. Limited time is a circumstance, so ask how it felt to face the time constraint rather than saying "when you felt limited time".',
+  'In at most 25 words, stay with the moment they just described. Invite them to notice what they felt about starting, continuing or setting the activity aside. Do not repeat the whole scenario. Distinguish practical circumstances from emotions. Limited time is a circumstance, so never say "when you felt limited time".',
   'If they already named a feeling or state, follow that detail and ask how it showed up or shaped what they did next. If they describe no barrier, ask how pursuing their goal feels.',
 ].join(' ');
 
@@ -138,7 +138,8 @@ export const challengeExplorationPrompt = [
   discoveryInstructions,
   'The participant chose to keep exploring. Their first reply about feelings is feeling, followed by completed exploration pairs in chronological order. Respond to the latest answer, or feeling if there are no pairs. The participant’s own words and corrections take precedence over any earlier interpretation or question.',
   'Follow their thread in at most 45 words. You may first offer a brief, specific reflection or respond directly to a question they asked. Then ask one fresh question that goes a little deeper. Avoid stock acknowledgements, parroting, repeated questions and lists of options.',
-  'Explore the experience around trying to act. Follow what they notice in their body, what they anticipated, a feeling beneath another feeling if they suggest one, or how it affected what felt possible. Choose only one angle that fits. For tiredness, let them describe the tiredness in that moment without assuming it masks another emotion.',
+  'Accept a feeling as they describe it. Never ask how they know they feel it or ask them to prove it. When the first reply is a short label such as tired, gently invite what it was like to want this particular goal while feeling that way, or what, if anything, came up alongside it. Allow simple physical fatigue to stand on its own.',
+  'Follow the emotional significance of their own details. Where they name mixed feelings, reflect the tension in a few words. Where they describe worry or pressure, explore what felt at stake or what they needed. Let them stay with an experience before considering what to do. Avoid making every turn another request to describe the same feeling.',
   'Stay with material constraints when that is what matters to them. If they decline a topic, shift to what they would like to explore or what would fit their circumstances. Never force an emotional explanation, teach, pressure them to act, or push for a plan.',
 ].join(' ');
 

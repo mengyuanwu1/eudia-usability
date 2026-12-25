@@ -48,8 +48,9 @@ export function sameDiscovery(a?: ChallengeDiscovery, b?: ChallengeDiscovery) {
 // When only a saved proposal is available, reopen its last answer in the
 // composer. The participant can build on it without repeating the interview.
 function resume(saved: ChallengeDiscovery): Preparation {
-  const last = saved.exploration?.at(-1);
-  if (last) return { ...saved, stage: 'explore', exploration: saved.exploration!.slice(0, -1),
+  const { exploration = [] } = saved;
+  const last = exploration.at(-1);
+  if (last) return { ...saved, stage: 'explore', exploration: exploration.slice(0, -1),
     question: last.question, reply: last.answer };
   return { ...saved, stage: 'feeling', question: saved.feelingQuestion || standardOpening.skipped };
 }
@@ -215,17 +216,20 @@ export function ChallengeConversation({ profile, preparation, saved, onChange, o
     if (edit && next.barrier === original.barrier) return revise();
     void ask('feeling', next);
   };
+  const unchangedReply = edit && discussing && (stage === 'feeling'
+    ? feeling.trim() === original.feeling
+    : response.trim() === original.exploration?.[exploration.length]?.answer);
   const followUp = () => {
     if (!response.trim() || full) return;
-    if (edit && (stage === 'feeling' ? feeling.trim() === original.feeling
-      : response.trim() === original.exploration?.[exploration.length]?.answer)) return revise();
+    if (unchangedReply) return revise();
     void ask('explore', submitted(current));
   };
   const propose = () => {
     if (pending) return;
-    const next = submitted(current);
-    if (edit) commit(current);
-    onGenerate(next);
+    // Simply opening Edit must never silently discard the replies that followed.
+    const selected = unchangedReply ? original : current;
+    if (edit) commit(selected);
+    onGenerate(submitted(selected));
   };
   const alternatives = topics.filter(topic => topic.domain !== domain);
   const retry = failed && !pending;
@@ -270,7 +274,7 @@ export function ChallengeConversation({ profile, preparation, saved, onChange, o
       {stage === 'focus' && <>
         {error}
         <div className="actions">
-          <button type="button" className="btn" disabled={!opening} onClick={submitGap}>{retry ? 'Try again' : 'Yes, let’s explore this'}</button>
+          <button type="button" className="btn" disabled={!opening} onClick={submitGap}>{asking ? 'Eudia is thinking…' : retry ? 'Try again' : 'Yes, let’s explore this'}</button>
           <button type="button" className="btn secondary" onClick={() => change({ stage: 'edit' })}>Edit this</button>
           <button type="button" className="btn ghost" onClick={() => choose()}>Something else</button>
         </div>
@@ -289,7 +293,7 @@ export function ChallengeConversation({ profile, preparation, saved, onChange, o
         </label>
         {error}
         <div className="actions">
-          <button className="btn" type="button" disabled={!gap.trim()} onClick={submitGap}>{retry ? 'Try again' : 'Use this focus'}</button>
+          <button className="btn" type="button" disabled={!gap.trim()} onClick={submitGap}>{asking ? 'Eudia is thinking…' : retry ? 'Try again' : 'Use this focus'}</button>
           {!!topics.length && <button type="button" className="btn ghost" onClick={() => choose(topics[0])}>Use my values map</button>}
         </div>
       </>}
@@ -302,11 +306,11 @@ export function ChallengeConversation({ profile, preparation, saved, onChange, o
         </label>
         {error}
         <div className="actions">
-          <button className="btn" type="button" disabled={!barrier.trim()} onClick={() => submitBarrier()}>{retry && !skipping ? 'Try again' : 'Send'}</button>
+          <button className="btn" type="button" disabled={!barrier.trim()} onClick={() => submitBarrier()}>{asking && !skipping ? 'Thinking…' : retry && !skipping ? 'Try again' : 'Send'}</button>
           {retry && <button className="btn secondary" type="button"
             onClick={() => commit({ ...afterBarrier, barrier: skipping ? '' : barrier.trim(), stage: 'feeling',
               opening, feelingQuestion: opening?.skipped || standardOpening.skipped })}>Use a general question</button>}
-          <button className="btn ghost" type="button" onClick={() => submitBarrier(true)}>{retry && skipping ? 'Try skipping again' : 'Skip this question'}</button>
+          <button className="btn ghost" type="button" onClick={() => submitBarrier(true)}>{asking && skipping ? 'Thinking…' : retry && skipping ? 'Try skipping again' : 'Skip this question'}</button>
         </div>
       </>}
       {discussing && <>
@@ -318,16 +322,16 @@ export function ChallengeConversation({ profile, preparation, saved, onChange, o
         {error}
         {full && <p className="field-hint">You’ve reached the conversation limit. You can include one last reply with your step.</p>}
         <div className="actions discovery-actions">
-          {!full && <button className="btn" type="button" disabled={!response.trim()} onClick={followUp}>{retry ? 'Try again' : 'Send'}</button>}
+          {!full && <button className="btn" type="button" disabled={!response.trim()} onClick={followUp}>{asking ? 'Thinking…' : retry ? 'Try again' : 'Send'}</button>}
           <button className={full ? 'btn' : 'btn secondary'} type="button" onClick={propose}>
             {busy ? 'Preparing your step…' : 'Suggest a five-minute step'}
           </button>
         </div>
-        {!full && !edit && <p className="discovery-hint">Send a reply to keep exploring, or ask for a step whenever you’re ready.</p>}
+        {!full && !edit && !asking && <p className="discovery-hint">Send a reply to keep exploring, or ask for a step whenever you’re ready.</p>}
         {!barrier && !edit && <button className="btn ghost small" type="button"
           onClick={() => revise({ ...current, stage: 'barrier' })}>Add what got in the way</button>}
       </>}
-      {asking && <p className="discovery-hint" role="status">Eudia is thinking…</p>}
+      <span className="sr-only" role="status">{asking ? 'Eudia is thinking…' : ''}</span>
     </fieldset>
   </div>;
 }
