@@ -1379,7 +1379,7 @@ export async function suggestQuadrantGap(): Promise<QuadrantGapSuggestion> {
   return { alignment: result.alignment, insights };
 }
 
-export const standardOpening: DiscoveryOpening = {
+const demoOpening: DiscoveryOpening = {
   focus: 'Would you like to explore what might get in the way of this goal?',
   barrier: 'Think of the last time you wanted to work toward this goal. What, if anything, got in the way?',
   skipped: 'When you picture working toward this goal, what feelings come up, if any?',
@@ -1387,7 +1387,7 @@ export const standardOpening: DiscoveryOpening = {
 
 // The opening questions do not require a profile, goal or draft reply.
 export async function getChallengeOpening(): Promise<DiscoveryOpening> {
-  if (backendMode === 'demo') return standardOpening;
+  if (backendMode === 'demo') return demoOpening;
   return callStudy<DiscoveryOpening>('studyChallengeDiscoveryTurn', { stage: 'opening' });
 }
 
@@ -1395,7 +1395,7 @@ export async function askChallengeQuestion(
   stage: 'barrier' | 'feeling' | 'explore', discovery: ChallengeDiscovery,
 ): Promise<string> {
   if (backendMode === 'demo') {
-    if (stage === 'barrier') return standardOpening.barrier;
+    if (stage === 'barrier') return demoOpening.barrier;
     if (stage === 'feeling') return /time|busy|deadline/i.test(discovery.barrier)
       ? 'With so little time, what was it like to think about taking that step?'
       : 'When that happened, what did you notice yourself feeling, if anything?';

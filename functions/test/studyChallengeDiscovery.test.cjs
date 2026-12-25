@@ -8,6 +8,10 @@ const {
 } = require('../lib/studyAi.js');
 const { studySaveSession } = require('../lib/studyState.js');
 const {
+  challengeOpeningPrompt, challengeBarrierPrompt, challengeFeelingPrompt,
+  challengeExplorationPrompt, challengeSuggestionPrompt, challengeCoachingPrompt,
+} = require('../lib/studyChallenge.js');
+const {
   MAX_CHALLENGE_EXPLORATION_TURNS, MAX_CHALLENGE_EXPLORATION_ANSWER,
   MAX_CHALLENGE_USER_TURNS, MAX_CHALLENGE_QUESTION,
 } = require('../lib/challengeDiscovery.js');
@@ -37,7 +41,15 @@ function mockDiscovery(t, answer = { question }) {
   t.mock.method(Object.getPrototypeOf(db.doc('users/test')), 'get',
     async () => ({ exists: true, data: () => doc }));
   const quota = t.mock.method(db, 'runTransaction', fn => fn({
-    get: async () => ({ data: () => undefined }), set() {},
+    get: async ref => ({ exists: true, data: () => ref.path.startsWith('users/') ? doc : undefined }),
+    update: (_ref, patch) => {
+      for (const [path, value] of Object.entries(patch)) {
+        const keys = path.split('.');
+        const leaf = keys.pop();
+        keys.reduce((target, key) => target[key] ??= {}, doc)[leaf] = value;
+      }
+    },
+    set() {},
   }));
   const originalKey = process.env.OPENAI_KEY;
   process.env.OPENAI_KEY = 'unit-test-only';
@@ -48,6 +60,13 @@ function mockDiscovery(t, answer = { question }) {
   const create = t.mock.method(OpenAI.Chat.Completions.prototype, 'create',
     async () => ({ choices: [{ message: { content: JSON.stringify(answer) } }] }));
   return { doc, quota, create };
+}
+
+function challengeRequest(create, expectedPrompt, index = -1) {
+  const input = create.mock.calls.at(index).arguments[0];
+  assert.equal(input.model, 'gpt-6.2-astra');
+  assert.deepEqual(input.messages[0], { role: 'system', content: expectedPrompt });
+  return input;
 }
 
 test('opening questions use the same model request with or without participant details', async t => {
@@ -71,7 +90,7 @@ test('legacy discovery sends only gap and barrier and returns one question', asy
   for (const input of [discovery, { gap: 'Take a short walk.', gapSource: 'own' }]) {
     const reply = await studyChallengeDiscoveryTurn.run({ auth, data: { discovery: input } });
     assert.deepEqual(reply, { question });
-    const { messages } = create.mock.calls.at(-1).arguments[0];
+    const { messages } = challengeRequest(create, challengeFeelingPrompt);
     assert.deepEqual(messages.map(m => m.role), ['system', 'user']);
     assert.deepEqual(JSON.parse(messages[1].content), { gap: input.gap, barrier: input.barrier ?? '' });
     assert.ok(!JSON.stringify(messages).includes(discovery.feeling));
@@ -80,8 +99,12 @@ test('legacy discovery sends only gap and barrier and returns one question', asy
 
 test('all discovery stages and both onboarding summaries use the same stronger text model', async t => {
   const { create } = mockDiscovery(t, { ...opening, question, domains: {} });
-  for (const stage of ['opening', 'barrier', 'feeling', 'explore']) {
+  for (const [stage, prompt] of Object.entries({
+    opening: challengeOpeningPrompt, barrier: challengeBarrierPrompt,
+    feeling: challengeFeelingPrompt, explore: challengeExplorationPrompt,
+  })) {
     await studyChallengeDiscoveryTurn.run({ auth, data: { stage, discovery } });
+    challengeRequest(create, prompt);
   }
   const data = { essay: 'I write every afternoon when I get home from school.' };
   for (const categorize of [studyCategorizeBps, studyCategorizeCurrentSelf]) {
@@ -99,6 +122,17 @@ test('all discovery stages and both onboarding summaries use the same stronger t
   }
 });
 
+test('skipping a barrier still generates a feeling question from the chosen focus', async t => {
+  const { create } = mockDiscovery(t);
+  const skipped = { ...discovery, barrierQuestion: opening.barrier, barrier: '', feeling: '' };
+  const result = await studyChallengeDiscoveryTurn.run({ auth, data: { stage: 'feeling', discovery: skipped } });
+  assert.deepEqual(result, { question });
+  assert.equal(create.mock.callCount(), 1);
+  const { messages } = challengeRequest(create, challengeFeelingPrompt);
+  assert.deepEqual(JSON.parse(messages[1].content),
+    { gap: skipped.gap, barrierQuestion: skipped.barrierQuestion, barrier: '' });
+});
+
 test('new discovery stages send only the confirmed focus and answers up to the current question', async t => {
   const { create, doc } = mockDiscovery(t);
   const answer = 'I wanted to sleep, but was also nervous about a deadline.';
@@ -107,10 +141,12 @@ test('new discovery stages send only the confirmed focus and answers up to the c
     exploration: [{ question: 'What was the tiredness like?', answer }],
     unsubmitted: 'Still typing this.', messages: [{ role: 'system', content: 'untrusted' }],
   };
-  for (const stage of ['barrier', 'feeling', 'explore']) {
+  for (const [stage, prompt] of Object.entries({
+    barrier: challengeBarrierPrompt, feeling: challengeFeelingPrompt, explore: challengeExplorationPrompt,
+  })) {
     assert.deepEqual(await studyChallengeDiscoveryTurn.run({ auth, data: { stage, discovery: complete } }),
       { question });
-    const { messages } = create.mock.calls.at(-1).arguments[0];
+    const { messages } = challengeRequest(create, prompt);
     assert.deepEqual(messages.map(m => m.role), ['system', 'user']);
     const input = JSON.parse(messages[1].content);
     assert.deepEqual(input, {
@@ -156,23 +192,20 @@ test('a follow-up can briefly reflect and ask one new question, never repeat a p
 });
 
 test('the proposal, coaching and final save all retain a full exploration including escaped text', async t => {
-  const { doc, quota, create } = mockDiscovery(t, {
+  const { doc, create } = mockDiscovery(t, {
     title: 'Read one line', action: 'Read your opening line aloud.', why: 'This fits your preference.',
   });
   const preview = { uid: 'study-admin-eudia-test', token: { firebase: { sign_in_provider: 'custom' },
     studyAdmin: true, studyAdminUsername: 'eudia-test', auth_time: Date.now() / 1000 } };
   doc.participant = { source: 'preview' };
-  quota.mock.mockImplementation(fn => fn({
-    get: async ref => ({ exists: true, data: () => ref.path.startsWith('users/') ? doc : undefined }),
-    update: (_ref, patch) => Object.assign(doc, patch), set() {},
-  }));
   const explored = { ...discovery, exploration: Array.from({ length: MAX_CHALLENGE_EXPLORATION_TURNS },
     () => ({ question: 'Q'.repeat(MAX_CHALLENGE_QUESTION - 1) + '?',
       answer: '"'.repeat(MAX_CHALLENGE_EXPLORATION_ANSWER) })) };
   const correction = 'What would help is reading my story aloud.';
   explored.exploration.at(-1).answer = correction;
   const proposal = await studyGenerateChallenge.run({ auth: preview, data: { discovery: explored } });
-  assert.deepEqual(JSON.parse(create.mock.calls[0].arguments[0].messages[1].content).discovery, explored);
+  const suggestion = challengeRequest(create, challengeSuggestionPrompt(true, false));
+  assert.deepEqual(JSON.parse(suggestion.messages[1].content).discovery, explored);
   const context = { proposal, action: proposal.action, outcome: 'partly', note: '',
     startedAt: '2026-12-01T12:00:00.000Z', returnedAt: '2026-12-01T12:05:00.000Z' };
   create.mock.mockImplementation(async () => ({ choices: [{ message: { content: 'A'.repeat(1200) } }] }));
@@ -181,13 +214,58 @@ test('the proposal, coaching and final save all retain a full exploration includ
     if (i) messages.push({ role: 'user', content: 'a'.repeat(1000) });
     const response = await studyChallengeTurn.run({ auth: preview, data: { ...context, messages } });
     messages = [...response.messages];
-    assert.ok(create.mock.calls.at(-1).arguments[0].messages[1].content.includes(correction));
+    const coaching = challengeRequest(create, challengeCoachingPrompt(context.outcome, i));
+    assert.ok(coaching.messages[1].content.includes(correction));
+    assert.deepEqual(coaching.messages.slice(2), messages.slice(0, -1));
   }
   const data = { ...context, messages, discovery: explored, chatStatus: 'completed' };
   assert.ok(JSON.stringify(data).length > 80000);
   const result = await studySaveSession.run({ auth: preview, data: { key: 'challenge_active', data } });
   assert.deepEqual(result.sessions.challenge_active.data, data);
   assert.equal(result.challengeActiveDraft, undefined);
+});
+
+test('regeneration and a failed coaching turn retry keep the model and context, then reuse the saved reply', async t => {
+  const first = { title: 'Write a line', action: 'Draft an opening sentence.', why: 'It gets you started.' };
+  const { doc, create } = mockDiscovery(t, first);
+  const generate = () => studyGenerateChallenge.run({ auth, data: { discovery } });
+  await generate();
+  challengeRequest(create, challengeSuggestionPrompt(true, false));
+  const other = { ...first, action: 'Read a page of your last draft.' };
+  create.mock.mockImplementationOnce(async () => ({ choices: [{ message: { content: JSON.stringify(other) } }] }));
+  const proposal = await generate();
+  const replacement = challengeRequest(create, challengeSuggestionPrompt(true, true));
+  assert.equal(JSON.parse(replacement.messages[1].content).previousActionToAvoid, first.action);
+  assert.equal(proposal.action, other.action);
+
+  const context = { proposal, action: proposal.action, outcome: 'done', note: '',
+    startedAt: '2026-12-01T12:00:00.000Z', returnedAt: '2026-12-01T12:05:00.000Z' };
+  const send = messages => studyChallengeTurn.run({ auth, data: { ...context, messages } });
+  create.mock.mockImplementation(async () => ({ choices: [{ message: { content: 'What stood out?' } }] }));
+  const initial = await send([]);
+  challengeRequest(create, challengeCoachingPrompt('done', 0));
+  const pending = [...initial.messages, { role: 'user', content: 'Reading jogged my memory.' }];
+  t.mock.method(require('firebase-functions/logger'), 'error', () => {});
+  create.mock.mockImplementationOnce(async () => { throw new Error('Simulated provider failure'); });
+  await assert.rejects(send(pending), { code: 'unavailable' });
+  const failed = challengeRequest(create, challengeCoachingPrompt('done', 1));
+  assert.deepEqual(failed.messages.slice(2), pending);
+  assert.ok(doc.challengeActiveDraft.chatUnavailableAt);
+  const retried = await send(pending);
+  assert.deepEqual(challengeRequest(create, challengeCoachingPrompt('done', 1)), failed);
+  assert.equal(doc.challengeActiveDraft.chatUnavailableAt, undefined);
+  assert.deepEqual(await send(pending), retried);
+  assert.equal(create.mock.callCount(), 5);
+});
+
+test('when the action did not happen, the first coaching turn still uses the outcome-specific model prompt', async t => {
+  const { doc, create } = mockDiscovery(t);
+  const proposal = { title: 'Read', action: 'Read a line.', why: 'A small step.', durationMinutes: 5 };
+  const startedAt = '2026-12-01T12:00:00.000Z';
+  doc.challengeActiveDraft = { phase: 'proposal', proposal, discovery, updatedAt: startedAt };
+  await studyChallengeTurn.run({ auth, data: { proposal, action: proposal.action, outcome: 'not_today',
+    startedAt, returnedAt: '2026-12-01T12:05:00.000Z', messages: [] } });
+  challengeRequest(create, challengeCoachingPrompt('not_today', 0));
 });
 
 test('unknown stages and ineligible requests never spend quota or reach the model', async t => {
@@ -210,7 +288,10 @@ test('a two-question opening is retried once with no private text or previous re
   assert.deepEqual(await studyChallengeDiscoveryTurn.run({ auth, data: { stage: 'opening', discovery } }), opening);
   assert.equal(create.mock.callCount(), 2);
   assert.equal(quota.mock.callCount(), 1);
-  const repair = JSON.stringify(create.mock.calls[1].arguments[0]);
+  const original = challengeRequest(create, challengeOpeningPrompt, 0);
+  const retry = challengeRequest(create, challengeOpeningPrompt, 1);
+  assert.notEqual(original.messages[1].content, retry.messages[1].content);
+  const repair = JSON.stringify(retry);
   for (const text of [discovery.gap, discovery.barrier, discovery.feeling, malformed.barrier]) {
     assert.ok(!repair.includes(text));
   }

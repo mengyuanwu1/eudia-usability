@@ -3,7 +3,7 @@ import {
   MAX_CHALLENGE_EXPLORATION_ANSWER, MAX_CHALLENGE_EXPLORATION_TURNS,
 } from '../functions/src/challengeDiscovery';
 import {
-  askChallengeQuestion, getChallengeOpening, standardOpening, DOMAINS,
+  askChallengeQuestion, getChallengeOpening, DOMAINS,
   type ChallengeDiscovery, type DiscoveryOpening, type Domain, type ParticipantProfile,
 } from './studyApi';
 import './ChallengeConversation.css';
@@ -12,7 +12,9 @@ type Topic = { gap: string; domain: Domain };
 type Stage = 'focus' | 'edit' | 'barrier' | 'feeling' | 'explore';
 export type Preparation = ChallengeDiscovery & {
   stage: Stage;
-  opening?: DiscoveryOpening;
+  focusQuestion?: string;
+  // Older drafts could have a preset question instead of a generated one.
+  generatedQuestion?: boolean;
   // Only the current prompt and unsent answer live outside the completed pairs.
   question?: string;
   reply?: string;
@@ -52,7 +54,7 @@ function resume(saved: ChallengeDiscovery): Preparation {
   const last = exploration.at(-1);
   if (last) return { ...saved, stage: 'explore', exploration: exploration.slice(0, -1),
     question: last.question, reply: last.answer };
-  return { ...saved, stage: 'feeling', question: saved.feelingQuestion || standardOpening.skipped };
+  return { ...saved, stage: 'feeling', question: saved.feelingQuestion };
 }
 
 function focusOnly(current: Preparation): ChallengeDiscovery {
@@ -62,10 +64,10 @@ function focusOnly(current: Preparation): ChallengeDiscovery {
 
 function submitted(current: Preparation): ChallengeDiscovery {
   const { barrier, barrierQuestion, feeling, stage, question, reply, exploration = [] } = current;
-  const feelingQuestion = current.feelingQuestion || (stage === 'feeling' && question) || standardOpening.skipped;
+  const feelingQuestion = current.feelingQuestion || (stage === 'feeling' ? question : undefined);
   return {
     ...focusOnly(current), barrier: barrier.trim(), ...(barrierQuestion && { barrierQuestion }),
-    feelingQuestion, feeling: feeling.trim(),
+    ...(feelingQuestion && { feelingQuestion }), feeling: feeling.trim(),
     exploration: stage === 'explore' && reply?.trim() && question
       ? [...exploration, { question, answer: reply.trim() }] : exploration,
   };
@@ -98,7 +100,6 @@ function OpeningQuestions({ onReady, onQuestion }: {
     Eudia couldn’t load the questions.
     <div className="actions">
       <button type="button" className="btn secondary small" onClick={() => setFailed(false)}>Try again</button>
-      <button type="button" className="btn ghost small" onClick={() => onReady(standardOpening)}>Use standard questions</button>
     </div>
   </>;
 }
@@ -127,7 +128,7 @@ export function ChallengeConversation({ profile, preparation, saved, onChange, o
   const original = preparation ?? (saved ? resume(saved) : start(topics[0]));
   const [edit, setEdit] = useState<Preparation>();
   const current = edit ?? original;
-  const { stage, gap, domain, barrier, feeling, opening, gapSource, exploration = [] } = current;
+  const { stage, gap, domain, barrier, feeling, focusQuestion, gapSource, exploration = [] } = current;
   const [asking, setAsking] = useState(false);
   const [failed, setFailed] = useState(false);
   const [skipping, setSkipping] = useState(false);
@@ -142,10 +143,13 @@ export function ChallengeConversation({ profile, preparation, saved, onChange, o
   const focus = { ...focusOnly(current),
     gapSource: domain ? (gap.trim() === topics.find(t => t.domain === domain)?.gap ? 'confirmed' : 'edited') : 'own',
   } satisfies ChallengeDiscovery;
-  const barrierQuestion = current.barrierQuestion || opening?.barrier || standardOpening.barrier;
-  const feelingQuestion = current.feelingQuestion || (stage === 'feeling' && current.question)
-    || opening?.skipped || standardOpening.skipped;
-  const afterBarrier: ChallengeDiscovery = { ...focusOnly(current), barrierQuestion, barrier: barrier.trim() };
+  // Keep historical exchanges as they were. Ask for a fresh prompt before an
+  // unanswered, unverified question can be used from an older draft.
+  const refreshBarrier = !edit && stage === 'barrier' && !barrier && (!current.generatedQuestion || !current.barrierQuestion);
+  const refreshFeeling = !edit && stage === 'feeling' && !feeling && (!current.generatedQuestion || !current.feelingQuestion);
+  const barrierQuestion = refreshBarrier ? undefined : current.barrierQuestion;
+  const feelingQuestion = refreshFeeling ? undefined : current.feelingQuestion || (stage === 'feeling' ? current.question : undefined);
+  const afterBarrier: ChallengeDiscovery = { ...focusOnly(current), ...(barrierQuestion && { barrierQuestion }), barrier: barrier.trim() };
   useEffect(() => () => { request.current += 1; }, []);
   useLayoutEffect(() => {
     const panel = stream.current;
@@ -174,7 +178,7 @@ export function ChallengeConversation({ profile, preparation, saved, onChange, o
     setEdit(next);
   }
   function choose(topic?: Topic) {
-    const next = { ...start(topic), opening };
+    const next = { ...start(topic), focusQuestion };
     if (edit) revise(next);
     else commit(next);
   }
@@ -190,9 +194,10 @@ export function ChallengeConversation({ profile, preparation, saved, onChange, o
       const question = await askChallengeQuestion(target, discovery);
       if (turn !== request.current) return;
       onQuestion('success', started);
-      if (target === 'barrier') commit({ ...discovery, stage: target, opening, barrierQuestion: question });
-      else if (target === 'feeling') commit({ ...discovery, stage: target, opening, feelingQuestion: question, question });
-      else commit({ ...discovery, stage: target, opening, question, reply: '' });
+      const next = { ...discovery, stage: target, focusQuestion, generatedQuestion: true };
+      if (target === 'barrier') commit({ ...next, barrierQuestion: question });
+      else if (target === 'feeling') commit({ ...next, feelingQuestion: question, question });
+      else commit({ ...next, question, reply: '' });
       // Keep the composer in reach when the conversation grows on small screens.
       window.requestAnimationFrame(() => {
         if (turn === request.current) composer.current?.scrollIntoView({ block: 'nearest' });
@@ -234,7 +239,7 @@ export function ChallengeConversation({ profile, preparation, saved, onChange, o
   const alternatives = topics.filter(topic => topic.domain !== domain);
   const retry = failed && !pending;
   const error = retry && <p role="alert" className="inline-error">Eudia couldn’t load the next question. Your reply is still here.</p>;
-  const loading = <OpeningQuestions onReady={questions => change({ opening: questions })} onQuestion={onQuestion} />;
+  const loading = <OpeningQuestions onReady={questions => change({ focusQuestion: questions.focus })} onQuestion={onQuestion} />;
   const startEdit = (next: Preparation) => !edit ? () => revise(next) : undefined;
 
   return <div className="challenge-discovery">
@@ -246,18 +251,18 @@ export function ChallengeConversation({ profile, preparation, saved, onChange, o
         {stage === 'focus' && <Reply>
           <span className="discovery-source">{domain && gapSource === 'confirmed' ? domain + ' · Your values map' : 'Your focus'}</span>
           <span className="discovery-gap">{gap}</span>
-          {opening?.focus ?? loading}
+          {focusQuestion ?? loading}
         </Reply>}
         {answering && <>
           <Reply fromUser onEdit={startEdit({ ...current, stage: 'edit' })}>{gap}</Reply>
-          <Reply>{barrierQuestion}</Reply>
+          {barrierQuestion && <Reply>{barrierQuestion}</Reply>}
         </>}
         {discussing && <>
           {barrier && <Reply fromUser onEdit={startEdit({ ...current, stage: 'barrier' })}>{barrier}</Reply>}
-          <Reply>{feelingQuestion}</Reply>
+          {feelingQuestion && <Reply>{feelingQuestion}</Reply>}
         </>}
         {stage === 'explore' && <>
-          <Reply fromUser onEdit={startEdit({ ...afterBarrier, stage: 'feeling', opening, feeling,
+          <Reply fromUser onEdit={startEdit({ ...afterBarrier, stage: 'feeling', focusQuestion, feeling,
             question: feelingQuestion, feelingQuestion })}>{feeling}</Reply>
           {exploration.map((pair, index) => <Fragment key={index}>
             <Reply>{pair.question}</Reply>
@@ -274,7 +279,7 @@ export function ChallengeConversation({ profile, preparation, saved, onChange, o
       {stage === 'focus' && <>
         {error}
         <div className="actions">
-          <button type="button" className="btn" disabled={!opening} onClick={submitGap}>{asking ? 'Eudia is thinking…' : retry ? 'Try again' : 'Yes, let’s explore this'}</button>
+          <button type="button" className="btn" disabled={!focusQuestion} onClick={submitGap}>{asking ? 'Eudia is thinking…' : retry ? 'Try again' : 'Yes, let’s explore this'}</button>
           <button type="button" className="btn secondary" onClick={() => change({ stage: 'edit' })}>Edit this</button>
           <button type="button" className="btn ghost" onClick={() => choose()}>Something else</button>
         </div>
@@ -297,9 +302,14 @@ export function ChallengeConversation({ profile, preparation, saved, onChange, o
           {!!topics.length && <button type="button" className="btn ghost" onClick={() => choose(topics[0])}>Use my values map</button>}
         </div>
       </>}
-      {retry && (stage === 'focus' || stage === 'edit') && <button type="button" className="btn ghost" onClick={() =>
-        commit({ ...focus, stage: 'barrier', opening, barrierQuestion: opening?.barrier || standardOpening.barrier })}>Use a general question</button>}
-      {stage === 'barrier' && <>
+      {(refreshBarrier || refreshFeeling) && <>
+        {error}
+        <button className="btn" type="button" onClick={() => refreshBarrier
+          ? void ask('barrier', focus) : void ask('feeling', afterBarrier)}>
+          {asking ? 'Eudia is thinking…' : retry ? 'Try again' : 'Continue with Eudia'}
+        </button>
+      </>}
+      {stage === 'barrier' && !refreshBarrier && <>
         <label className="field"><span className="field-label">Your reply</span>
           <textarea ref={composer} className="textarea" rows={2} maxLength={500} placeholder="Last time…" value={barrier}
             onChange={event => change({ barrier: event.target.value })} />
@@ -307,13 +317,10 @@ export function ChallengeConversation({ profile, preparation, saved, onChange, o
         {error}
         <div className="actions">
           <button className="btn" type="button" disabled={!barrier.trim()} onClick={() => submitBarrier()}>{asking && !skipping ? 'Thinking…' : retry && !skipping ? 'Try again' : 'Send'}</button>
-          {retry && <button className="btn secondary" type="button"
-            onClick={() => commit({ ...afterBarrier, barrier: skipping ? '' : barrier.trim(), stage: 'feeling',
-              opening, feelingQuestion: opening?.skipped || standardOpening.skipped })}>Use a general question</button>}
           <button className="btn ghost" type="button" onClick={() => submitBarrier(true)}>{asking && skipping ? 'Thinking…' : retry && skipping ? 'Try skipping again' : 'Skip this question'}</button>
         </div>
       </>}
-      {discussing && <>
+      {discussing && !refreshFeeling && <>
         <label className="field"><span className="field-label">Your reply</span>
           <textarea ref={composer} className="textarea" rows={2} maxLength={stage === 'feeling' ? 500 : MAX_CHALLENGE_EXPLORATION_ANSWER}
             placeholder={stage === 'feeling' ? 'A word or two is enough…' : 'Share a thought or ask a question…'} value={response}
