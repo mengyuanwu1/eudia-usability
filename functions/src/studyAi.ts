@@ -313,12 +313,32 @@ function fail(error: unknown, endpoint: string): never {
   throw new HttpsError('unavailable', 'Eudia could not respond. Try again.');
 }
 
-function discoveryQuestion(value: unknown): string {
-  const question = typeof value === 'string' ? value.trim() : '';
-  if (question.length > 300 || !/^[^?？\r\n]+[?？]$/u.test(question)) {
-    throw new Error('Expected one exploration question.');
+function discoveryQuestion(value: unknown): string | undefined {
+  const question = typeof value === 'string' ? value.replace(/\s+/g, ' ').trim() : '';
+  return question.length <= 300 && /^[^?？]+[?？]$/u.test(question) ? question : undefined;
+}
+
+async function generateDiscoveryOpening() {
+  // Only retry malformed opening text. No personal writing or model output is
+  // included in the repair request or the diagnostic logs.
+  for (const retry of [false, true]) {
+    const instruction = retry
+      ? 'Write three new questions. Use exactly the keys focus, barrier, skipped, each with one plain string ending in a single question mark. Use a single clause about a recent obstacle for barrier.'
+      : 'Write the barrier exploration questions.';
+    let result: Record<string, unknown>;
+    try {
+      result = await jsonCompletion(challengeOpeningPrompt, instruction, retry ? 0.1 : 0.4, 260, 8000);
+    } catch (error) {
+      if (!(error instanceof SyntaxError)) throw error;
+      result = {};
+    }
+    const focus = discoveryQuestion(result['focus']);
+    const barrier = discoveryQuestion(result['barrier']);
+    const skipped = discoveryQuestion(result['skipped']);
+    if (focus && barrier && skipped) return { focus, barrier, skipped };
+    logger.warn('Invalid exploration opening', { retry, focus: !!focus, barrier: !!barrier, skipped: !!skipped });
   }
-  return question;
+  throw new Error('Invalid exploration opening.');
 }
 
 // The opening uses no participant data. Only the existing, user-submitted
@@ -341,18 +361,16 @@ export const studyChallengeDiscoveryTurn = onCall(callableOptions, async (reques
   }
   await reserveQuota(uid, 'discovery', isStudyAdmin(request));
   try {
-    if (!discovery) {
-      const result = await jsonCompletion(challengeOpeningPrompt, 'Write the barrier exploration questions.', 0.4, 260, 8000);
-      return {
-        focus: discoveryQuestion(result['focus']),
-        barrier: discoveryQuestion(result['barrier']),
-        skipped: discoveryQuestion(result['skipped']),
-      };
-    }
+    if (!discovery) return await generateDiscoveryOpening();
     const { gap, barrier } = discovery;
     const result = await jsonCompletion(challengeFeelingPrompt, JSON.stringify({ gap, barrier }), 0.3, 120, 8000);
-    return { question: discoveryQuestion(result['question']) };
+    const question = discoveryQuestion(result['question']);
+    if (!question) throw new Error('Invalid exploration follow-up.');
+    return { question };
   } catch (error) {
+    if (error instanceof OpenAI.APIError) {
+      logger.warn('Exploration provider error', { status: error.status, opening: !discovery });
+    }
     return fail(error, 'studyChallengeDiscoveryTurn');
   }
 });

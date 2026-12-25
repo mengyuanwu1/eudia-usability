@@ -82,13 +82,28 @@ test('unknown stages and ineligible requests never spend quota or reach the mode
   assert.equal(create.mock.callCount(), 0);
 });
 
+test('a two-question opening is retried once with no private text or previous response', async t => {
+  const { create, quota } = mockDiscovery(t, opening);
+  t.mock.method(require('firebase-functions/logger'), 'warn', () => {});
+  const malformed = { ...opening, barrier: 'Can you remember a time? What got in the way?' };
+  create.mock.mockImplementationOnce(async () => ({ choices: [{ message: { content: JSON.stringify(malformed) } }] }));
+  assert.deepEqual(await studyChallengeDiscoveryTurn.run({ auth, data: { stage: 'opening', discovery } }), opening);
+  assert.equal(create.mock.callCount(), 2);
+  assert.equal(quota.mock.callCount(), 1);
+  const repair = JSON.stringify(create.mock.calls[1].arguments[0]);
+  for (const text of [discovery.gap, discovery.barrier, discovery.feeling, malformed.barrier]) {
+    assert.ok(!repair.includes(text));
+  }
+});
+
 test('both modes reject malformed model replies without substituting generic questions', async t => {
   const { create } = mockDiscovery(t);
   t.mock.method(require('firebase-functions/logger'), 'error', () => {});
+  t.mock.method(require('firebase-functions/logger'), 'warn', () => {});
   const twice = 'What happened? How did you feel?';
   const invalid = [undefined, 42, '  ', 'Tell me more.', twice];
   const reject = async (data, content) => {
-    create.mock.mockImplementationOnce(async () => ({ choices: [{ message: { content } }] }));
+    create.mock.mockImplementation(async () => ({ choices: [{ message: { content } }] }));
     await assert.rejects(studyChallengeDiscoveryTurn.run({ auth, data }));
   };
   await reject({ stage: 'opening' }, 'invalid JSON');
@@ -98,5 +113,5 @@ test('both modes reject malformed model replies without substituting generic que
       await reject({ stage: 'opening' }, JSON.stringify({ ...opening, [field]: value }));
     }
   }
-  assert.equal(create.mock.callCount(), 1 + invalid.length * 4);
+  assert.equal(create.mock.callCount(), 2 + invalid.length * 7);
 });

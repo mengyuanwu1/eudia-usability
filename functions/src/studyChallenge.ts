@@ -89,9 +89,9 @@ export function parseChallengeDiscovery(value: unknown): ChallengeDiscovery {
 }
 
 export const challengeOpeningPrompt = [
-  'You are Eudia, a reflection partner. Write three short questions for successive screens. Return JSON with keys focus, barrier, skipped. Each value is a single conversational question of at most 25 words.',
+  'You are Eudia, a reflection partner. Write three short questions for successive screens. Return only a flat JSON object in this exact shape: {"focus":"...?","barrier":"...?","skipped":"...?"}. Replace each ellipsis with your wording. Each value must be a single sentence with exactly one question mark, at the end, and at most 25 words.',
   'focus: The participant sees their own goal directly above. Ask whether they would like to explore what might get in the way of this goal today. Make this a yes-or-no invitation.',
-  'barrier: They have chosen their focus. Invite them to recall a recent moment they wanted to work toward this goal and ask what, if anything, got in the way.',
+  'barrier: Ask what, if anything, got in the way the last time they wanted to work toward this goal. Start with a short time clause such as “The last time you tried…” and ask only about the obstacle. Do not also ask a separate recall question.',
   'skipped: If they skip the barrier question, gently ask how working toward this goal feels, without pressing for a barrier.',
   'Address them directly in plain language. Keep the goal general. No placeholders, examples, assumptions, advice or proposed actions.',
 ].join(' ');
