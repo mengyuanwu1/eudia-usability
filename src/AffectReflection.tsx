@@ -136,18 +136,16 @@ export function AffectReflection({ dateKey, dayText, events, draft, update, busy
     return !item?.skipped && validRating(item?.affectDuring) && validRating(item?.arousalDuring);
   });
   const meaningEvents = events.filter((event) => validRating(reflections[event.id]?.meaningRating));
-  const meaningRatedEvents = ratedEvents.filter((event) => validRating(reflections[event.id]?.meaningRating));
   const duringRated = ratedEvents.length === events.length;
-  const meaningRated = affectSkipped ? meaningEvents.length === events.length
-    : duringRated && ratedEvents.every((event) =>
-      validRating(reflections[event.id]?.meaningRating));
-  const nowRated = meaningRated && ratedEvents.every((event) => {
+  const meaningRated = (affectSkipped || duringRated) && meaningEvents.length === events.length;
+  const nowRatedEvents = ratedEvents.filter((event) => {
     const item = reflections[event.id];
     return validRating(item?.affectNow) && validRating(item?.arousalNow);
   });
+  const nowRated = meaningRated && nowRatedEvents.length === events.length;
   const readyForChat = affectSkipped ? meaningRated : nowRated;
   const currentPhase: AffectPhase = affectSkipped
-    ? phase === 'chat' && !meaningRated ? 'alignment' : phase === 'now' ? 'alignment' : phase
+    ? phase === 'chat' && meaningRated ? 'chat' : 'alignment'
     : phase !== 'during' && !duringRated ? 'during'
       : (phase === 'now' || phase === 'chat') && !meaningRated ? 'alignment'
         : phase === 'chat' && !nowRated ? 'now' : phase;
@@ -432,41 +430,61 @@ export function AffectReflection({ dateKey, dayText, events, draft, update, busy
     {saveError && <p className="field-error" role="alert">{saveError}</p>}
   </div>;
 
+  const stages = [
+    {
+      phase: 'during', label: 'Then', title: 'How did each event feel then?',
+      hint: 'Rate how pleasant each event felt and how much energy you had.',
+      count: ratedEvents.length, ready: duringRated, next: 'alignment', action: 'Continue to meaning',
+    },
+    {
+      phase: 'alignment', label: 'Meaning', title: 'How meaningful were these events to you?',
+      hint: 'Rate each event from 1 to 5.',
+      count: meaningEvents.length, ready: meaningRated, next: 'now',
+      action: affectSkipped ? 'Continue to Eudia' : 'Continue to how you feel now',
+    },
+    {
+      phase: 'now', label: 'Now', title: 'How do those events feel now?',
+      hint: 'Rate how each event feels after reflecting on its meaning.',
+      count: nowRatedEvents.length, ready: nowRated, next: 'chat', action: 'Explore your ratings',
+    },
+  ] as const;
+  const stageIndex = stages.findIndex(stage => stage.phase === currentPhase);
+  const stage = stages[stageIndex];
+
   return <div className="affect-flow">
-    <h2 tabIndex={-1} ref={ratingsHeading}>Reflect on your events</h2>
+    <h2>Reflect on your events</h2>
     <ReflectionSelection count={events.length} dayLabel={dayText} onChange={onChangeEvents} busy={controlsDisabled} />
-    <section className={`affect-stage${currentPhase === 'during' ? ' is-current' : ' is-folded'}`} aria-labelledby="affect-during-title">
-      <div className="affect-stage-heading">
-        <span className="affect-stage-number">1</span>
-        <div><h3 id="affect-during-title">{affectSkipped ? 'Feeling questions skipped' : 'How did each event feel then?'}</h3>
-          <p>{affectSkipped ? 'You can add feeling ratings if you want to explore how they changed.' : 'Rate how pleasant each event felt and how much energy you had.'}</p></div>
-        {currentPhase !== 'during' && <button type="button" className="affect-edit" disabled={controlsDisabled} onClick={() => editPhase('during', affectSkipped)}>{affectSkipped ? 'Add feeling ratings' : 'Edit'}</button>}
+    {affectSkipped ? <div className="affect-skipped">
+      Feeling questions skipped
+      <button type="button" className="affect-edit" disabled={controlsDisabled}
+        onClick={() => void editPhase('during', true)}>Add feeling ratings</button>
+    </div> : <ol className="affect-steps" aria-label="Rating progress">
+      {stages.map(({ phase: target, label }, index) =>
+        <li key={target} aria-current={target === currentPhase ? 'step' : undefined}>
+          {index < stageIndex
+            ? <button type="button" disabled={controlsDisabled} aria-label={`Edit ${label} ratings`}
+                onClick={() => void editPhase(target)}>
+                <span className="affect-step-marker" aria-hidden="true">✓</span><span>{label}</span>
+              </button>
+            : <span><span className="affect-step-marker" aria-hidden="true">{index + 1}</span>{label}</span>}
+        </li>)}
+    </ol>}
+
+    <section className="affect-stage" aria-labelledby="affect-stage-title">
+      <h3 id="affect-stage-title" ref={ratingsHeading} tabIndex={-1}>
+        {!affectSkipped && <span className="sr-only">Step {stageIndex + 1} of {stages.length}. </span>}
+        {stage.title}
+      </h3>
+      <p>{stage.hint}</p>
+      {renderCalendarQuestions(currentPhase)}
+      <div className="affect-stage-actions">
+        <span>{stage.count} of {events.length} events rated</span>
+        <button type="button" className="btn" disabled={controlsDisabled || !stage.ready}
+          onClick={affectSkipped ? enterChat : () => void confirm(stage.next)}>
+          {chatBusy ? 'Opening Eudia…' : confirming ? 'Saving…' : stage.action}
+        </button>
       </div>
-      {currentPhase === 'during' ? <>
-        {renderCalendarQuestions('during')}
-        <div className="affect-stage-actions"><span>{ratedEvents.length} of {events.length} events rated</span><button type="button" className="btn" disabled={controlsDisabled || !duringRated} onClick={() => void confirm('alignment')}>{confirming ? 'Saving…' : 'Continue to meaning'}</button></div>
-      </> : <p className="affect-stage-summary">{affectSkipped ? 'Feeling questions skipped' : `${ratedEvents.length} events rated`}</p>}
     </section>
-
-    {currentPhase !== 'during' && <section className={`affect-stage${currentPhase === 'alignment' ? ' is-current' : ' is-folded'}`} aria-labelledby="affect-alignment-title">
-      <div className="affect-stage-heading"><span className="affect-stage-number">2</span>
-        <div><h3 id="affect-alignment-title">How meaningful were these events to you?</h3><p>Rate each event from 1 to 5.</p></div>
-        {currentPhase === 'now' && <button type="button" className="affect-edit" disabled={controlsDisabled} onClick={() => editPhase('alignment')}>Edit</button>}
-      </div>
-      {currentPhase === 'alignment' ? <>
-        {renderCalendarQuestions('alignment')}
-        <div className="affect-stage-actions"><span>{affectSkipped ? meaningEvents.length : meaningRatedEvents.length} of {events.length} events rated</span><button type="button" className="btn" disabled={controlsDisabled || !meaningRated} onClick={affectSkipped ? enterChat : () => void confirm('now')}>{chatBusy ? 'Opening Eudia…' : confirming ? 'Saving…' : affectSkipped ? 'Continue to Eudia' : 'Continue to how you feel now'}</button></div>
-      </> : <p className="affect-stage-summary">Meaning rated for {affectSkipped ? meaningEvents.length : ratedEvents.length} events</p>}
-    </section>}
-
-    {!affectSkipped && currentPhase === 'now' && <section className="affect-stage is-current" aria-labelledby="affect-now-title">
-      <div className="affect-stage-heading"><span className="affect-stage-number">3</span>
-        <div><h3 id="affect-now-title">How do those events feel now?</h3><p>Rate how each event feels after reflecting on its meaning.</p></div>
-      </div>
-      {renderCalendarQuestions('now')}
-      <div className="affect-stage-actions"><span>{ratedEvents.filter((event) => validRating(reflections[event.id]?.affectNow) && validRating(reflections[event.id]?.arousalNow)).length} of {ratedEvents.length} events rated</span><button type="button" className="btn" disabled={controlsDisabled || !nowRated} onClick={() => void confirm('chat')}>{confirming ? 'Saving…' : 'Explore your ratings'}</button></div>
-    </section>}
-
     {saveError && <p className="field-error" role="alert">{saveError}</p>}
   </div>;
 }
