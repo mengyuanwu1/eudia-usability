@@ -188,8 +188,8 @@ function guidedFocusReply(person: Philosopher, focus: PhilosophyFocus, replies: 
 }
 
 // Keep demo, network and model fallbacks on the same participant-specific ranking.
-export function matchExperience(experience: PhilosophyExperience, raw?: unknown): PhilosopherRecommendation {
-  const context = experienceContext(experience);
+export function matchExperience(experience: PhilosophyExperience, raw?: unknown, inquiry = ''): PhilosopherRecommendation {
+  const context = [experienceContext(experience), inquiry].filter(Boolean).join('\n');
   if ('kind' in experience) return matchFocus(experience, context, raw);
   const ranked = rankPhilosophersForContext(context);
   return buildPhilosopherRecommendation(raw, context, ranked, (person) =>
