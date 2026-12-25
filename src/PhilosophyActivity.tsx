@@ -57,8 +57,14 @@ export function PhilosophyActive({ profile, draft, update, busy, onComplete, tra
   const selectedId = typeof draft.philosopherId === 'string' ? draft.philosopherId : '';
   const options = recommendation?.options ?? [];
   const selected = options.find(option => option.id === selectedId);
-  const suggestion = typeof draft.suggestion === 'string' ? draft.suggestion : '';
   const inquiry = validInquiry(draft.inquiry) ? draft.inquiry : undefined;
+  // Keep a prior choice or work in progress, but never relabel an unreviewed
+  // pre-update connection as a freshly generated tension.
+  const previousQuestion = typeof draft.suggestion === 'string' &&
+    (inquiry || recommendation || draft.correction || draft.editingInquiry) ? draft.suggestion : '';
+  const suggestion = typeof draft.tension === 'string' ? draft.tension : previousQuestion;
+  const wording = inquiry?.status === 'edited' ? inquiry.text : suggestion;
+  const editTension = () => update({ phase: 'inquiry', editingInquiry: true, correction: wording });
   const phase = draft.phase === 'experience' || !validExperience(draft.experience) ? 'experience'
     : draft.phase === 'inquiry' && suggestion ? 'inquiry' : !recommendation ? 'experience'
     : selected && ['education', 'reason', 'chat'].includes(String(draft.phase)) ? draft.phase : 'choose';
@@ -96,7 +102,7 @@ export function PhilosophyActive({ profile, draft, update, busy, onComplete, tra
   const changeFocus = (value: PhilosophyExperience, nextTopic: string) => {
     update({ phase: 'experience', topic: nextTopic, experience: value,
       topicEdits: { ...edits, [topic]: experience, [nextTopic]: value },
-      suggestion: undefined, correction: '', editingInquiry: false, inquiry: undefined,
+      tension: undefined, suggestion: undefined, correction: '', editingInquiry: false, inquiry: undefined,
       recommendation: undefined, philosopherId: '', ...emptyChat });
   };
 
@@ -119,7 +125,7 @@ export function PhilosophyActive({ profile, draft, update, busy, onComplete, tra
       text = guidedInquiry(experience);
     }
     if (attempt !== request.current) return;
-    update({ phase: 'inquiry', experience, topic, suggestion: text });
+    update({ phase: 'inquiry', experience, topic, tension: text });
     setSending(false);
   };
 
@@ -127,7 +133,7 @@ export function PhilosophyActive({ profile, draft, update, busy, onComplete, tra
     if (sending || busy || !validInquiry(choice) || !validExperience(experience)) return;
     if (recommendation && inquiry?.status === choice.status &&
       (!('text' in choice) || ('text' in inquiry && choice.text === inquiry.text))) {
-      update({ phase: 'choose' });
+      update({ phase: 'choose', editingInquiry: false, correction: '' });
       return;
     }
     const attempt = ++request.current;
@@ -144,6 +150,7 @@ export function PhilosophyActive({ profile, draft, update, busy, onComplete, tra
     if (attempt !== request.current) return;
     const restorePrevious = !recommendation && result.options.some(item => item.id === selectedId);
     update({ phase: 'choose', experience, topic, inquiry: choice, recommendation: result,
+      editingInquiry: false, correction: '',
       philosopherId: restorePrevious ? selectedId : result.id, ...emptyChat });
     setSending(false);
   };
@@ -194,8 +201,9 @@ export function PhilosophyActive({ profile, draft, update, busy, onComplete, tra
       : phase === 'choose' ? 'Who would you like to talk with?'
       : phase === 'education' ? `Meet ${selected?.name}.` : phase === 'reason' ? `Why ${selected?.name}?`
         : `A conversation with ${selected?.name}`}</h2>
-    {phase === 'inquiry' && <InquiryReview experience={experience} suggestion={suggestion}
-      editing={!!draft.editingInquiry} correction={typeof draft.correction === 'string' ? draft.correction : ''}
+    {phase === 'inquiry' && <InquiryReview experience={experience} wording={wording}
+      original={suggestion} own={inquiry?.status === 'edited'} earlier={!!previousQuestion}
+      edit={editTension} editing={!!draft.editingInquiry} correction={typeof draft.correction === 'string' ? draft.correction : ''}
       update={update} accept={choice => void findPerspectives(choice)} busy={busy || sending}
       back={() => update({ phase: 'experience', recommendation: undefined })} />}
     {phase === 'choose' && <>
@@ -211,7 +219,11 @@ export function PhilosophyActive({ profile, draft, update, busy, onComplete, tra
       </div>
       <div className="actions">
         <button className="btn" disabled={!selected} onClick={() => update({ phase: 'education' })}>Meet {selected?.name ?? 'this philosopher'}</button>
-        <button type="button" className="btn ghost" onClick={() => update({ phase: suggestion ? 'inquiry' : 'experience' })}>Change topic</button>
+        {suggestion && inquiry && 'text' in inquiry
+          ? <button type="button" className="btn ghost" onClick={editTension}>Edit tension</button>
+          : <button type="button" className="btn ghost" onClick={() => update({ phase: suggestion ? 'inquiry' : 'experience' })}>
+            {suggestion ? 'Review my answer' : 'Change topic'}
+          </button>}
       </div>
     </>}
     {phase === 'education' && selected && <>

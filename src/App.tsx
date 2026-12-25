@@ -715,7 +715,7 @@ function draftFromSavedTestSession(key: SessionKey, data: unknown): Record<strin
   if (key === 'philosophy_active') return {
     philosopherId: saved.philosopher, phase: 'experience', messages: [],
     ...(validInquiry(saved.inquiry) && 'text' in saved.inquiry
-      ? { suggestion: saved.inquiry.text, editingInquiry: saved.inquiry.status === 'edited',
+      ? { inquiry: saved.inquiry, suggestion: saved.inquiry.text, editingInquiry: saved.inquiry.status === 'edited',
         correction: saved.inquiry.status === 'edited' ? saved.inquiry.text : '' } : {}),
     ...(validExperience(saved.experience) ? { experience: saved.experience } : {}),
   };

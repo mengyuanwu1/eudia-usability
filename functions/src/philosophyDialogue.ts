@@ -48,10 +48,10 @@ function quote(text: string, length = 84): string {
 }
 
 export function guidedInquiry(experience: PhilosophyExperience): string {
-  if ('expectedFeeling' in experience) {
-    return `Was feeling ${quote(experience.expectedFeeling)} part of what made this aspiration matter to you?`;
+  if ('expectedFeeling' in experience && experience.expectedFeeling.trim() && experience.actualFeeling.trim()) {
+    return `You expected ${quote(experience.expectedFeeling, 74)} and described feeling ${quote(experience.actualFeeling, 74)}. What, if anything, felt different from what you imagined?`;
   }
-  return 'When you pictured this future, did you expect everyday moments like this one to feel a certain way?';
+  return 'When you think about how you hoped this part of life would feel, what, if anything, feels different in your everyday experience?';
 }
 
 export function guidedDialogue(person: Philosopher, experience: PhilosophyExperience, replies: string[],
@@ -64,7 +64,7 @@ export function guidedDialogue(person: Philosopher, experience: PhilosophyExperi
   switch (stage) {
     case 'explore': {
       const opening = 'text' in inquiry ? `Let’s start with ${quote(inquiry.text, 155)}.`
-        : inquiry.status === 'aligned' ? 'You see a connection between your hope and what you experienced.'
+        : inquiry.status === 'aligned' ? 'Your experience matched what you hoped for.'
           : `You’re exploring what ${aim} means in your life.`;
       reply = opening + ' ' + (validPerspectiveQuestion(question) ? question.trim()
         : `Thinking about ${person.theme}, how did this compare with what you imagined?`);
@@ -82,7 +82,7 @@ export function guidedDialogue(person: Philosopher, experience: PhilosophyExperi
         `What would someone who shares your interest in ${person.theme} miss about ${last}?`,
         `Taking ${last} seriously, what seems worth protecting about your original hope?`,
         `What part of ${last} seems specific to that situation?`,
-        `How would you explain the connection between ${last} and ${aim} in your own words?`,
+        `Where, if anywhere, does ${last} challenge what you imagined about ${aim}?`,
         `What does ${last} suggest about the way you pursue this hope?`,
         `Looking at ${last} alongside ${aim}, what feels clearer or still unresolved?`,
       ];

@@ -38,6 +38,31 @@ test('only a chosen focus or explicit open/aligned decision is sent to matching'
   assert.equal(match('practice routine character habit').id, 'aristotle');
 });
 
+test('the fallback leaves room for a match and compares earlier reported feelings without inventing a conflict', () => {
+  const prompt = guidedInquiry(experience);
+  assert.equal(readInquirySuggestion(prompt), prompt);
+  assert.match(prompt, /what, if anything, feels different/);
+  const earlier = guidedInquiry({ aspiration: experience.aspiration, episode: experience.episode,
+    expectedFeeling: 'Close to my friends', actualFeeling: 'Proud but alone' });
+  assert.match(earlier, /Close to my friends/);
+  assert.match(earlier, /Proud but alone/);
+  assert.equal(readInquirySuggestion(earlier), earlier);
+  const long = 'I wonder? '.repeat(17);
+  const guarded = guidedInquiry({ aspiration: 'Make a studio', episode: 'A busy day',
+    expectedFeeling: long, actualFeeling: long });
+  assert.equal(readInquirySuggestion(guarded), guarded);
+});
+
+test('a participant can replace the suggestion with a statement and take it into the conversation', () => {
+  const text = 'I wanted to belong but spent the evening making room for everyone else.';
+  const own = parseInquiry({ status: 'edited', text });
+  const result = matchInquiry(experience, own);
+  const person = PHILOSOPHERS.find(p => p.id === result.id)!;
+  const start = guidedDialogue(person, experience, [], [], false, own);
+  assert.ok(start.reply.includes(text.slice(0, -1)));
+  assert.deepEqual(parsePerspective({ ...opening, inquiry: own }, 0).dialogue?.inquiry, own);
+});
+
 test('responses follow one inquiry, an optional clarification, comparison and as much depth as chosen', () => {
   assert.deepEqual(nextStages([], false), ['explore']);
   assert.deepEqual(nextStages(['explore'], false), ['compare', 'explore']);

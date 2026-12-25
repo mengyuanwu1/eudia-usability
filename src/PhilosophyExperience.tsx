@@ -137,10 +137,10 @@ export function ExperienceForm({ focus, change, proceed, busy, matched }: {
           </label>)}
         </div>
       </details>}
-      <p className="focus-hint">You’ll get to check how Eudia connects these reflections before choosing a philosopher.</p>
+      <p className="focus-hint">Eudia will suggest a possible tension. You can edit it or say your experience matched your hopes.</p>
       <div className="actions">
         <button className="btn" type="button" disabled={!validExperience(value)} onClick={proceed}>
-          {busy ? 'Looking for a connection…' : matched ? 'See my choices' : 'Explore this connection'}
+          {busy ? 'Comparing your reflections…' : matched ? 'See my choices' : 'Compare my reflections'}
         </button>
       </div>
     </fieldset>
@@ -151,39 +151,48 @@ export function FocusSummary({ value, inquiry }: { value: PhilosophyExperience; 
   return <dl className="focus-summary">
     <div><dt>{labels.aspiration}</dt><dd>{value.aspiration}</dd></div>
     <div><dt>{labels.episode}</dt><dd>{value.episode}</dd></div>
-    {inquiry && 'text' in inquiry && <div><dt>What I’m exploring</dt><dd>{inquiry.text}</dd></div>}
+    {inquiry && 'text' in inquiry && <div><dt>{inquiry.status === 'edited' ? 'My tension' : 'What I’m exploring'}</dt><dd>{inquiry.text}</dd></div>}
   </dl>;
 }
 
-export function InquiryReview({ experience, suggestion, editing, correction, update, accept, back, busy }: {
-  experience: PhilosophyExperience; suggestion: string; editing: boolean; correction: string;
+export function InquiryReview({ experience, wording, original, own, earlier, editing, edit, correction, update, accept, back, busy }: {
+  experience: PhilosophyExperience; wording: string; original: string; own: boolean; earlier: boolean;
+  editing: boolean; edit: () => void; correction: string;
   update: (patch: Record<string, unknown>) => void;
   accept: (inquiry: PhilosophyInquiry) => void; back: () => void; busy: boolean;
 }) {
+  const useWording = (text: string) => {
+    const value = text.trim();
+    if (!value || value.length > INQUIRY_LIMIT) return;
+    // Opening the editor without changing Eudia’s wording is still confirmation.
+    accept({ status: value === original.trim() && !(earlier && own) ? 'confirmed' : 'edited', text: value });
+  };
   return <>
     <FocusSummary value={experience} />
     <fieldset className="philosophy-experience" disabled={busy}>
       <div className="inquiry-card">
-        <p className="prompt-meta">A POSSIBLE CONNECTION</p>
-        <p className="focus-question">{suggestion}</p>
         {editing ? <>
           <label className="field">
-            <span className="field-label">How would you put it?</span>
-            <textarea className="textarea" autoFocus value={correction} maxLength={INQUIRY_LIMIT}
-              placeholder="What I hoped for, or what surprised me…"
+            <span className="field-label">Your tension</span>
+            <span className="field-hint">Edit the wording or replace it with your own thought or question.</span>
+            <textarea className="textarea" autoFocus rows={4} value={correction} maxLength={INQUIRY_LIMIT}
+              placeholder="I hoped for… but what I experienced was…"
               onChange={event => update({ correction: event.target.value })} />
           </label>
           <div className="actions">
-            <button className="btn" disabled={!correction.trim()}
-              onClick={() => accept({ status: 'edited', text: correction.trim() })}>Use my words</button>
-            <button className="btn ghost" onClick={() => update({ editingInquiry: false })}>Back to options</button>
+            <button className="btn" disabled={!correction.trim()} onClick={() => useWording(correction)}>Use my words</button>
+            <button className="btn ghost" onClick={() => update({ editingInquiry: false, correction: '' })}>Back to options</button>
           </div>
-        </> : <div className="inquiry-options">
-          <button className="btn secondary" onClick={() => accept({ status: 'confirmed', text: suggestion })}>Yes, let’s explore that</button>
-          <button className="btn secondary" onClick={() => update({ editingInquiry: true })}>I see it differently</button>
-          <button className="btn secondary" onClick={() => accept({ status: 'aligned' })}>My experience matched my hopes</button>
-          <button className="btn secondary" onClick={() => accept({ status: 'open' })}>I’m not sure yet</button>
-        </div>}
+        </> : <>
+          <p className="prompt-meta">{own ? 'YOUR TENSION' : earlier ? 'YOUR EARLIER QUESTION' : 'A POSSIBLE TENSION'}</p>
+          <p className="focus-question">{wording}</p>
+          <div className="inquiry-options">
+            <button className="btn secondary" onClick={() => useWording(wording)}>Yes, let’s explore that</button>
+            <button className="btn secondary" onClick={edit}>Edit tension</button>
+            <button className="btn secondary" onClick={() => accept({ status: 'aligned' })}>My experience matched my hopes</button>
+            <button className="btn secondary" onClick={() => accept({ status: 'open' })}>I’m not sure yet</button>
+          </div>
+        </>}
       </div>
       <div className="inquiry-footer">
         <span role="status">{busy ? 'Finding four perspectives…' : 'Your choice guides which philosophers Eudia suggests.'}</span>

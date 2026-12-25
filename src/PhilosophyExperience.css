@@ -27,7 +27,8 @@
   border: 1px solid #c2e6e3; border-radius: 14px;
 }
 .inquiry-card .prompt-meta { color: #226a67; letter-spacing: .07em; font-size: 12px; }
-.inquiry-card .focus-question { font: 700 18px/1.5 Manrope, sans-serif; margin: 5px 0 17px; }
+.inquiry-card .focus-question { white-space: pre-wrap; overflow-wrap: anywhere; font: 700 18px/1.5 Manrope, sans-serif; margin: 5px 0 17px; }
+.inquiry-card .textarea { min-height: 118px; line-height: 1.5; }
 .inquiry-options { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 9px; }
 .inquiry-options .btn { padding: 10px; font-size: 14px; }
 .inquiry-options .btn:hover:not(:disabled) { color: #0a4e49; background: #d8f4f0; border-color: #64bab6; }
