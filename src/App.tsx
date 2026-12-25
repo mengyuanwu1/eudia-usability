@@ -685,7 +685,7 @@ function ComparativeFeedbackScreen({ order, sessionOrder, draft, busy, onChange,
 
 function SessionContent({
   sessionKey, state, draft, update, busy, editingBaseline, editingCalendar, calendarControls,
-  reflectionRecovery, onConfirmReflection, onComplete,
+  reflectionRecovery, onConfirmReflection, onGenerateChallenge, onComplete,
 }: {
   sessionKey: SessionKey;
   state: StudyState;
@@ -697,6 +697,7 @@ function SessionContent({
   calendarControls?: React.ReactNode;
   reflectionRecovery?: React.ReactNode;
   onConfirmReflection?: (checkpoint: AffectCheckpoint) => Promise<unknown>;
+  onGenerateChallenge: typeof generateChallenge;
   onComplete: (data: unknown) => void;
 }) {
   switch (sessionKey) {
@@ -706,7 +707,7 @@ function SessionContent({
     case 'philosophy_active': return <PhilosophyActive profile={state.onboarding ?? { bestPossibleSelf: { writeup: '', domains: emptyDomains() } }} draft={draft} update={update} busy={busy} onComplete={onComplete} />;
     case 'challenge_baseline': return <ChallengeBaseline draft={draft} update={update} busy={busy} onComplete={onComplete} />;
     case 'challenge_active': return <ChallengeActive profile={state.onboarding}
-      draft={draft} update={update} busy={busy} onComplete={onComplete} />;
+      draft={draft} update={update} busy={busy} onGenerateChallenge={onGenerateChallenge} onComplete={onComplete} />;
   }
 }
 
@@ -1051,6 +1052,8 @@ export default function App() {
   const inSetup = ['details', 'onboarding', 'calendar'].includes(progressStep.kind);
   const step = viewOverride && (viewOverride.testSessionEdit ? testSessionEdit : inSetup)
     ? viewOverride.step : progressStep;
+  const versionKey = step.kind === 'session' || step.kind === 'survey' ? step.key : null;
+  const canResetVersion = authUser?.isAdmin && study?.participant?.source === 'preview' && !study.launchContext;
   const visibleOnboardingStage = onboardingStage;
   const visibleCalendarStage = calendarStage;
   const editingBaseline = testSessionEdit && viewOverride?.editing === true && step.kind === 'session' && step.key === 'reflection_baseline';
@@ -1167,7 +1170,8 @@ export default function App() {
   }, [testSessionEdit, step.kind, step.kind === 'session' || step.kind === 'survey' ? step.key : '', visibleOnboardingStage, visibleCalendarStage]);
   useEffect(() => {
     setCalendarEditorOpen(false);
-  }, [step.kind, step.kind === 'session' || step.kind === 'survey' ? step.key : '']);
+    setResetConfirmKey(null);
+  }, [authUser?.uid, step.kind, versionKey]);
   useEffect(() => {
     if (!study) return;
     const screen = step.kind === 'onboarding' ? (`onboarding_${onboardingStage}` as const) : step.kind;
@@ -1694,8 +1698,14 @@ export default function App() {
   };
 
   const sessionOrder = study?.protocol?.sessionOrder ?? SESSION_ORDER;
-  const handleResetTestSession = async (key: SessionKey) => {
-    if (authUser?.uid !== 'study-admin-eudia-test' || busy || audioBusy) return;
+  // Generating a proposal also saves a draft. Keep reset disabled until that write finishes.
+  const handleGenerateChallenge: typeof generateChallenge = async (...args) => {
+    setBusy(true);
+    try { return await generateChallenge(...args); }
+    finally { setBusy(false); }
+  };
+  const handleResetVersion = async (key: SessionKey) => {
+    if (!canResetVersion || resetConfirmKey !== key || busy || audioBusy) return;
     setError('');
     setBusy(true);
     try {
@@ -2081,28 +2091,42 @@ export default function App() {
         <div className="content-layout">
           <main id="main" className="content-main" tabIndex={-1}>
             <div className="card main-card">
+              {versionKey && <div className="session-header">
+                <p className="eyebrow">{sessionVersionLabel(versionKey, sessionOrder)}</p>
+                {canResetVersion && resetConfirmKey !== versionKey &&
+                  <button type="button" className="btn secondary small admin-reset-trigger" disabled={busy || audioBusy}
+                    onClick={() => setResetConfirmKey(versionKey)}>Reset Version {sessionVersion(versionKey, sessionOrder).versionNumber}</button>}
+              </div>}
               {error && <div className="inline-error" role="alert">{error}</div>}
+              {canResetVersion && versionKey && resetConfirmKey === versionKey &&
+                <div className="admin-reset-confirm" role="group" aria-label={`Reset ${sessionVersionLabel(versionKey, sessionOrder)}`}>
+                  <p>Reset {sessionVersionLabel(versionKey, sessionOrder)}? This clears its activity, exit survey, and any final comparison. Your onboarding, calendar, and the other five versions stay saved.</p>
+                  <div className="admin-reset-actions">
+                    <button type="button" className="btn secondary small" autoFocus disabled={busy} onClick={() => setResetConfirmKey(null)}>Cancel</button>
+                    <button type="button" className="btn small admin-reset-danger" disabled={busy || audioBusy} onClick={() => void handleResetVersion(versionKey)}>{busy ? 'Resetting…' : 'Reset this version'}</button>
+                  </div>
+                </div>}
               {testSessionEdit && step.kind === 'session' && (step.key === 'reflection_baseline' || step.key === 'reflection_active') && !availableCalendarDates(study).length &&
                 <div className="panel tint"><p className="body-copy">Save a calendar date before completing this reflection.</p><button type="button" className="btn secondary small" onClick={() => openAdminStep({ kind: 'calendar' }, { calendarStage: 'setup' })}>Open calendar</button></div>}
-              {authUser.uid === 'study-admin-eudia-test' && (step.kind === 'session' || step.kind === 'survey') && <div className="test-reset-control">
-                {resetConfirmKey === step.key ? <div className="test-reset-confirm" role="group" aria-label={`Reset ${sessionVersionLabel(step.key, sessionOrder)}`}>
-                  <p>Reset {sessionVersionLabel(step.key, sessionOrder)}? This clears its activity, exit survey, and any final comparison. Your onboarding, calendar, and the other five versions stay saved.</p>
-                  <div className="test-reset-actions">
-                    <button type="button" className="btn secondary small" disabled={busy} onClick={() => setResetConfirmKey(null)}>Cancel</button>
-                    <button type="button" className="btn small test-reset-danger" disabled={busy} onClick={() => void handleResetTestSession(step.key)}>{busy ? 'Resetting…' : 'Reset this version'}</button>
-                  </div>
-                </div> : <>
-                  <button type="button" className="btn secondary small test-reset-trigger" disabled={busy || audioBusy} onClick={() => setResetConfirmKey(step.key)}>Reset Version {sessionVersion(step.key, sessionOrder).versionNumber}</button>
-                </>}
-              </div>}
               <fieldset className="admin-preview-fields">
               {step.kind === 'details' && renderDetails()}
               {step.kind === 'onboarding' && renderOnboarding()}
               {step.kind === 'calendar' && renderCalendar(false, authUser.isAdmin && editingSavedCalendar)}
-              {step.kind === 'session' && (<>
-                <p className="eyebrow">{sessionVersionLabel(step.key, sessionOrder)}</p>
-                <SessionContent key={`${step.key}:${testSessionEdit ? 'admin-edit' : 'live'}:${resetNonce}`} sessionKey={step.key} state={study} draft={sessionDrafts[step.key] ?? {}} update={(patch) => { if (resetEpochRef.current === resetNonce) updateSessionDraft(step.key, patch); }} busy={busy} editingBaseline={editingBaseline} editingCalendar={calendarEditorOpen} reflectionRecovery={step.key === 'reflection_active' ? renderActiveCalendarRecovery() : undefined} calendarControls={step.key === 'reflection_baseline' ? renderReflectionCalendarPicker() : undefined} onConfirmReflection={async (checkpoint) => { setBusy(true); try { setStudy(await saveReflectionActiveDraft(checkpoint)); } finally { setBusy(false); } }} onComplete={(data) => completeSession(step.key, data)} />
-              </>)}
+              {step.kind === 'session' && <SessionContent
+                key={`${step.key}:${testSessionEdit ? 'admin-edit' : 'live'}:${resetNonce}`}
+                sessionKey={step.key} state={study} draft={sessionDrafts[step.key] ?? {}}
+                update={(patch) => { if (resetEpochRef.current === resetNonce) updateSessionDraft(step.key, patch); }}
+                busy={busy} editingBaseline={editingBaseline} editingCalendar={calendarEditorOpen}
+                reflectionRecovery={step.key === 'reflection_active' ? renderActiveCalendarRecovery() : undefined}
+                calendarControls={step.key === 'reflection_baseline' ? renderReflectionCalendarPicker() : undefined}
+                onConfirmReflection={async (checkpoint) => {
+                  if (resetEpochRef.current !== resetNonce) return;
+                  setBusy(true);
+                  try { setStudy(await saveReflectionActiveDraft(checkpoint)); }
+                  finally { setBusy(false); }
+                }}
+                onGenerateChallenge={handleGenerateChallenge}
+                onComplete={(data) => completeSession(step.key, data)} />}
               {step.kind === 'survey' && <ExitSurvey key={step.key}
                 exercise={exerciseForSession(step.key)} version={sessionVersion(step.key, sessionOrder).versionNumber}
                 sessionLabel={sessionVersionLabel(step.key, sessionOrder)} busy={busy} standalone={standaloneSurvey}
@@ -2714,8 +2738,9 @@ function ChallengeBaseline({ draft, update, busy, onComplete }: {
   </>;
 }
 
-function ChallengeActive({ profile, draft, update, busy, onComplete }: {
+function ChallengeActive({ profile, draft, update, busy, onGenerateChallenge, onComplete }: {
   profile?: ParticipantProfile;
+  onGenerateChallenge: typeof generateChallenge;
   draft: Record<string, unknown>; update: (patch: Record<string, unknown>) => void;
   busy: boolean; onComplete: (data: unknown) => void;
 }) {
@@ -2760,7 +2785,7 @@ function ChallengeActive({ profile, draft, update, busy, onComplete }: {
         ifThenPlan: sameDiscovery(discovery, next) && !draft.startedAt ? ifThenPlan : '', chatUnavailable: false });
     };
     try {
-      const generated = await generateChallenge(next, actions);
+      const generated = await onGenerateChallenge(next, actions);
       trackAi('generate_challenge', 'success', requestStarted);
       accept(generated);
     } catch (cause) {

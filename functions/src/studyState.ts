@@ -2760,7 +2760,7 @@ export const studySaveSurvey = onCall({ region: REGION }, async (request) => {
   });
 });
 
-/** Remove one synthetic activity and its check-in without touching the other five. */
+/** Remove one admin preview activity and its check-in without touching the other five. */
 export function resetEudiaTestSessionState(state: StudyState, key: SessionKey): StudyState {
   const sessions = { ...state.sessions };
   delete sessions[key];
@@ -2784,9 +2784,9 @@ export const studyResetTestSession = onCall({ region: REGION }, async (request) 
     const snap = await tx.get(ref);
     if (!snap.exists) throw new HttpsError('failed-precondition', 'Open the study first.');
     const state = await stateFromSnapshot(tx, uid, snap);
-    if (uid !== 'study-admin-eudia-test' || !isEditableAdminRun(request, state)) {
+    if (!isEditableAdminRun(request, state)) {
       throw new HttpsError('permission-denied',
-        'Only the eudia-test preview can reset activities.');
+        'Admins can reset activities only in their own preview runs.');
     }
     const next = resetEudiaTestSessionState(state, key);
     tx.update(ref, {

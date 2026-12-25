@@ -107,7 +107,6 @@ export function ExitSurvey({ exercise, version, sessionLabel, saved, draft, busy
     if (!remaining && !busy) onSubmit(validateExitSurvey(exercise, answers));
   };
   return <div className="exit-survey">
-    <p className="eyebrow">{sessionLabel}</p>
     <div className="survey-header">
       <h2>Exit survey</h2>
       {onSelectVersion && <div className="survey-versions" role="group" aria-label="Survey version">

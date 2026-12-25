@@ -165,14 +165,15 @@ h3 { font: 800 18px/1.25 Manrope,sans-serif; letter-spacing: -.025em; color: #23
 .btn.small { min-height: 37px; padding: 7px 13px; font-size: 13px; }
 .inline-error { background: #fff1ef; border: 1px solid #eac1bb; color: #8c3c34; border-radius: 10px; padding: 12px 14px; font-size: 14px; margin: 16px 0; }
 .launch-warning { margin: 0 0 18px; }
-.test-reset-control { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin: -7px 0 18px; }
-.test-reset-control > .btn { white-space: nowrap; }
-.test-reset-trigger { color: #9b4c45 !important; border-color: #e8bdb8 !important; }
-.test-reset-confirm { width: 100%; padding: 14px 16px; border: 1px solid #e8bdb8; border-radius: 12px; background: #fff6f4; }
-.test-reset-confirm p { margin: 0 0 12px; color: #713e38; font-size: 14px; line-height: 1.5; }
-.test-reset-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 9px; }
-.btn.test-reset-danger { color: #fff; background: #ad4f45; }
-.btn.test-reset-danger:hover:not(:disabled) { background: #974237; }
+.session-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 15px; }
+.session-header .eyebrow { margin: 0; text-wrap: balance; }
+.btn.admin-reset-trigger { flex: none; color: #9b4c45; border-color: #e8bdb8; }
+.btn.admin-reset-trigger:hover:not(:disabled) { background: #fff6f4; }
+.admin-reset-confirm { margin-bottom: 18px; padding: 14px 16px; border: 1px solid #e8bdb8; border-radius: 12px; background: #fff6f4; }
+.admin-reset-confirm p { margin: 0 0 12px; color: #713e38; font-size: 14px; line-height: 1.5; }
+.admin-reset-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 9px; }
+.btn.admin-reset-danger { color: #fff; background: #ad4f45; }
+.btn.admin-reset-danger:hover:not(:disabled) { background: #974237; }
 .admin-preview-fields { border: 0; padding: 0; margin: 0; min-width: 0; }
 .admin-preview-fields:disabled .text-input, .admin-preview-fields:disabled .textarea, .admin-preview-fields:disabled .select-input { color: #173e43; -webkit-text-fill-color: #173e43; opacity: 1; }
 
@@ -287,7 +288,6 @@ h3 { font: 800 18px/1.25 Manrope,sans-serif; letter-spacing: -.025em; color: #23
 .challenge-card p { color: #476e71; line-height: 1.55; }
 .outcome-options { display: flex; flex-wrap: wrap; gap: 9px; margin: 12px 0 18px; }
 
-.exit-survey .eyebrow { margin-bottom: 8px; }
 .survey-header { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; margin-bottom: 18px; }
 .survey-header h2 { font-size: clamp(23px, 3vw, 29px); margin: 0; }
 .survey-versions { display: flex; gap: 3px; padding: 3px; border: 1px solid #c6e0de; border-radius: 11px; background: #eef8f7; }
@@ -360,6 +360,7 @@ h3 { font: 800 18px/1.25 Manrope,sans-serif; letter-spacing: -.025em; color: #23
   .topbar-participant { gap: 6px; }
   .admin-trigger { padding: 6px 9px; }
   .main-card { padding: 25px 20px 28px; border-radius: 15px; }
+  .session-header .eyebrow { font-size: 11px; letter-spacing: .08em; }
   h1 { font-size: 30px; }
   h2 { font-size: 25px; }
   .lead { font-size: 16px; }
