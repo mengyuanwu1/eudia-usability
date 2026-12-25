@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { runReflectionTurn, trackEvent, type CalendarEvent, type ChatMessage, type ReflectionFocus } from './studyApi';
 import { ReflectionCharts } from './ReflectionCharts';
 import { TAKEAWAY_LIMIT, type ReflectionComparison, type ReflectionTakeaway } from '../functions/src/reflectionEvidence';
+import { ReflectionEventCard, ReflectionSelection } from './ReflectionEvents';
 import './AffectReflection.css';
 
 const eudiaAvatarUrl = `${import.meta.env.BASE_URL}eudia.png`;
@@ -22,6 +23,8 @@ export type AffectEventRatings = {
 
 export type AffectDraft = Record<string, unknown> & {
   day?: string;
+  selectedEventIds?: string[];
+  choosingEvents?: boolean;
   phase?: AffectPhase;
   affectSkipped?: boolean;
   eventReflections?: Record<string, AffectEventRatings>;
@@ -34,6 +37,7 @@ export type AffectDraft = Record<string, unknown> & {
 
 export type AffectCheckpoint = {
   day: string;
+  selectedEventIds?: string[];
   phase: AffectPhase;
   affectSkipped?: true;
   eventReflections: Record<string, AffectEventRatings>;
@@ -42,6 +46,7 @@ export type AffectCheckpoint = {
 
 export type AffectResponse = {
   day: string;
+  selectedEventIds?: string[];
   affectSkipped?: true;
   skippedEventIds: string[];
   events: Array<{
@@ -68,22 +73,11 @@ type Props = {
   busy: boolean;
   onConfirm: (checkpoint: AffectCheckpoint) => Promise<unknown>;
   onComplete: (response: AffectResponse) => void;
-  recoveryControl?: ReactNode;
+  onChangeEvents: () => void;
 };
 
 function validRating(value: unknown): value is number {
   return typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= 5;
-}
-
-function clockTime(iso: string): string {
-  return new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' }).format(new Date(iso));
-}
-
-function eventTime(event: CalendarEvent, dateKey: string): string {
-  const end = new Date(event.end);
-  const endDate = [end.getFullYear(), String(end.getMonth() + 1).padStart(2, '0'),
-    String(end.getDate()).padStart(2, '0')].join('-');
-  return `${clockTime(event.start)}–${clockTime(event.end)}${endDate > dateKey ? ' (next day)' : endDate < dateKey ? ' (previous day)' : ''}`;
 }
 
 function Scale({ name, title, low, high, value, onChange, disabled }: {
@@ -108,7 +102,7 @@ function Scale({ name, title, low, high, value, onChange, disabled }: {
 }
 
 export function AffectReflection({ dateKey, dayText, events, draft, update, busy,
-  onConfirm, onComplete, recoveryControl }: Props) {
+  onConfirm, onComplete, onChangeEvents }: Props) {
   const [confirming, setConfirming] = useState(false);
   const [chatBusy, setChatBusy] = useState(false);
   const [chatFailed, setChatFailed] = useState(false);
@@ -119,7 +113,8 @@ export function AffectReflection({ dateKey, dayText, events, draft, update, busy
   const [takeaway, setTakeaway] = useState<string>();
   const [reviewingTakeaway, setReviewingTakeaway] = useState(false);
   const [saveError, setSaveError] = useState('');
-  const timelineRef = useRef<HTMLDivElement>(null);
+  const ratingsHeading = useRef<HTMLHeadingElement>(null);
+  const selection = draft.selectedEventIds ? { selectedEventIds: draft.selectedEventIds } : {};
   const chatLogRef = useRef<HTMLDivElement>(null);
   const chatHeadingRef = useRef<HTMLHeadingElement>(null);
   const stored = draft.day && draft.day !== dateKey ? {} : draft.eventReflections;
@@ -142,8 +137,9 @@ export function AffectReflection({ dateKey, dayText, events, draft, update, busy
   });
   const meaningEvents = events.filter((event) => validRating(reflections[event.id]?.meaningRating));
   const meaningRatedEvents = ratedEvents.filter((event) => validRating(reflections[event.id]?.meaningRating));
-  const meaningRated = affectSkipped ? meaningEvents.length >= 3
-    : ratedEvents.length >= 3 && ratedEvents.every((event) =>
+  const duringRated = ratedEvents.length === events.length;
+  const meaningRated = affectSkipped ? meaningEvents.length === events.length
+    : duringRated && ratedEvents.every((event) =>
       validRating(reflections[event.id]?.meaningRating));
   const nowRated = meaningRated && ratedEvents.every((event) => {
     const item = reflections[event.id];
@@ -152,7 +148,7 @@ export function AffectReflection({ dateKey, dayText, events, draft, update, busy
   const readyForChat = affectSkipped ? meaningRated : nowRated;
   const currentPhase: AffectPhase = affectSkipped
     ? phase === 'chat' && !meaningRated ? 'alignment' : phase === 'now' ? 'alignment' : phase
-    : phase !== 'during' && ratedEvents.length < 3 ? 'during'
+    : phase !== 'during' && !duringRated ? 'during'
       : (phase === 'now' || phase === 'chat') && !meaningRated ? 'alignment'
         : phase === 'chat' && !nowRated ? 'now' : phase;
   const controlsDisabled = busy || confirming || chatBusy;
@@ -173,7 +169,9 @@ export function AffectReflection({ dateKey, dayText, events, draft, update, busy
   }, [currentPhase, showCharts, reviewingTakeaway]);
 
   useEffect(() => {
-    if (timelineRef.current) timelineRef.current.scrollTop = 0;
+    if (currentPhase === 'chat') return;
+    window.scrollTo({ top: 0 });
+    ratingsHeading.current?.focus({ preventScroll: true });
   }, [dateKey, currentPhase]);
 
   const updateEvent = (id: string, patch: Partial<AffectEventRatings>) => {
@@ -189,25 +187,11 @@ export function AffectReflection({ dateKey, dayText, events, draft, update, busy
     }, messages: [] });
   };
 
-  const skipEvent = (id: string) => {
-    setSaveError('');
-    update({ day: dateKey, eventReflections: {
-      ...reflections, [id]: { skipped: true },
-    }, messages: [] });
-  };
-
-  const rateEventInstead = (id: string) => {
-    const next = { ...reflections };
-    delete next[id];
-    setSaveError('');
-    update({ day: dateKey, eventReflections: next, messages: [] });
-  };
-
   const confirm = async (nextPhase: AffectPhase) => {
     setSaveError('');
     setConfirming(true);
     try {
-      await onConfirm({ day: dateKey, phase: nextPhase,
+      await onConfirm({ day: dateKey, ...selection, phase: nextPhase,
         ...(affectSkipped ? { affectSkipped: true as const } : {}), eventReflections: reflections });
       update({ day: dateKey, phase: nextPhase, eventReflections: reflections });
     } catch (cause) {
@@ -221,7 +205,7 @@ export function AffectReflection({ dateKey, dayText, events, draft, update, busy
     setSaveError('');
     setConfirming(true);
     try {
-      await onConfirm({ day: dateKey, phase: target,
+      await onConfirm({ day: dateKey, ...selection, phase: target,
         ...(affectSkipped && !restoreAffect ? { affectSkipped: true as const } : {}),
         eventReflections: reflections, messages: [] });
       update({ phase: target, affectSkipped: affectSkipped && !restoreAffect,
@@ -250,10 +234,9 @@ export function AffectReflection({ dateKey, dayText, events, draft, update, busy
     const chatStatus = chatFailed ? 'unavailable' : 'completed';
     if (!readyForChat) return;
     if (chatStatus === 'completed' && (userTurns < 1 || waitingForEudia)) return;
-    onComplete({ day: dateKey, ...(affectSkipped ? { affectSkipped: true as const } : {}),
+    onComplete({ day: dateKey, ...selection, ...(affectSkipped ? { affectSkipped: true as const } : {}),
       ...(draft.comparison ? { comparison: draft.comparison } : {}), takeaway: decision,
-      skippedEventIds: events.filter((event) => reflections[event.id]?.skipped === true)
-        .map((event) => event.id),
+      skippedEventIds: Object.keys(reflections).filter(id => reflections[id]?.skipped),
       events: (affectSkipped ? meaningEvents : ratedEvents).map((event) => {
       const item = reflections[event.id];
       return {
@@ -273,7 +256,7 @@ export function AffectReflection({ dateKey, dayText, events, draft, update, busy
     let aiFailed = false;
     try {
       if (checkpointFirst) {
-        await onConfirm({ day: dateKey, phase: 'chat',
+        await onConfirm({ day: dateKey, ...selection, phase: 'chat',
           ...(affectSkipped ? { affectSkipped: true as const } : {}),
           eventReflections: reflections, messages: pending });
         update({ day: dateKey, phase: 'chat', messages: pending, chatInput: '', suggestedTakeaway: undefined });
@@ -295,7 +278,7 @@ export function AffectReflection({ dateKey, dayText, events, draft, update, busy
           latencyMs: Math.min(120000, Math.round(performance.now() - startedAt)) }).catch(() => {});
         throw cause;
       }
-      await onConfirm({ day: dateKey, phase: 'chat',
+      await onConfirm({ day: dateKey, ...selection, phase: 'chat',
         ...(affectSkipped ? { affectSkipped: true as const } : {}), eventReflections: reflections,
         messages: result.messages });
       update({ day: dateKey, phase: 'chat', messages: result.messages, chatInput: '',
@@ -327,61 +310,31 @@ export function AffectReflection({ dateKey, dayText, events, draft, update, busy
   };
 
   const renderCalendarQuestions = (view: AffectPhase) => {
-    const selectable = [...(view === 'during' || (view === 'alignment' && affectSkipped)
-      ? events : ratedEvents)].sort((a, b) =>
-      a.start.localeCompare(b.start) || a.end.localeCompare(b.end));
     const completed = (item: AffectEventRatings) => view === 'during'
       ? validRating(item.affectDuring) && validRating(item.arousalDuring)
       : view === 'alignment' ? validRating(item.meaningRating)
         : validRating(item.affectNow) && validRating(item.arousalNow);
-    const completedCount = selectable.filter((event) => completed(reflections[event.id] ?? {})).length;
-    return <div className="affect-event-timeline">
-      <div className="affect-timeline-heading">
-        <h4>Your calendar</h4>
-        <div className="affect-timeline-nav">
-          <button type="button" className="btn ghost small" onClick={() => timelineRef.current?.scrollBy({ top: -400, behavior: 'smooth' })}>Earlier</button>
-          <button type="button" className="btn ghost small" onClick={() => timelineRef.current?.scrollBy({ top: 400, behavior: 'smooth' })}>Later</button>
-          {view === 'during' && <span className="affect-timeline-counter" role="status" aria-live="polite" aria-label={`${Math.min(completedCount, 3)} of 3 events rated for this stage`}>{Math.min(completedCount, 3)} / 3 rated</span>}
-        </div>
-      </div>
-      <div className="affect-timeline-scroll" ref={timelineRef} role="region" tabIndex={0}
-        aria-label={`Calendar and reflection questions for ${dayText}`}>
-        {selectable.map((event) => {
-          const item = reflections[event.id] ?? {};
-          const skipped = item.skipped === true;
-          const done = completed(item);
-          const fixed = event.id === `system-wake:${dateKey}` || event.id === `system-sleep:${dateKey}`;
-          return <div key={event.id} className="affect-timeline-row">
-            <span className="affect-timeline-time" aria-hidden="true">{clockTime(event.start)}</span>
-            <div className={`affect-timeline-event${fixed ? ' is-fixed' : ''}`}>
-              <strong>{event.title}</strong><span>{eventTime(event, dateKey)}</span>
+    return <div className="reflection-questions">
+      {events.map(event => {
+        const item = reflections[event.id] ?? {};
+        return <ReflectionEventCard key={event.id} day={dateKey} event={event} status={completed(item) ? 'Rated' : undefined}>
+          {view === 'during' && <>
+            <div className="affect-rating-pair">
+              <Scale name={`during-valence-${event.id}`} title="How pleasant or unpleasant did this feel at the time?" low="Unpleasant" high="Pleasant" value={item.affectDuring} disabled={controlsDisabled} onChange={(value) => updateEvent(event.id, { affectDuring: value })} />
+              <Scale name={`during-arousal-${event.id}`} title="How much energy did you feel at the time?" low="Low energy" high="High energy" value={item.arousalDuring} disabled={controlsDisabled} onChange={(value) => updateEvent(event.id, { arousalDuring: value })} />
             </div>
-            <section className={`affect-detail-panel${done ? ' is-complete' : ''}${skipped ? ' is-skipped' : ''}`} aria-label={`${event.title} reflection questions`}>
-              <div className="affect-detail-heading"><h4>Reflection</h4><span className="affect-detail-status">{skipped ? 'Skipped' : done ? 'Rated' : 'To do'}</span></div>
-              {skipped ? <><p className="affect-detail-instruction">You skipped this event.</p><button type="button" className="affect-clear" disabled={controlsDisabled} onClick={() => rateEventInstead(event.id)}>Rate this event instead</button></> : <>
-              {view === 'during' && <>
-                <p className="affect-detail-instruction">How did this event feel at the time?</p>
-                <div className="affect-rating-pair">
-                  <Scale name={`during-valence-${event.id}`} title="How pleasant or unpleasant did this feel at the time?" low="Unpleasant" high="Pleasant" value={item.affectDuring} disabled={controlsDisabled} onChange={(value) => updateEvent(event.id, { affectDuring: value })} />
-                  <Scale name={`during-arousal-${event.id}`} title="How much energy did you feel at the time?" low="Low energy" high="High energy" value={item.arousalDuring} disabled={controlsDisabled} onChange={(value) => updateEvent(event.id, { arousalDuring: value })} />
-                </div>
-              </>}
-              {view === 'alignment' && <>
-                <Scale name={`meaning-${event.id}`} title="How meaningful was this moment to you?" low="Not meaningful" high="Very meaningful" value={item.meaningRating} disabled={controlsDisabled} onChange={(value) => updateEvent(event.id, { meaningRating: value })} />
-              </>}
-              {view === 'now' && <>
-                <p className="affect-detail-instruction">Now that you have reflected on its meaning, how does this event feel?</p>
-                <div className="affect-rating-pair">
-                  <Scale name={`now-valence-${event.id}`} title="How pleasant or unpleasant does it feel to think about now?" low="Unpleasant" high="Pleasant" value={item.affectNow} disabled={controlsDisabled} onChange={(value) => updateEvent(event.id, { affectNow: value })} />
-                  <Scale name={`now-arousal-${event.id}`} title="How much energy do you feel thinking about it now?" low="Low energy" high="High energy" value={item.arousalNow} disabled={controlsDisabled} onChange={(value) => updateEvent(event.id, { arousalNow: value })} />
-                </div>
-              </>}
-              <button type="button" className="affect-clear" disabled={controlsDisabled} onClick={() => skipEvent(event.id)}>Skip this event</button>
-              </>}
-            </section>
-          </div>;
-        })}
-      </div>
+          </>}
+          {view === 'alignment' && <>
+            <Scale name={`meaning-${event.id}`} title="How meaningful was this moment to you?" low="Not meaningful" high="Very meaningful" value={item.meaningRating} disabled={controlsDisabled} onChange={(value) => updateEvent(event.id, { meaningRating: value })} />
+          </>}
+          {view === 'now' && <>
+            <div className="affect-rating-pair">
+              <Scale name={`now-valence-${event.id}`} title="How pleasant or unpleasant does it feel to think about now?" low="Unpleasant" high="Pleasant" value={item.affectNow} disabled={controlsDisabled} onChange={(value) => updateEvent(event.id, { affectNow: value })} />
+              <Scale name={`now-arousal-${event.id}`} title="How much energy do you feel thinking about it now?" low="Low energy" high="High energy" value={item.arousalNow} disabled={controlsDisabled} onChange={(value) => updateEvent(event.id, { arousalNow: value })} />
+            </div>
+          </>}
+        </ReflectionEventCard>;
+      })}
     </div>;
   };
 
@@ -480,30 +433,29 @@ export function AffectReflection({ dateKey, dayText, events, draft, update, busy
   </div>;
 
   return <div className="affect-flow">
-    <h2>{affectSkipped ? 'What mattered on this day?' : `How did ${dayText} feel—and what mattered?`}</h2>
+    <h2 tabIndex={-1} ref={ratingsHeading}>Reflect on your events</h2>
+    <ReflectionSelection count={events.length} dayLabel={dayText} onChange={onChangeEvents} busy={controlsDisabled} />
     <section className={`affect-stage${currentPhase === 'during' ? ' is-current' : ' is-folded'}`} aria-labelledby="affect-during-title">
       <div className="affect-stage-heading">
         <span className="affect-stage-number">1</span>
         <div><h3 id="affect-during-title">{affectSkipped ? 'Feeling questions skipped' : 'How did each event feel then?'}</h3>
-          <p>{affectSkipped ? 'You can add feeling ratings if you want to explore how they changed.' : 'Rate at least three events on your calendar. You can skip any event you do not want to rate.'}</p></div>
+          <p>{affectSkipped ? 'You can add feeling ratings if you want to explore how they changed.' : 'Rate how pleasant each event felt and how much energy you had.'}</p></div>
         {currentPhase !== 'during' && <button type="button" className="affect-edit" disabled={controlsDisabled} onClick={() => editPhase('during', affectSkipped)}>{affectSkipped ? 'Add feeling ratings' : 'Edit'}</button>}
       </div>
       {currentPhase === 'during' ? <>
-        {events.length < 3 && <><div className="affect-notice" role="alert">This calendar has fewer than three events. Add another event or choose a different calendar date to continue.</div>{recoveryControl}</>}
         {renderCalendarQuestions('during')}
-        <div className="affect-stage-actions"><span>{ratedEvents.length} events rated · minimum 3</span><button type="button" className="btn" disabled={controlsDisabled || ratedEvents.length < 3} onClick={() => void confirm('alignment')}>{confirming ? 'Saving…' : 'Confirm choice'}</button></div>
+        <div className="affect-stage-actions"><span>{ratedEvents.length} of {events.length} events rated</span><button type="button" className="btn" disabled={controlsDisabled || !duringRated} onClick={() => void confirm('alignment')}>{confirming ? 'Saving…' : 'Continue to meaning'}</button></div>
       </> : <p className="affect-stage-summary">{affectSkipped ? 'Feeling questions skipped' : `${ratedEvents.length} events rated`}</p>}
     </section>
 
     {currentPhase !== 'during' && <section className={`affect-stage${currentPhase === 'alignment' ? ' is-current' : ' is-folded'}`} aria-labelledby="affect-alignment-title">
       <div className="affect-stage-heading"><span className="affect-stage-number">2</span>
-        <div><h3 id="affect-alignment-title">How meaningful were these events to you?</h3><p>{affectSkipped ? 'Choose at least three calendar events and rate how meaningful each felt on a scale from 1 to 5.' : 'Rate how meaningful each selected event felt on a scale from 1 to 5.'}</p></div>
+        <div><h3 id="affect-alignment-title">How meaningful were these events to you?</h3><p>Rate each event from 1 to 5.</p></div>
         {currentPhase === 'now' && <button type="button" className="affect-edit" disabled={controlsDisabled} onClick={() => editPhase('alignment')}>Edit</button>}
       </div>
       {currentPhase === 'alignment' ? <>
-        {affectSkipped && events.length < 3 && <><div className="affect-notice" role="alert">This calendar has fewer than three events. Add another event or choose a different calendar date to continue.</div>{recoveryControl}</>}
         {renderCalendarQuestions('alignment')}
-        <div className="affect-stage-actions"><span>{affectSkipped ? `${meaningEvents.length} of at least 3 events rated` : `${meaningRatedEvents.length} of ${ratedEvents.length} events rated`}</span><button type="button" className="btn" disabled={controlsDisabled || !meaningRated} onClick={affectSkipped ? enterChat : () => void confirm('now')}>{chatBusy ? 'Opening Eudia…' : confirming ? 'Saving…' : affectSkipped ? 'Continue to Eudia' : 'Confirm choice'}</button></div>
+        <div className="affect-stage-actions"><span>{affectSkipped ? meaningEvents.length : meaningRatedEvents.length} of {events.length} events rated</span><button type="button" className="btn" disabled={controlsDisabled || !meaningRated} onClick={affectSkipped ? enterChat : () => void confirm('now')}>{chatBusy ? 'Opening Eudia…' : confirming ? 'Saving…' : affectSkipped ? 'Continue to Eudia' : 'Continue to how you feel now'}</button></div>
       </> : <p className="affect-stage-summary">Meaning rated for {affectSkipped ? meaningEvents.length : ratedEvents.length} events</p>}
     </section>}
 

@@ -1,7 +1,7 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
 const admin = require('firebase-admin');
-const { studyAdminSkipStep, studySaveSession, studySaveSurvey,
+const { studyAdminSkipStep, studySaveSession, studySaveSurvey, studySaveReflectionActiveDraft,
   studyUpdateBaselineReflection, studyUpdateReflectionCalendarDate } = require('../lib/studyState.js');
 
 // Exercise the callable handlers against an in-memory snapshot. No Firestore reads or writes.
@@ -149,6 +149,46 @@ test('an active reflection save can be retried after the working draft is gone',
   await assert.rejects(send({ ...data, chatStatus: 'completed' }), { code: 'failed-precondition' });
   assert.equal(doc.sessions[key], saved);
 });
+
+for (const auth of [participant, preview]) {
+  test(`chosen events survive checkpoints and submission retries for ${auth === participant ? 'participants' : 'admins'}`, async t => {
+    const doc = reflectionRun(t);
+    const selectedEventIds = ['walk', 'writing', 'lunch'];
+    const all = [...selectedEventIds, 'other'];
+    doc.onboarding.calendarByDate[day].events = all.map(id => ({ ...event, id }));
+    const baseline = { day, selectedEventIds, eventReflections: all.map(eventId =>
+      eventId === 'other' ? { eventId, skipped: true } : { eventId, skipped: false, reflection: 'Quiet.' }) };
+    const save = (key, data) => studySaveSession.run({ auth, data: { key, data } });
+    await save('reflection_baseline', baseline);
+    const first = doc.sessions.reflection_baseline;
+    assert.equal(first.data.selectedEventIds, undefined);
+    await save('reflection_baseline', baseline);
+    assert.equal(doc.sessions.reflection_baseline, first);
+    await studySaveSurvey.run({ auth, data: { key: 'reflection_baseline', answers: legacy } });
+
+    const checkpoint = data => studySaveReflectionActiveDraft.run({ auth, data: { data } });
+    const start = { day, phase: 'during', selectedEventIds, eventReflections: { other: { skipped: true } } };
+    await checkpoint(start);
+    const restored = await checkpoint(start);
+    assert.deepEqual(restored.reflectionActiveDraft.selectedEventIds, selectedEventIds);
+    const rating = { affectDuring: 3, arousalDuring: 2, meaningRating: 4, affectNow: 5, arousalNow: 3 };
+    const rated = Object.fromEntries(selectedEventIds.map(id => [id, rating]));
+    await checkpoint({ ...start, phase: 'chat', messages: [], eventReflections: { ...start.eventReflections, ...rated } });
+    const data = { day, selectedEventIds, skippedEventIds: ['other'], chatStatus: 'unavailable',
+      messages: [], events: selectedEventIds.map(eventId => ({ eventId, ...rating })) };
+    const submit = input => save('reflection_active', input);
+    const swapped = { ...data, selectedEventIds: ['walk', 'writing', 'other'] };
+    await assert.rejects(submit(swapped), { code: 'invalid-argument' });
+    await submit(data);
+    const completed = doc.sessions.reflection_active;
+    assert.equal(completed.data.selectedEventIds, undefined);
+    assert.deepEqual(completed.data.events, data.events);
+    assert.deepEqual(completed.data.skippedEventIds, ['other']);
+    await submit(data);
+    assert.equal(doc.sessions.reflection_active, completed);
+    await assert.rejects(submit(swapped), { code: 'invalid-argument' });
+  });
+}
 
 test('admins retain reflection and calendar editing after the survey, including legacy answers', async t => {
   const doc = reflectionRun(t);

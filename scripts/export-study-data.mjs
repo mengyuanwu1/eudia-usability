@@ -84,7 +84,8 @@ const RUN_COLUMNS = [
 const SESSION_COLUMNS = [
   'analysis_run_id', 'protocol_version', 'session_key', 'intervention',
   'condition', 'order_index', 'reflection_day', 'completed_at', 'response_edited_at',
-  'reflection_affect_skipped', 'reflection_event_skipped_count',
+  'reflection_affect_skipped', 'reflection_event_skipped_count', 'reflection_event_count',
+  'reflection_same_events_as_baseline',
   'reflection_chat_status', 'reflection_chat_user_turns',
   'reflection_comparison_view', 'reflection_focus_selected', 'reflection_takeaway_status',
   'philosophy_stance', 'philosophy_guided_fallback',
@@ -449,8 +450,22 @@ function interventionFields(key, raw) {
   };
 }
 
+function reflectedEventIds(data, baseline) {
+  const rows = baseline ? data.eventReflections : data.events;
+  if (!Array.isArray(rows) || rows.length > 15) return;
+  const ids = new Set();
+  for (const entry of rows) {
+    const { eventId, skipped } = object(entry);
+    if (typeof eventId !== 'string' || !eventId || (baseline && typeof skipped !== 'boolean')) return;
+    if (!baseline || !skipped) ids.add(eventId);
+  }
+  return ids;
+}
+
 function sessionRows(analysisRunId, data, sessionOrder) {
   const saved = object(data.sessions);
+  const baseline = object(object(saved.reflection_baseline).data);
+  const baselineIds = reflectedEventIds(baseline, true);
   const summaries = object(data.sessionAnalysis);
   const postIntervention = object(object(data.surveys).postIntervention);
   return sessionOrder.flatMap((key, orderIndex) => {
@@ -464,6 +479,8 @@ function sessionRows(analysisRunId, data, sessionOrder) {
       ? canonicalAnswers : object(Object.keys(object(summary.survey)).length ? summary.survey : session.survey);
     const [intervention, condition] = key.split('_');
     const raw = object(session.data);
+    const ids = key === 'reflection_baseline' ? baselineIds
+      : key === 'reflection_active' ? reflectedEventIds(raw, false) : undefined;
     const affectRatingsPresent = Array.isArray(raw.events) && raw.events.filter((entry) =>
       ['affectDuring', 'arousalDuring', 'affectNow', 'arousalNow'].every((field) =>
         alignmentRating(object(entry)[field]) !== '')).length >= 3;
@@ -485,6 +502,10 @@ function sessionRows(analysisRunId, data, sessionOrder) {
       response_edited_at: iso(session.editedAt),
       reflection_affect_skipped: affectSkipped,
       reflection_event_skipped_count: skippedCount,
+      reflection_event_count: ids?.size ?? '',
+      reflection_same_events_as_baseline: key === 'reflection_active' && baselineIds && ids &&
+        calendarDate(baseline.day) && calendarDate(raw.day)
+        ? baseline.day === raw.day && ids.size === baselineIds.size && [...ids].every(id => baselineIds.has(id)) : '',
       ...interventionFields(key, raw),
       reflection_chat_status: key === 'reflection_active' &&
         ['completed', 'unavailable'].includes(raw.chatStatus) ? raw.chatStatus : '',

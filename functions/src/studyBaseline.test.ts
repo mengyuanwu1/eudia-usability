@@ -32,12 +32,29 @@ test('baseline saves one explicit answer or skip for every calendar event', () =
     });
 });
 
-test('skipping every event is valid and remains explicit in analysis', () => {
+test('legacy tabs can still submit explicit skips for the entire day', () => {
   const parsed = parseBaselineReflection(response([...ids].map((eventId) =>
     ({ eventId, skipped: true }))), ids);
   assert.equal(parsed.eventReflections.length, 3);
   assert.equal(summarizeSession('reflection_baseline', '2026-12-03T00:00:00Z', parsed)
     .skippedEventCount, 3);
+});
+
+test('the new baseline requires reflections on precisely the three or more chosen events', () => {
+  const calendar = new Set(['walk', 'lunch', 'class', 'visit', 'sleep']);
+  const selectedEventIds = ['visit', 'class', 'walk', 'lunch'];
+  const eventReflections = [...calendar].map(eventId => eventId === 'sleep'
+    ? { eventId, skipped: true }
+    : { eventId, skipped: false, reflection: 'I noticed my surroundings.' });
+  const input = { day, eventReflections, selectedEventIds };
+  assert.deepEqual(parseBaselineReflection(input, calendar), { day, eventReflections });
+  assert.deepEqual(parseBaselineReflectionEdit(input, response([]), calendar), { day, eventReflections });
+  for (const selection of [null, [], ['walk', 'lunch'], ['walk', 'lunch', 'class'],
+    ['walk', 'lunch', 'class', 'sleep'], [...selectedEventIds, 'walk'], [...selectedEventIds, 'unknown']]) {
+    assert.throws(() => parseBaselineReflection({ ...input, selectedEventIds: selection }, calendar));
+  }
+  assert.throws(() => parseBaselineReflection({ ...input,
+    eventReflections: eventReflections.map(({ eventId }) => ({ eventId, skipped: true })) }, calendar));
 });
 
 test('baseline rejects missing, duplicate, foreign, or ambiguous event answers', () => {

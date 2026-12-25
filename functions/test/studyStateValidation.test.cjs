@@ -63,6 +63,42 @@ test('active reflection checkpoints require three completed ratings per confirme
   }, [...ids].map((id) => ({ id }))).phase, 'alignment');
 });
 
+test('selection is resumable before rating, and every chosen event is required at each step', () => {
+  const selectedEventIds = ['one', 'two', 'three', 'four'];
+  const ids = new Set([...selectedEventIds, 'five']);
+  const input = { day: '2026-11-27', phase: 'during', selectedEventIds: [...selectedEventIds].reverse(),
+    eventReflections: { five: { skipped: true } } };
+  const initial = parseReflectionActiveDraft(input, ids);
+  assert.deepEqual(initial.selectedEventIds, selectedEventIds);
+  assert.deepEqual(initial.eventReflections.four, {});
+  const resumed = normalizeStoredReflectionActiveDraft({ ...initial, updatedAt: '2026-11-28T12:00:00Z' },
+    [...ids].map(id => ({ id })));
+  assert.deepEqual(resumed.selectedEventIds, selectedEventIds);
+  for (const selection of [null, 'one', ['one', 'two'], ['one', 'two', 'two'], ['one', 'two', 'unknown'],
+    [...selectedEventIds, 'five']]) {
+    assert.throws(() => parseReflectionActiveDraft({ ...input, selectedEventIds: selection }, ids));
+  }
+  assert.throws(() => parseReflectionActiveDraft({ ...input, eventReflections: {} }, ids));
+  const during = { affectDuring: 3, arousalDuring: 4 };
+  const meaning = { ...during, meaningRating: 5 };
+  const full = { ...meaning, affectNow: 1, arousalNow: 2 };
+  const ratings = { one: full, two: full, three: full, five: { skipped: true } };
+  for (const [phase, incomplete, complete] of [
+    ['alignment', {}, during], ['now', during, meaning], ['chat', meaning, full],
+  ]) {
+    assert.throws(() => parseReflectionActiveDraft({ ...input, phase,
+      eventReflections: { ...ratings, four: incomplete } }, ids), /each selected event/);
+    assert.doesNotThrow(() => parseReflectionActiveDraft({ ...input, phase,
+      eventReflections: { ...ratings, four: complete } }, ids));
+  }
+  const final = { selectedEventIds, events: selectedEventIds.map(eventId => ({ eventId, ...full })),
+    skippedEventIds: ['five'], chatStatus: 'unavailable', messages: [] };
+  assert.doesNotThrow(() => validateActiveReflection(final, ids));
+  assert.throws(() => validateActiveReflection({ ...final, skippedEventIds: [] }, ids));
+  assert.throws(() => validateActiveReflection({ ...final, events: final.events.slice(0, 3),
+    skippedEventIds: ['four', 'five'] }, ids));
+});
+
 test('active reflection final response requires three distinct fully rated events', () => {
   const ids = new Set(['one', 'two', 'three']);
   const event = (eventId) => ({ eventId, affectDuring: 2, arousalDuring: 3,

@@ -192,6 +192,7 @@ type ReflectionActivePhase = 'during' | 'alignment' | 'now' | 'chat';
 interface ReflectionActiveDraft {
   day: string;
   phase: ReflectionActivePhase;
+  selectedEventIds?: string[];
   affectSkipped?: true;
   eventReflections: Record<string, {
     skipped?: true;
@@ -1277,6 +1278,19 @@ function hasMeaningRating(value: Record<string, unknown>): boolean {
   return hasRatings(value, ['meaningRating']) || hasRatings(value, ['alignment']);
 }
 
+// Old tabs tracked skips while answering. New tabs declare their selection up
+// front, so all chosen events must be answered even if more than three are chosen.
+function reflectionSelection(value: unknown, savedEventIds: ReadonlySet<string>): Set<string> | undefined {
+  if (value === undefined) return undefined;
+  if (!Array.isArray(value) || value.length < 3 || value.length > MAX_EVENTS_PER_DAY ||
+      value.some(id => typeof id !== 'string' || !savedEventIds.has(id)) ||
+      new Set(value).size !== value.length) {
+    throw new HttpsError('invalid-argument', 'Choose at least three different events from your saved calendar.');
+  }
+  const selected = new Set<string>(value);
+  return new Set([...savedEventIds].filter(id => selected.has(id)));
+}
+
 export function parseReflectionActiveDraft(
   value: unknown, savedEventIds: ReadonlySet<string>,
 ): Omit<ReflectionActiveDraft, 'updatedAt'> {
@@ -1301,6 +1315,7 @@ export function parseReflectionActiveDraft(
     throw new HttpsError('invalid-argument', 'Reflection ratings must be an object.');
   }
   const entries = Object.entries(raw['eventReflections']);
+  const selection = reflectionSelection(raw['selectedEventIds'], savedEventIds);
   if (entries.length > 15) {
     throw new HttpsError('invalid-argument', 'Too many calendar events were rated.');
   }
@@ -1343,26 +1358,39 @@ export function parseReflectionActiveDraft(
     }
     eventReflections[eventId] = item;
   }
+  if (selection) {
+    for (const id of savedEventIds) {
+      if (selection.has(id) === (eventReflections[id]?.skipped === true)) {
+        throw new HttpsError('invalid-argument', 'Check which events you chose before rating them.');
+      }
+      // Keep even an unanswered selected event attached to the calendar on resume.
+      if (selection.has(id)) eventReflections[id] ??= {};
+    }
+  }
+  const required = selection?.size ?? 3;
   const values = Object.values(eventReflections) as Record<string, unknown>[];
   const duringFields = ['affectDuring', 'arousalDuring'] as const;
   if (!affectSkipped && phase !== 'during' &&
-    values.filter((item) => hasRatings(item, duringFields)).length < 3) {
-    throw new HttpsError('invalid-argument', 'Rate how at least three events felt first.');
+    values.filter((item) => hasRatings(item, duringFields)).length < required) {
+    throw new HttpsError('invalid-argument', selection
+      ? 'Rate how each selected event felt first.' : 'Rate how at least three events felt first.');
   }
   if ((phase === 'now' || phase === 'chat') && values.filter((item) =>
-    hasMeaningRating(item) && (affectSkipped || hasRatings(item, duringFields))).length < 3) {
-    throw new HttpsError('invalid-argument',
-      'Rate meaning for at least three events.');
+    hasMeaningRating(item) && (affectSkipped || hasRatings(item, duringFields))).length < required) {
+    throw new HttpsError('invalid-argument', selection
+      ? 'Rate meaning for each selected event.' : 'Rate meaning for at least three events.');
   }
   if (!affectSkipped && phase === 'chat' && values.filter((item) =>
-    hasMeaningRating(item) && hasRatings(item, REFLECTION_AFFECT_FIELDS)).length < 3) {
-    throw new HttpsError('invalid-argument', 'Finish all ratings for at least three events.');
+    hasMeaningRating(item) && hasRatings(item, REFLECTION_AFFECT_FIELDS)).length < required) {
+    throw new HttpsError('invalid-argument', selection
+      ? 'Finish all ratings for each selected event.' : 'Finish all ratings for at least three events.');
   }
   const messages = parseReflectionChatMessages(raw['messages']);
   if (phase !== 'chat' && messages.length) {
     throw new HttpsError('invalid-argument', 'Finish the ratings before chatting.');
   }
   return { day, phase, ...(affectSkipped ? { affectSkipped: true } : {}),
+    ...(selection ? { selectedEventIds: [...selection] } : {}),
     eventReflections, ...(phase === 'chat' ? { messages } : {}) };
 }
 
@@ -1441,6 +1469,11 @@ export function validateActiveReflection(
         'Skipped events must be distinct calendar events that were not rated.');
     }
   }
+  const selection = reflectionSelection(raw['selectedEventIds'], savedEventIds);
+  if (selection && (!isDeepStrictEqual(selection, seen) ||
+    (skippedEventIds?.length ?? 0) + seen.size !== savedEventIds.size)) {
+    throw new HttpsError('invalid-argument', 'Submit ratings for each selected event and leave out only the others.');
+  }
   const status = raw['chatStatus'];
   const messages = parseReflectionChatMessages(raw['messages']);
   if (status !== 'completed' && status !== 'unavailable') {
@@ -1483,9 +1516,10 @@ export function parseBaselineReflection(
   if (!isCalendarDateKey(day)) {
     throw new HttpsError('invalid-argument', 'Choose a saved reflection date.');
   }
-  if (Object.keys(response).some((key) => key !== 'day' && key !== 'eventReflections')) {
+  if (Object.keys(response).some((key) => key !== 'day' && key !== 'eventReflections' && key !== 'selectedEventIds')) {
     throw new HttpsError('invalid-argument', 'Day reflection contains an unsupported field.');
   }
+  const selection = reflectionSelection(response['selectedEventIds'], savedEventIds);
   const entries = response['eventReflections'];
   if (!Array.isArray(entries) || entries.length !== savedEventIds.size || !savedEventIds.size) {
     throw new HttpsError('invalid-argument',
@@ -1506,6 +1540,9 @@ export function parseBaselineReflection(
       throw new HttpsError('invalid-argument',
         'Choose to reflect on or skip each calendar event.');
     }
+    if (selection && selection.has(eventId) === entry['skipped']) {
+      throw new HttpsError('invalid-argument', 'Reflect on each event you chose, or change your selection.');
+    }
     if (entry['skipped']) {
       if (entry['reflection'] !== undefined &&
         (typeof entry['reflection'] !== 'string' || entry['reflection'].trim())) {
@@ -1522,6 +1559,7 @@ export function parseBaselineReflection(
       byId.set(eventId, { eventId, skipped: false, reflection });
     }
   }
+  // The non-skipped responses already identify the selection in a finished activity.
   return { day, eventReflections: [...savedEventIds].map((id) => byId.get(id)!) };
 }
 
@@ -2375,8 +2413,10 @@ export const studySaveReflectionActiveDraft = onCall({ region: REGION }, async (
     if (!dayEvents.length) {
       throw new HttpsError('failed-precondition', 'Save this calendar date first.');
     }
-    const parsed = parseReflectionActiveDraft(raw, new Set(dayEvents.map((event) => event.id)));
     const previous = state.reflectionActiveDraft;
+    const input = previous?.day === dateKey && previous.selectedEventIds && raw['selectedEventIds'] === undefined
+      ? { ...raw, selectedEventIds: previous.selectedEventIds } : raw;
+    const parsed = parseReflectionActiveDraft(input, new Set(dayEvents.map((event) => event.id)));
     if (parsed.phase === 'chat') {
       const savedMessages = previous?.phase === 'chat' && previous.day === parsed.day
         ? previous.messages ?? [] : [];
@@ -2403,6 +2443,7 @@ export const studySaveReflectionActiveDraft = onCall({ region: REGION }, async (
     }
     if (previous && previous.day === parsed.day && previous.phase === parsed.phase &&
       previous.affectSkipped === parsed.affectSkipped &&
+      isDeepStrictEqual(previous.selectedEventIds, parsed.selectedEventIds) &&
       isDeepStrictEqual(previous.eventReflections, parsed.eventReflections) &&
       isDeepStrictEqual(previous.messages, parsed.messages)) return state;
     const reflectionActiveDraft: ReflectionActiveDraft = {
@@ -2475,21 +2516,24 @@ export const studySaveSession = onCall({ region: REGION }, async (request) => {
   const uid = uidOrThrow(request);
   const raw = asRecord(request.data);
   const key = parseSessionKey(raw['key']);
-  let data = parseSessionData(raw['data']);
+  const submittedData = parseSessionData(raw['data']);
   const ref = runRef(uid);
   return admin.firestore().runTransaction(async (tx) => {
     const snap = await tx.get(ref);
     const state = await stateFromSnapshot(tx, uid, snap);
     rejectAdminPaidRun(request, state);
     const editableAdmin = isEditableAdminRun(request, state);
-    const sessionData = asRecord(data);
+    // Rebuild the canonical response on each Firestore transaction attempt.
+    let data = submittedData;
+    const sessionData = asRecord(submittedData);
     if (sessionData['adminSkipped'] !== undefined || sessionData['preview'] === true) {
       throw new HttpsError('invalid-argument', 'Use the admin skip control to skip this activity.');
     }
     const previous = state.sessions[key];
     // A successful V2 save clears its working draft. A network retry must
     // still succeed without validating that now-deleted draft a second time.
-    if (previous?.completedAt && (key === 'challenge_active' || key === 'reflection_active')) {
+    const selectedReflection = key === 'reflection_active' && sessionData['selectedEventIds'] !== undefined;
+    if (previous?.completedAt && (key === 'challenge_active' || (key === 'reflection_active' && !selectedReflection))) {
       if (key === 'challenge_active' ? isChallengeSaveRetry(previous.data, sessionData)
         : isDeepStrictEqual(previous.data, data)) return state;
       if (!editableAdmin) throw new HttpsError('failed-precondition', 'Session already finished.');
@@ -2518,6 +2562,16 @@ export const studySaveSession = onCall({ region: REGION }, async (request) => {
         data = parseBaselineReflection(sessionData, ids);
       } else {
         validateActiveReflection(sessionData, ids);
+        if (selectedReflection) {
+          // Finished responses identify all chosen events by their ratings. Check
+          // the selection before stripping it, including on a lost-response retry.
+          const { selectedEventIds: _selection, ...answer } = sessionData;
+          data = answer;
+          if (previous?.completedAt && isDeepStrictEqual(previous.data, data)) return state;
+          if (previous?.completedAt && !editableAdmin) {
+            throw new HttpsError('failed-precondition', 'Session already finished.');
+          }
+        }
         const draft = state.reflectionActiveDraft;
         if (!draft || draft.day !== dateKey || draft.phase !== 'chat') {
           throw new HttpsError('failed-precondition',

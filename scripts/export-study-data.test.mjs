@@ -258,6 +258,28 @@ test('active reflection export distinguishes skipped feeling ratings from answer
     session.session_key === 'reflection_active').reflection_affect_skipped, false);
 });
 
+test('both reflection versions report exposure and same-day event matches without identifiers', () => {
+  const run = structuredClone(paid);
+  const day = '2026-11-27';
+  const items = ['private-a', 'private-b', 'private-c'].map(eventId => ({ eventId }));
+  run.sessions.reflection_active = { completedAt: paid.completedAt, data: { day, events: [...items].reverse() } };
+  const row = key => projectRun(runPath, run, []).sessions.find(r => r.session_key === key);
+  assert.equal(row('reflection_baseline').reflection_event_count, '');
+  assert.equal(row('reflection_active').reflection_same_events_as_baseline, '');
+  run.sessions.reflection_baseline.data = { day, eventReflections: [
+    ...items.map(item => ({ ...item, skipped: false })), { eventId: 'private-d', skipped: true },
+  ] };
+  assert.equal(row('reflection_baseline').reflection_event_count, 3);
+  assert.equal(row('reflection_active').reflection_event_count, 3);
+  assert.equal(row('reflection_active').reflection_same_events_as_baseline, true);
+  assert.equal(JSON.stringify(row('reflection_active')).includes('private-'), false);
+  run.sessions.reflection_active.data.day = '2026-11-26';
+  assert.equal(row('reflection_active').reflection_same_events_as_baseline, false);
+  run.sessions.reflection_active.data.day = day;
+  run.sessions.reflection_active.data.events[0] = { eventId: 'private-d' };
+  assert.equal(row('reflection_active').reflection_same_events_as_baseline, false);
+});
+
 test('per-event reflection skips export only a count unless responses are requested', () => {
   const run = structuredClone(paid);
   run.sessions.reflection_active = { completedAt: '2026-11-28T12:30:00Z', data: {

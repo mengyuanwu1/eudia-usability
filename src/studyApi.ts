@@ -110,6 +110,7 @@ export interface BaselineEventReflection {
 
 export interface BaselineReflectionData {
   day: string;
+  selectedEventIds?: string[];
   eventReflections: BaselineEventReflection[];
 }
 
@@ -138,6 +139,7 @@ export type { ReflectionFocus } from '../functions/src/reflectionEvidence';
 
 export interface ReflectionActiveDraft {
   day: string;
+  selectedEventIds?: string[];
   phase: ReflectionActivePhase;
   affectSkipped?: boolean;
   eventReflections: Record<string, {
