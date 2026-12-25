@@ -13,7 +13,8 @@ import {
 } from 'firebase/auth';
 import { getFunctions, httpsCallable } from 'firebase/functions';
 import { PHILOSOPHERS, type PhilosopherRecommendation } from '../functions/src/studyPhilosopherCatalog';
-import { guidedPhilosophyReply, matchExperience, type PhilosophyExperience, type PhilosophyStance } from '../functions/src/philosophyExperience';
+import { guidedPhilosophyReply, type PhilosophyExperience, type PhilosophyStance } from '../functions/src/philosophyExperience';
+import { guidedDialogue, guidedInquiry, matchInquiry, type PhilosophyInquiry, type PhilosophyStage } from '../functions/src/philosophyDialogue';
 
 export const DOMAINS = [
   'Work & Learning',
@@ -1426,26 +1427,51 @@ export async function transcribeBpsAudio(blob: Blob): Promise<string> {
   return result.text.trim();
 }
 
-export async function recommendPhilosopher(experience: PhilosophyExperience): Promise<PhilosopherRecommendation> {
-  if (backendMode === 'demo') return matchExperience(experience);
-  return callStudy<PhilosopherRecommendation>('studyRecommendPhilosopher', { experience });
+export async function preparePhilosophyInquiry(experience: PhilosophyExperience) {
+  if (backendMode === 'demo') return { suggestion: guidedInquiry(experience), guided: true };
+  return callStudy<{ suggestion: string; guided?: boolean }>('studyRecommendPhilosopher', { experience, prepareInquiry: true });
 }
 
-export async function runPhilosophy(input: {
+export async function recommendPhilosopher(experience: PhilosophyExperience, inquiry: PhilosophyInquiry) {
+  if (backendMode === 'demo') return matchInquiry(experience, inquiry);
+  return callStudy<PhilosopherRecommendation>('studyRecommendPhilosopher', { experience, inquiry });
+}
+
+type PhilosophyTurn = {
   philosopher: string;
   messages: ChatMessage[];
   experience: PhilosophyExperience;
   recommendationReason: string;
   perspectiveQuestion?: string;
-  stance?: PhilosophyStance;
-}): Promise<{ reply: string; guided?: boolean }> {
-  if (backendMode === 'demo') {
-    const person = PHILOSOPHERS.find(item => item.id === input.philosopher);
-    if (!person) throw new Error('Choose a listed philosopher.');
-    const replies = input.messages.filter(message => message.role === 'user').map(message => message.content);
-    return { reply: guidedPhilosophyReply(person, input.experience, replies, input.recommendationReason, input.stance, input.perspectiveQuestion), guided: true };
+} & ({ inquiry: PhilosophyInquiry; stages: PhilosophyStage[]; closing: boolean; stances?: PhilosophyStance[] }
+   | { stance?: PhilosophyStance });
+export type PhilosophyReply = { reply: string; stage?: PhilosophyStage; guided?: boolean; offerRetry?: boolean };
+
+function localPhilosophyTurn(input: PhilosophyTurn): PhilosophyReply {
+  const person = PHILOSOPHERS.find(item => item.id === input.philosopher);
+  if (!person) throw new Error('Choose a listed philosopher.');
+  const replies = input.messages.filter(message => message.role === 'user').map(message => message.content);
+  if ('inquiry' in input) {
+    return guidedDialogue(person, input.experience, replies, input.stages, input.closing,
+      input.inquiry, input.stances, input.perspectiveQuestion);
   }
-  return callStudy<{ reply: string; guided?: boolean }>('studyPhilosophyTurn', input);
+  return { reply: guidedPhilosophyReply(person, input.experience, replies, input.recommendationReason,
+    input.stance, input.perspectiveQuestion), guided: true };
+}
+
+export async function runPhilosophy(input: PhilosophyTurn): Promise<PhilosophyReply> {
+  if (backendMode === 'demo') return localPhilosophyTurn(input);
+  try {
+    const result = await callStudy<PhilosophyReply>('studyPhilosophyTurn', input);
+    if ('inquiry' in input && !result.stage) throw new Error('The conversation needs a new reply.');
+    return result.guided ? { ...result, offerRetry: true } : result;
+  } catch (error) {
+    // Keep authorization and validation errors visible. With transport errors
+    // the participant can retry the exact turn or explicitly choose a prompt.
+    if (error instanceof FirebaseError && !['functions/unavailable', 'functions/deadline-exceeded',
+      'functions/internal', 'functions/resource-exhausted'].includes(error.code)) throw error;
+    return { ...localPhilosophyTurn(input), offerRetry: true };
+  }
 }
 
 type ReflectionReply = { reply: string; messages: ChatMessage[]; comparison?: ReflectionComparison; suggestedTakeaway?: string };

@@ -22,8 +22,28 @@
 .focus-summary { margin: 16px 0; display: grid; gap: 14px; }
 .focus-summary dd { margin-top: 3px; font-size: 15px; }
 .focus-question { font-size: 17px; font-weight: 700; color: #184f52; line-height: 1.5; }
+.inquiry-card, .philosophy-wrapup {
+  margin-top: 20px; padding: clamp(15px, 3vw, 22px); background: #ecf9f7;
+  border: 1px solid #c2e6e3; border-radius: 14px;
+}
+.inquiry-card .prompt-meta { color: #226a67; letter-spacing: .07em; font-size: 12px; }
+.inquiry-card .focus-question { font: 700 18px/1.5 Manrope, sans-serif; margin: 5px 0 17px; }
+.inquiry-options { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 9px; }
+.inquiry-options .btn { padding: 10px; font-size: 14px; }
+.inquiry-options .btn:hover:not(:disabled) { color: #0a4e49; background: #d8f4f0; border-color: #64bab6; }
+.inquiry-footer { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-top: 14px; font-size: 14px; line-height: 1.5; color: #4a6f73; }
+.inquiry-footer .btn { flex-shrink: 0; }
+.philosophy-compose .field { min-width: 0; flex: 1; margin: 0; }
+.philosophy-compose .textarea, .philosophy-wrapup .textarea { min-height: 86px; }
+.philosophy-wrapup h3 { margin-bottom: 14px; }
+.philosophy-wrapup .field { margin-bottom: 14px; }
+.philosophy-wrapup .actions, .dialogue-recovery .actions { margin-top: 16px; }
+.philosophy-wrapup .field-hint { margin-bottom: 6px; color: #4a6f73; }
 .philosopher-chat-turn .chat-line { overflow-wrap: anywhere; min-width: 0; }
 .philosopher-chat-stream { grid-template-columns: minmax(0,1fr); }
+.philosopher-chat-stream:focus-visible, .focus-previous summary:focus-visible {
+  outline: 3px solid #0a8986; outline-offset: 3px; border-radius: 8px;
+}
 .philosophy-feelings { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .philosophy-feelings .field { margin-bottom: 6px; }
 .philosophy-stance { margin: 16px 0; }
@@ -32,6 +52,10 @@
 .philosophy-stance button { margin: 4px 6px 2px 0; padding: 8px 12px; min-height: 40px; border: 1px solid #b5d6d6; border-radius: 10px; color: #285c5d; background: white; font-size: 14px; }
 .philosophy-stance button[aria-pressed=true] { color: #075b57; background: #c9efeb; border-color: #36a8a0; }
 @media (max-width: 640px) {
+  .inquiry-options { grid-template-columns: 1fr; }
+  .inquiry-footer { align-items: stretch; flex-direction: column; }
+  .inquiry-footer .btn { min-height: 44px; }
+  .philosophy-wrapup .btn { padding-inline: 8px; }
   .focus-row { padding: 10px 14px 15px; }
   .focus-row > p:not(.field-error) { font-size: 15px; }
   .focus-topic .select-input { flex: 1; padding-right: 6px; font-size: 14px; }

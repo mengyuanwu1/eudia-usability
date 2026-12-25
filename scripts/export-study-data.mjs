@@ -55,6 +55,8 @@ const OPERATIONS = new Set([
 ]);
 const OUTCOMES = new Set(['success', 'error', 'done', 'partly', 'not_today']);
 const VISIBILITY = new Set(['visible', 'hidden']);
+const PHILOSOPHY_STANCES = ['keep', 'revise_expectation', 'revise_approach', 'revise_aspiration', 'unsure'];
+const PHILOSOPHY_INQUIRY = new Set(['confirmed', 'edited', 'aligned', 'open']);
 
 const RUN_COLUMNS = [
   'analysis_run_id', 'analysis_id_source', 'protocol_id', 'protocol_version',
@@ -88,7 +90,7 @@ const SESSION_COLUMNS = [
   'reflection_same_events_as_baseline',
   'reflection_chat_status', 'reflection_chat_user_turns',
   'reflection_comparison_view', 'reflection_focus_selected', 'reflection_takeaway_status',
-  'philosophy_stance', 'philosophy_guided_fallback',
+  'philosophy_inquiry_status', 'philosophy_chat_user_turns', 'philosophy_stance', 'philosophy_guided_fallback',
   'challenge_outcome', 'challenge_focus_source', 'challenge_barrier_answered',
   'challenge_feeling_answered', 'challenge_plan_saved',
   'survey_expected', 'survey_submitted_at', 'survey_instrument',
@@ -499,6 +501,24 @@ function assignedProtocol(data) {
   return { exerciseOrder, sessionOrder, strategy };
 }
 
+function philosophyStance({ stance, stances = [stance] }) {
+  if (!Array.isArray(stances) ||
+      (stances.length > 1 && (stances.includes('keep') || stances.includes('unsure')))) return '';
+  return selectionCodes(stances, PHILOSOPHY_STANCES);
+}
+
+function philosophyUserTurns(messages) {
+  // The philosopher opens and closes. Include the participant's final reflection.
+  if (!Array.isArray(messages)) return '';
+  const turns = (messages.length - 1) / 2;
+  if (!Number.isInteger(turns) || turns < 3 || turns > 12) return '';
+  for (const [index, entry] of messages.entries()) {
+    if (entry?.role !== (index % 2 ? 'user' : 'assistant') ||
+        typeof entry.content !== 'string' || !entry.content.trim() || entry.content.length > 2000) return '';
+  }
+  return turns;
+}
+
 // Export explicit choices and response presence, never the content of
 // responses, calendar identifiers, inferred emotions, or model suggestions.
 function interventionFields(key, raw) {
@@ -514,8 +534,9 @@ function interventionFields(key, raw) {
     reflection_focus_selected: view && typeof comparison.selected === 'boolean' ? comparison.selected : '',
     reflection_takeaway_status: key === 'reflection_active'
       ? allowed(object(raw.takeaway).status, new Set(['confirmed', 'dismissed'])) : '',
-    philosophy_stance: key === 'philosophy_active'
-      ? allowed(raw.stance, new Set(['keep', 'revise_expectation', 'revise_approach', 'revise_aspiration', 'unsure'])) : '',
+    philosophy_inquiry_status: key === 'philosophy_active' ? allowed(object(raw.inquiry).status, PHILOSOPHY_INQUIRY) : '',
+    philosophy_chat_user_turns: key === 'philosophy_active' ? philosophyUserTurns(raw.messages) : '',
+    philosophy_stance: key === 'philosophy_active' ? philosophyStance(raw) : '',
     philosophy_guided_fallback: key === 'philosophy_active' && typeof raw.guided === 'boolean' ? raw.guided : '',
     challenge_outcome: key.startsWith('challenge_') ? allowed(raw.outcome, new Set(['done', 'partly', 'not_today'])) : '',
     challenge_focus_source: source,

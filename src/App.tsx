@@ -11,10 +11,9 @@ import { CalendarDayGrid } from './CalendarDayGrid';
 import { AffectReflection, type AffectCheckpoint, type AffectDraft, type AffectEventRatings } from './AffectReflection';
 import { MIN_REFLECTION_EVENTS, ReflectionEventCard, ReflectionEventPicker, ReflectionSelection,
   orderedEvents, selectionForDay } from './ReflectionEvents';
-import { ExperienceForm, FocusSummary, StanceChoices, philosophyTopic } from './PhilosophyExperience';
-import { matchExperience, validExperience, type PhilosophyExperience, type PhilosophyStance } from '../functions/src/philosophyExperience';
-import { PHILOSOPHER_INTRODUCTIONS } from './philosopherIntroductions';
-import { PHILOSOPHER_PORTRAITS } from './philosopherPortraits';
+import { PhilosophyActive } from './PhilosophyActivity';
+import { validExperience } from '../functions/src/philosophyExperience';
+import { validInquiry } from '../functions/src/philosophyDialogue';
 import {
   DOMAINS,
   SESSION_ORDER,
@@ -23,11 +22,8 @@ import {
   generateChallenge,
   getCurrentUser,
   getLaunchContext,
-  getPhilosophers,
   getStudy,
-  recommendPhilosopher,
   runChallengeTurn,
-  runPhilosophy,
   saveReflectionActiveDraft,
   sessionCompleteForProgress,
   saveCalendarDate,
@@ -57,7 +53,6 @@ import {
   type ChallengeDiscovery,
   type GeneratedChallenge,
   type ParticipantProfile,
-  type PhilosopherRecommendation,
   type QuadrantGapInsights,
   type QuadrantGapRecord,
   type QuadrantGapActions,
@@ -637,7 +632,7 @@ function SessionContent({
     case 'reflection_baseline': return <ReflectionBaseline state={state} draft={draft} update={update} busy={busy} editing={editingBaseline} editingCalendar={editingCalendar} calendarControls={calendarControls} onComplete={onComplete} />;
     case 'reflection_active': return <ReflectionActive state={state} draft={draft} update={update} busy={busy} recoveryControl={reflectionRecovery} onConfirm={onConfirmReflection!} onComplete={onComplete} />;
     case 'philosophy_baseline': return <PhilosophyBaseline draft={draft} update={update} busy={busy} onComplete={onComplete} />;
-    case 'philosophy_active': return <PhilosophyActive profile={state.onboarding ?? { bestPossibleSelf: { writeup: '', domains: emptyDomains() } }} draft={draft} update={update} busy={busy} onComplete={onComplete} />;
+    case 'philosophy_active': return <PhilosophyActive trackAi={trackAi} profile={state.onboarding ?? { bestPossibleSelf: { writeup: '', domains: emptyDomains() } }} draft={draft} update={update} busy={busy} onComplete={onComplete} />;
     case 'challenge_baseline': return <ChallengeBaseline draft={draft} update={update} busy={busy} onComplete={onComplete} />;
     case 'challenge_active': return <ChallengeActive profile={state.onboarding}
       draft={draft} update={update} busy={busy} onGenerateChallenge={onGenerateChallenge} onComplete={onComplete} />;
@@ -718,6 +713,9 @@ function draftFromSavedTestSession(key: SessionKey, data: unknown): Record<strin
   if (key === 'philosophy_baseline') return { answers: saved.answers };
   if (key === 'philosophy_active') return {
     philosopherId: saved.philosopher, phase: 'experience', messages: [],
+    ...(validInquiry(saved.inquiry) && 'text' in saved.inquiry
+      ? { suggestion: saved.inquiry.text, editingInquiry: saved.inquiry.status === 'edited',
+        correction: saved.inquiry.status === 'edited' ? saved.inquiry.text : '' } : {}),
     ...(validExperience(saved.experience) ? { experience: saved.experience } : {}),
   };
   if (key === 'challenge_baseline' || key === 'challenge_active') return {
@@ -2508,175 +2506,6 @@ function PhilosophyBaseline({ draft, update, busy, onComplete }: {
     <p className="lead">Take a few minutes with each question. There are no right answers.</p>
     {FIXED_PHILOSOPHY_QUESTIONS.map((question, index) => <div className="panel" key={question}><p className="prompt-meta">QUESTION {index + 1} OF 3</p><p className="prompt-title">{question}</p><label className="field" style={{ marginBottom: 0 }}><span className="field-label">Your thoughts</span><textarea className="textarea" value={answers[index] ?? ''} onChange={(event) => setAnswer(index, event.target.value)} placeholder="I think…" /></label></div>)}
     <div className="actions"><button className="btn" disabled={busy || answers.slice(0, 3).some((answer) => !answer.trim())} onClick={() => onComplete({ questions: FIXED_PHILOSOPHY_QUESTIONS, answers: answers.slice(0, 3).map((answer) => answer.trim()) })}>{busy ? 'Saving…' : 'Finish questions'}</button></div>
-  </>;
-}
-
-function PhilosophyActive({ profile, draft, update, busy, onComplete }: {
-  profile: ParticipantProfile; draft: Record<string, unknown>;
-  update: (patch: Record<string, unknown>) => void;
-  busy: boolean; onComplete: (data: unknown) => void;
-}) {
-  const focus = philosophyTopic(profile, draft);
-  const { experience, topic, edits } = focus;
-  const recommendation = draft.recommendation as PhilosopherRecommendation | undefined;
-  const selectedId = typeof draft.philosopherId === 'string' ? draft.philosopherId : '';
-  const options = recommendation?.options ?? [];
-  const selected = options.find(option => option.id === selectedId);
-  const phase = draft.phase === 'experience' || !validExperience(draft.experience) || !recommendation ? 'experience'
-    : selected && ['education', 'reason', 'chat'].includes(String(draft.phase)) ? draft.phase : 'choose';
-  const messages = Array.isArray(draft.messages) ? draft.messages as ChatMessage[] : [];
-  const input = typeof draft.input === 'string' ? draft.input : '';
-  const stance = draft.stance as PhilosophyStance | undefined;
-  const [sending, setSending] = useState(false);
-  const [localError, setLocalError] = useState('');
-  const chatEnd = useRef<HTMLDivElement>(null);
-  const userTurns = messages.filter(message => message.role === 'user').length;
-  const awaitingAssistant = messages.at(-1)?.role === 'user';
-  const chosenForSuggestion = selectedId === recommendation?.id;
-  const whyThisPerson = selected?.reason ?? '';
-  const previous = getPhilosophers().find(person => person.id === selectedId);
-  const education = selected?.education ?? '';
-  const idea = education.split(/\n\n+/)[0];
-  const question = selected?.question ? { perspectiveQuestion: selected.question } : {};
-  const introduction = selected ? PHILOSOPHER_INTRODUCTIONS[selected.id] : undefined;
-  const portrait = selected ? PHILOSOPHER_PORTRAITS[selected.id] : undefined;
-  const request = useRef(0);
-  const heading = useRef<HTMLHeadingElement>(null);
-  useEffect(() => () => { request.current += 1; }, []);
-  useEffect(() => {
-    if (phase === 'experience') return;
-    heading.current?.focus({ preventScroll: true });
-    window.scrollTo({ top: 0 });
-  }, [phase]);
-  useEffect(() => {
-    if (phase === 'chat' && messages.length > 0) chatEnd.current?.scrollIntoView({ block: 'nearest' });
-  }, [phase, messages.length]);
-
-  const changeFocus = (value: PhilosophyExperience, nextTopic: string) => {
-    update({ phase: 'experience', topic: nextTopic, experience: value,
-      topicEdits: { ...edits, [topic]: experience, [nextTopic]: value },
-      recommendation: undefined, philosopherId: '', messages: [], input: '', stance: undefined, guided: false });
-  };
-
-  const findPerspectives = async () => {
-    if (sending || busy || !validExperience(experience)) return;
-    if (recommendation) {
-      update({ phase: 'choose' });
-      return;
-    }
-    const attempt = ++request.current;
-    setSending(true); setLocalError('');
-    const startedAt = performance.now();
-    let result: PhilosopherRecommendation;
-    try {
-      result = await recommendPhilosopher(experience);
-      trackAi('recommend_philosopher', 'success', startedAt);
-    } catch {
-      trackAi('recommend_philosopher', 'error', startedAt);
-      result = matchExperience(experience);
-    }
-    if (attempt !== request.current) return;
-    const stillAvailable = result.options.some(item => item.id === selectedId);
-    update({ phase: 'choose', experience, topic, recommendation: result, philosopherId: stillAvailable ? selectedId : result.id,
-      messages: [], input: '', stance: undefined, guided: false });
-    setSending(false);
-  };
-
-  const sendTurn = async () => {
-    if (!selected || sending || busy) return;
-    const opening = phase !== 'chat' || !messages.length;
-    if (!opening && !awaitingAssistant && (!input.trim() || userTurns >= 3)) return;
-    const next: ChatMessage[] = opening ? [] : awaitingAssistant ? messages
-      : [...messages, { role: 'user', content: input.trim() }];
-    const attempt = ++request.current;
-    update({ phase: 'chat', messages: next, input: '' });
-    setSending(true); setLocalError('');
-    const startedAt = performance.now();
-    try {
-      const result = await runPhilosophy({ philosopher: selected.id, messages: next, experience,
-        recommendationReason: whyThisPerson, ...question, ...(stance ? { stance } : {}) });
-      if (attempt !== request.current) return;
-      trackAi('philosophy_turn', 'success', startedAt);
-      update({ messages: [...next, { role: 'assistant', content: result.reply }],
-        guided: !!(draft.guided || result.guided) });
-    } catch (cause) {
-      if (attempt !== request.current) return;
-      trackAi('philosophy_turn', 'error', startedAt);
-      setLocalError(errorText(cause));
-    } finally { if (attempt === request.current) setSending(false); }
-  };
-
-  if (phase === 'experience') return <>
-    {previous && !recommendation && <p className="body-copy">Your previous choice was {previous.name}.</p>}
-    <ExperienceForm focus={focus} busy={busy || sending} matched={!!recommendation}
-      proceed={() => void findPerspectives()} change={changeFocus} />
-  </>;
-  return <>
-    <h2 ref={heading} tabIndex={-1}>{phase === 'choose' ? 'Who would you like to talk with?'
-      : phase === 'education' ? `Meet ${selected?.name}.` : phase === 'reason' ? `Why ${selected?.name}?`
-        : `A conversation with ${selected?.name}`}</h2>
-    {localError && <div className="inline-error" role="alert">{localError}</div>}
-    {phase === 'choose' && <>
-      <p className="lead focus-lead">Choose a question to explore with one of these four philosophers.</p>
-      <details className="focus-previous"><summary>What you shared</summary><FocusSummary value={experience} /></details>
-      <div className="philosopher-grid" role="group" aria-label="Choose a philosopher">
-        {options.map(person => <button type="button" key={person.id}
-          className={`philosopher-option ${selectedId === person.id ? 'selected' : ''}`}
-          aria-pressed={selectedId === person.id} onClick={() => update({ philosopherId: person.id })}>
-          <strong>{person.name}{recommendation?.id === person.id && <span className="recommended-tag">Suggested</span>}</strong>
-          <span className="philosopher-question">{person.question || person.reason || person.summary}</span>
-        </button>)}
-      </div>
-      <div className="actions">
-        <button className="btn" disabled={!selected} onClick={() => update({ phase: 'education' })}>Meet {selected?.name ?? 'this philosopher'}</button>
-        <button type="button" className="btn ghost" onClick={() => update({ phase: 'experience' })}>Change topic</button>
-      </div>
-    </>}
-    {phase === 'education' && selected && <>
-      <div className="philosopher-intro">
-        {portrait && <figure className="philosopher-portrait"><img src={portrait.src} alt={portrait.alt} /><figcaption>Image: <a href={portrait.sourceUrl} target="_blank" rel="noopener noreferrer">{portrait.credit}</a> · <a href={portrait.licenseUrl ?? portrait.sourceUrl} target="_blank" rel="noopener noreferrer">{portrait.license}</a></figcaption></figure>}
-        <div className="philosopher-bio"><p className="prompt-meta">ABOUT {selected.name.toUpperCase()}</p><p>{introduction?.bio ?? selected.summary}</p>{introduction?.bioSourceUrl && <a className="philosopher-source" href={introduction.bioSourceUrl} target="_blank" rel="noopener noreferrer">Learn more about {selected.name}</a>}</div>
-      </div>
-      <div className="education-card philosophy-learning-card">
-        <div><p className="prompt-meta">ONE IDEA TO EXPLORE</p><p>{idea}</p></div>
-        {introduction && <div className="philosopher-quote"><blockquote>“{introduction.quote}”</blockquote>
-          <a className="philosopher-source" href={introduction.quoteSourceUrl} target="_blank" rel="noopener noreferrer">{introduction.quoteAttribution}</a></div>}
-      </div>
-      <div className="actions"><button className="btn" onClick={() => update({ phase: 'reason' })}>Why this philosopher?</button><button className="btn ghost" onClick={() => update({ phase: 'choose' })}>Back to choices</button></div>
-    </>}
-    {phase === 'reason' && selected && <>
-      <FocusSummary value={experience} />
-      <div className="panel tint"><p className="prompt-meta">{chosenForSuggestion ? 'WHY EUDIA SUGGESTED THIS PERSON' : 'HOW THIS PERSPECTIVE COULD FIT'}</p>
-        <p className="body-copy">{whyThisPerson}</p>
-        {selected.question && <p className="focus-question">{selected.question}</p>}
-      </div>
-      <div className="actions"><button className="btn" disabled={sending} onClick={() => void sendTurn()}>{sending ? 'Beginning…' : 'Start conversation'}</button><button className="btn ghost" disabled={sending} onClick={() => update({ phase: 'education' })}>Back to introduction</button></div>
-    </>}
-    {phase === 'chat' && selected && <>
-      <p className="body-copy">Eudia is using AI to explore {selected.name}’s ideas with you. You can disagree or correct the interpretation at any point.</p>
-      <details className="focus-previous"><summary>What you shared</summary><FocusSummary value={experience} /></details>
-      <div className="chat-stream philosopher-chat-stream" aria-live="polite">{messages.map((message, index) => <div className={`philosopher-chat-turn ${message.role}`} key={`${index}-${message.role}`}>{message.role === 'assistant' && portrait && <img className="philosopher-chat-avatar" src={portrait.src} alt="" aria-hidden="true" />}<div className={`chat-line ${message.role}`}><span className="chat-speaker">{message.role === 'assistant' ? selected.name : 'You'}</span><span>{message.content}</span></div></div>)}{sending && <div className="philosopher-chat-turn assistant">{portrait && <img className="philosopher-chat-avatar" src={portrait.src} alt="" aria-hidden="true" />}<div className="chat-line assistant" aria-live="off"><span className="chat-speaker">{selected.name}</span><span>Thinking…</span></div></div>}<div ref={chatEnd} /></div>
-      {!sending && (!messages.length || awaitingAssistant) && <div className="actions">
-        <button className="btn ghost" onClick={() => void sendTurn()}>Get {selected.name}’s reply</button>
-      </div>}
-      {!sending && !!messages.length && !awaitingAssistant && userTurns < 3 && <>
-        {userTurns === 2 && <StanceChoices value={stance} change={next => update({ stance: next })} />}
-        <div className="chat-compose">
-          <label className="field" style={{ flex: 1, margin: 0 }}>
-            <span className="field-label">Your reply · {userTurns + 1} of 3</span>
-            <textarea className="textarea" value={input} maxLength={2000} onChange={event => update({ input: event.target.value })} placeholder="What comes to mind?" />
-          </label>
-          <button className="btn" disabled={!input.trim()} onClick={() => void sendTurn()}>Send</button>
-        </div>
-      </>}
-      {!sending && !awaitingAssistant && userTurns === 3 && <div className="actions">
-        <button className="btn" disabled={busy} onClick={() => onComplete({
-          philosopher: selected.id, philosopherName: selected.name, education, experience,
-          recommendation: recommendation?.id, recommendationOptions: options.map(person => person.id),
-          recommendationReason: whyThisPerson, ...question, messages, ...(stance ? { stance } : {}), guided: !!draft.guided,
-        })}>{busy ? 'Saving…' : 'Finish conversation'}</button>
-      </div>}
-    </>}
   </>;
 }
 

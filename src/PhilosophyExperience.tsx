@@ -3,6 +3,7 @@ import {
   experienceLimits, focusLimits, philosophyStances, validExperience,
   type PhilosophyExperience, type PhilosophyStance,
 } from '../functions/src/philosophyExperience';
+import { INQUIRY_LIMIT, type PhilosophyInquiry } from '../functions/src/philosophyDialogue';
 import { orderedByImportance } from './OnboardingGap';
 import type { ParticipantProfile } from './studyApi';
 import './PhilosophyExperience.css';
@@ -136,31 +137,77 @@ export function ExperienceForm({ focus, change, proceed, busy, matched }: {
           </label>)}
         </div>
       </details>}
-      <p className="focus-hint">Eudia will suggest four philosophers based on what you share here. It’s fine if the two reflections line up.</p>
+      <p className="focus-hint">You’ll get to check how Eudia connects these reflections before choosing a philosopher.</p>
       <div className="actions">
         <button className="btn" type="button" disabled={!validExperience(value)} onClick={proceed}>
-          {busy ? 'Finding perspectives…' : matched ? 'See my choices' : 'Find my philosophers'}
+          {busy ? 'Looking for a connection…' : matched ? 'See my choices' : 'Explore this connection'}
         </button>
       </div>
     </fieldset>
   </>;
 }
 
-export function FocusSummary({ value }: { value: PhilosophyExperience }) {
+export function FocusSummary({ value, inquiry }: { value: PhilosophyExperience; inquiry?: PhilosophyInquiry }) {
   return <dl className="focus-summary">
     <div><dt>{labels.aspiration}</dt><dd>{value.aspiration}</dd></div>
     <div><dt>{labels.episode}</dt><dd>{value.episode}</dd></div>
+    {inquiry && 'text' in inquiry && <div><dt>What I’m exploring</dt><dd>{inquiry.text}</dd></div>}
   </dl>;
 }
 
-export function StanceChoices({ value, change }: {
-  value?: PhilosophyStance; change: (value?: PhilosophyStance) => void;
+export function InquiryReview({ experience, suggestion, editing, correction, update, accept, back, busy }: {
+  experience: PhilosophyExperience; suggestion: string; editing: boolean; correction: string;
+  update: (patch: Record<string, unknown>) => void;
+  accept: (inquiry: PhilosophyInquiry) => void; back: () => void; busy: boolean;
 }) {
+  return <>
+    <FocusSummary value={experience} />
+    <fieldset className="philosophy-experience" disabled={busy}>
+      <div className="inquiry-card">
+        <p className="prompt-meta">A POSSIBLE CONNECTION</p>
+        <p className="focus-question">{suggestion}</p>
+        {editing ? <>
+          <label className="field">
+            <span className="field-label">How would you put it?</span>
+            <textarea className="textarea" autoFocus value={correction} maxLength={INQUIRY_LIMIT}
+              placeholder="What I hoped for, or what surprised me…"
+              onChange={event => update({ correction: event.target.value })} />
+          </label>
+          <div className="actions">
+            <button className="btn" disabled={!correction.trim()}
+              onClick={() => accept({ status: 'edited', text: correction.trim() })}>Use my words</button>
+            <button className="btn ghost" onClick={() => update({ editingInquiry: false })}>Back to options</button>
+          </div>
+        </> : <div className="inquiry-options">
+          <button className="btn secondary" onClick={() => accept({ status: 'confirmed', text: suggestion })}>Yes, let’s explore that</button>
+          <button className="btn secondary" onClick={() => update({ editingInquiry: true })}>I see it differently</button>
+          <button className="btn secondary" onClick={() => accept({ status: 'aligned' })}>My experience matched my hopes</button>
+          <button className="btn secondary" onClick={() => accept({ status: 'open' })}>I’m not sure yet</button>
+        </div>}
+      </div>
+      <div className="inquiry-footer">
+        <span role="status">{busy ? 'Finding four perspectives…' : 'Your choice guides which philosophers Eudia suggests.'}</span>
+        <button className="btn ghost small" onClick={back}>Change topic</button>
+      </div>
+    </fieldset>
+  </>;
+}
+
+export function StanceChoices({ values, change, single = false }: {
+  values: PhilosophyStance[]; change: (values: PhilosophyStance[]) => void; single?: boolean;
+}) {
+  const toggle = (key: PhilosophyStance) => {
+    if (values.includes(key)) return change(values.filter(value => value !== key));
+    if (single || key === 'keep' || key === 'unsure') return change([key]);
+    change([...values.filter(value => value !== 'keep' && value !== 'unsure'), key]);
+  };
   return <fieldset className="philosophy-stance">
     <legend className="field-label">Where do you stand? <span>Optional</span></legend>
-    {Object.entries(philosophyStances).map(([key, label]) => (
-      <button type="button" key={key} aria-pressed={value === key}
-        onClick={() => change(key === value ? undefined : key as PhilosophyStance)}>{label}</button>
-    ))}
+    {!single && <p className="field-hint">You can rethink more than one thing.</p>}
+    {(Object.keys(philosophyStances) as PhilosophyStance[]).map(key =>
+      <button type="button" key={key} aria-pressed={values.includes(key)} onClick={() => toggle(key)}>
+        {philosophyStances[key]}
+      </button>
+    )}
   </fieldset>;
 }

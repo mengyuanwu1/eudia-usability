@@ -125,6 +125,61 @@ test('V2 process fields use explicit choices only and keep participant and model
   assert.doesNotMatch(JSON.stringify(projectRun(runPath, run, [])), /PRIVATE/);
 });
 
+function dialogueMessages(turns) {
+  return Array.from({ length: 2 * turns + 1 }, (_, index) => ({
+    role: index % 2 ? 'user' : 'assistant', content: 'PRIVATE DIALOGUE',
+  }));
+}
+
+test('philosophy exports adaptive dialogue depth and compatible choices without the conversation', () => {
+  const data = {
+    inquiry: { status: 'edited', text: 'PRIVATE INQUIRY' },
+    stages: ['explore', 'compare', 'deepen', 'deepen', 'deepen', 'summary'],
+    messages: dialogueMessages(5), stances: ['revise_aspiration', 'revise_expectation'], guided: false,
+  };
+  const run = { ...paid, sessions: {
+    philosophy_baseline: { completedAt: paid.completedAt, data },
+    philosophy_active: { completedAt: paid.completedAt, data },
+  } };
+  const projected = projectRun(runPath, run);
+  const [baseline, active] = projected.sessions;
+  assert.equal(active.philosophy_inquiry_status, 'edited');
+  assert.equal(active.philosophy_chat_user_turns, 5);
+  assert.equal(active.philosophy_stance, 'revise_expectation|revise_aspiration');
+  assert.equal(active.philosophy_guided_fallback, false);
+  assert.equal(baseline.philosophy_inquiry_status, '');
+  assert.equal(baseline.philosophy_chat_user_turns, '');
+  assert.equal(baseline.philosophy_stance, '');
+  assert.doesNotMatch(JSON.stringify(projected), /PRIVATE/);
+  const full = projectRun(runPath, run, [], { includeResponses: true });
+  assert.deepEqual(full.responses.sessions.philosophy_active.data, data);
+});
+
+test('philosophy export keeps older stances and rejects malformed choices, statuses and transcripts', () => {
+  const row = data => projectRun(runPath, { ...paid, sessions: {
+    philosophy_active: { completedAt: paid.completedAt, data },
+  } }).sessions[0];
+  const legacy = row({ stance: 'keep', messages: dialogueMessages(3) });
+  assert.equal(legacy.philosophy_stance, 'keep');
+  assert.equal(legacy.philosophy_inquiry_status, '');
+  assert.equal(legacy.philosophy_chat_user_turns, 3);
+  assert.equal(row({ messages: dialogueMessages(12) }).philosophy_chat_user_turns, 12);
+  for (const status of ['confirmed', 'edited', 'aligned', 'open']) {
+    assert.equal(row({ inquiry: { status } }).philosophy_inquiry_status, status);
+  }
+  for (const stances of [[], 'none', null, ['PRIVATE'], ['keep', 'unsure'], ['revise_approach', 'unsure'],
+    ['keep', 'revise_aspiration'], ['revise_approach', 'revise_approach'], ['revise_approach', 'PRIVATE']]) {
+    const bad = row({ stance: 'keep', stances, inquiry: { status: 'PRIVATE' } });
+    assert.equal(bad.philosophy_stance, '');
+    assert.equal(bad.philosophy_inquiry_status, '');
+  }
+  for (const messages of [undefined, [], dialogueMessages(2), dialogueMessages(13),
+    dialogueMessages(3).slice(1), [null, ...dialogueMessages(3).slice(1)],
+    [{ role: 'user', content: 'PRIVATE' }, ...dialogueMessages(3).slice(1)]]) {
+    assert.equal(row({ messages }).philosophy_chat_user_turns, '');
+  }
+});
+
 test('exit survey exports use each exercise’s scale and keep written responses private', () => {
   const run = structuredClone(paid);
   const timestamp = '2026-11-28T12:03:00Z';
