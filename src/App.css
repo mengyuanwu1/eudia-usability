@@ -113,6 +113,18 @@ h3 { font: 800 18px/1.25 Manrope,sans-serif; letter-spacing: -.025em; color: #23
 .small { font-size: 13px; }
 .section-spacer { height: 24px; }
 
+.baseline-progress { display: flex; align-items: center; gap: 6px; margin: 0 0 25px; color: #246b69; font-size: 14px; font-weight: 700; }
+.baseline-progress span:first-child { margin-right: 7px; }
+.baseline-progress [aria-hidden] { flex: 1; height: 5px; border-radius: 5px; background: #dceced; }
+.baseline-progress .filled { background: #219e96; }
+.baseline-questions .field-label { font-size: 18px; line-height: 1.4; }
+.baseline-questions .actions { justify-content: space-between; margin-top: 22px; }
+.baseline-questions .actions .btn { flex: none; }
+.baseline-questions .actions .btn[type="submit"] { margin-left: auto; }
+@media (max-width: 380px) {
+  .baseline-questions .actions .btn { padding-inline: 13px; }
+}
+
 .hero-illustration { display: flex; justify-content: center; align-items: center; min-height: 190px; border-radius: 16px; margin: 2px 0 28px; background: radial-gradient(circle at 50% 40%, #d3f3f1 0 20%, #e9f8f7 65%, #f4fbfa 100%); }
 .hero-illustration img { width: 190px; height: 170px; object-fit: contain; filter: drop-shadow(0 12px 15px rgba(24,92,91,.12)); }
 .eudia-message { display: flex; align-items: flex-start; gap: 11px; margin: 24px 0; }

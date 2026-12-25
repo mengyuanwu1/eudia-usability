@@ -2681,18 +2681,55 @@ function ChallengeBaseline({ draft, update, busy, onComplete }: {
   const goal = typeof draft.goal === 'string' ? draft.goal : '';
   const situation = typeof draft.situation === 'string' ? draft.situation : '';
   const action = typeof draft.action === 'string' ? draft.action : '';
-  const phase = typeof draft.phase === 'string' ? draft.phase : 'prepare';
+  const phase = draft.phase ?? 'prepare';
   const startedAt = typeof draft.startedAt === 'number' ? draft.startedAt : 0;
   const returnedAt = typeof draft.returnedAt === 'number' ? draft.returnedAt : 0;
+  const questions = [
+    { phase: 'prepare', field: 'situation', value: situation, title: 'What is happening right now?',
+      placeholder: 'A situation I am facing…' },
+    { phase: 'values', field: 'goal', value: goal, title: 'What matters to you in this situation?',
+      placeholder: 'Kindness or progress…' },
+    { phase: 'action', field: 'action', value: action, title: 'What small step could you take now?',
+      placeholder: 'In the next five minutes, I will…', hint: 'Choose something you can try in five minutes.' },
+  ];
+  // Resume at the saved question unless an earlier answer is missing.
+  const index = Math.max(0, questions.findIndex(item => item.phase === phase || !item.value.trim()));
+  const question = questions[index];
+  const last = index === questions.length - 1;
+  const input = useRef<HTMLInputElement>(null);
+  const goTo = (target: number) => {
+    update({ phase: questions[target].phase });
+    window.requestAnimationFrame(() => input.current?.focus());
+  };
+  if (phase !== 'doing' && phase !== 'checkin') return <form className="baseline-questions"
+    onSubmit={event => {
+      event.preventDefault();
+      if (busy || !question.value.trim()) return;
+      if (!last) return goTo(index + 1);
+      update({ phase: 'doing', startedAt: Date.now() });
+      trackSafe('challenge_started', { sessionKey: 'challenge_baseline' });
+    }}>
+    <h2>Choose one small step.</h2>
+    <div className="baseline-progress" id="baseline-progress">
+      <span>Step {index + 1} of {questions.length}</span>
+      {questions.map((item, position) => <span key={item.field} aria-hidden="true"
+        className={position <= index ? 'filled' : undefined} />)}
+    </div>
+    {index === 0 && <p className="lead">A familiar reaction may pull you one way. Pause and choose a step toward what matters to you. A few words for each answer are enough.</p>}
+    <label className="field" key={question.field}>
+      <span className="field-label">{question.title}</span>
+      {question.hint && <span className="field-hint">{question.hint}</span>}
+      <input ref={input} className="text-input" aria-describedby="baseline-progress" disabled={busy}
+        value={question.value} placeholder={question.placeholder}
+        onChange={event => update({ phase: question.phase, [question.field]: event.target.value })} />
+    </label>
+    <div className="actions">
+      {index > 0 && <button type="button" className="btn secondary" disabled={busy} onClick={() => goTo(index - 1)}>Back</button>}
+      <button className="btn" type="submit" disabled={busy || !question.value.trim()}>{last ? 'Start five minutes' : 'Next'}</button>
+    </div>
+  </form>;
   return <>
     <h2>Choose one small step.</h2>
-    <p className="lead">A familiar reaction may pull you one way. Pause and choose a step toward what matters to you. A few words for each answer are enough.</p>
-    {phase === 'prepare' && <>
-      <label className="field"><span className="field-label">What is happening right now?</span><input className="text-input" value={situation} onChange={(event) => update({ situation: event.target.value })} placeholder="A situation I am facing…" /></label>
-      <label className="field"><span className="field-label">What matters to you in this situation?</span><input className="text-input" value={goal} onChange={(event) => update({ goal: event.target.value })} placeholder="For example, being kind or making progress…" /></label>
-      <label className="field"><span className="field-label">What small step could you take now?</span><span className="field-hint">Choose something you can try in five minutes.</span><input className="text-input" value={action} onChange={(event) => update({ action: event.target.value })} placeholder="In the next five minutes, I will…" /></label>
-      <div className="actions"><button className="btn" disabled={!goal.trim() || !situation.trim() || !action.trim()} onClick={() => { update({ phase: 'doing', startedAt: Date.now() }); trackSafe('challenge_started', { sessionKey: 'challenge_baseline' }); }}>Start five minutes</button></div>
-    </>}
     {phase === 'doing' && <ActionWindow action={action} startedAt={startedAt} onReturn={() => { const returned = Date.now(); update({ phase: 'checkin', returnedAt: returned }); trackSafe('challenge_returned', { sessionKey: 'challenge_baseline', elapsedSeconds: trackedElapsedSeconds(startedAt, returned) }); }} />}
     {phase === 'checkin' && <>
       <div className="panel tint"><h3>Did you do your five-minute action?</h3><p className="body-copy">Choose the answer that fits. Your activity will save when you choose.</p></div>
