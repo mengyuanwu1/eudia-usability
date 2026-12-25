@@ -1,5 +1,5 @@
 import {
-  EXIT_INSTRUMENT, exitInstrument, exitSurveys, validResponse,
+  CHALLENGE_EXIT_V2, EXIT_INSTRUMENT, exitInstrument, exitSurveys, isOlderExitSurvey, validResponse,
   validateExitSurvey, type SurveyAnswers,
 } from '../functions/src/exitSurvey';
 import { SurveyQuestion } from './SurveyQuestion';
@@ -43,19 +43,19 @@ const sectionStarts: Partial<Record<string, { heading: string; adminSubtitle: st
     heading: 'How did the action fit your life?',
     adminSubtitle: 'Personalization · Values, choice and experience',
   },
-  challengeFrequency: { heading: 'Your preferences', adminSubtitle: 'Frequency and feedback' },
 };
 
-// Keep the six shared answers when resuming a draft or revisiting an older admin survey.
-// The added ratings must always start blank, even if a draft contains unrelated keys.
+// Carry over only questions that appeared in both the earlier and current forms.
 function currentAnswers(exercise: ExerciseKind, source?: SurveyAnswers): SurveyAnswers | undefined {
   if (!source) return;
   const instrument = exitInstrument(exercise);
   if (source.instrument === instrument) return source;
-  if (exercise !== 'challenge' || source.instrument !== EXIT_INSTRUMENT) return;
+  if (exercise !== 'challenge' ||
+      (source.instrument !== EXIT_INSTRUMENT && source.instrument !== CHALLENGE_EXIT_V2)) return;
   const answers: SurveyAnswers = { instrument };
   for (const item of exitSurveys[exercise]) {
-    if (!item.since && validResponse(item, source[item.key])) answers[item.key] = source[item.key];
+    if (item.since && item.since !== source.instrument) continue;
+    if (validResponse(item, source[item.key])) answers[item.key] = source[item.key];
   }
   return answers;
 }
@@ -75,8 +75,10 @@ export function ExitSurvey({ exercise, version, sessionLabel, saved, draft, busy
 }) {
   const items = exitSurveys[exercise];
   const instrument = exitInstrument(exercise);
-  const hasSaved = saved?.instrument === instrument;
-  const currentDraft = hasSaved && draft?.instrument !== instrument ? undefined : currentAnswers(exercise, draft);
+  const hasSaved = saved?.instrument === instrument ||
+    (exercise === 'challenge' && saved?.instrument === CHALLENGE_EXIT_V2);
+  const currentDraft = isOlderExitSurvey(draft?.instrument, saved?.instrument)
+    ? undefined : currentAnswers(exercise, draft);
   const answers = currentDraft ?? currentAnswers(exercise, saved) ?? { instrument };
   const update = (key: string, value?: number | string) => {
     const next = { ...answers };

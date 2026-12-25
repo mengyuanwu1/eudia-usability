@@ -36,6 +36,9 @@
     "As needed",
     "Never"
   ],
+  "retiredChallengeItems": [
+    { "key": "challengeFrequency", "label": "How often would you like this challenge?", "type": "frequency" }
+  ],
   "exercises": {
     "challenge": [
       { "key": "actionFit", "label": "I felt that this action was a particularly good fit for me.", "type": "agreement", "since": "exit-v2" },
@@ -48,7 +51,6 @@
       { "key": "actionPersonalRelevance", "label": "The action was suited to my personal values and current circumstances.", "type": "agreement", "since": "exit-v2" },
       { "key": "actionAutonomy", "label": "I felt that doing this action was my own choice.", "type": "agreement", "since": "exit-v2" },
       { "key": "actionPleasantness", "label": "How pleasant or unpleasant was your experience of doing this action?", "type": "pleasantness", "since": "exit-v2" },
-      { "key": "challengeFrequency", "label": "How often would you like this challenge?", "type": "frequency" },
       { "key": "challengeImprovement", "label": "How to make it better for you?", "type": "text", "optional": true }
     ],
     "reflection": [

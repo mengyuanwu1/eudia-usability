@@ -28,6 +28,8 @@ const challengeV2 = {
   actionFit: 7, actionAuthenticity: 6, actionCalling: 5,
   actionPersonalRelevance: 4, actionAutonomy: 3, actionPleasantness: 1,
 };
+const { challengeFrequency, ...withoutFrequency } = challengeV2;
+const challengeV3 = { ...withoutFrequency, instrument: 'exit-v3' };
 const key = 'challenge_baseline';
 const legacy = { helpful: 4, relevant: 3, clarity: 6, motivation: 7, comment: 'Private.' };
 
@@ -76,19 +78,20 @@ test('preview survey saves separately before the activity and follows its later 
 });
 
 for (const key of ['challenge_baseline', 'challenge_active']) {
-  test(`${key} accepts the expanded survey once and rejects mismatched versions`, async t => {
+  test(`${key} accepts v3 once without a frequency and rejects mismatched versions`, async t => {
     const doc = mockRun(t, { sessions: { [key]: { completedAt: '2026-12-01T00:00:00Z', data: {} } } });
     const send = answers => studySaveSurvey.run({ auth: participant, data: { key, answers } });
     await assert.rejects(send({ ...answers, instrument: 'exit-v2' }), { code: 'invalid-argument' });
     await assert.rejects(send({ ...challengeV2, instrument: 'exit-v1' }), { code: 'invalid-argument' });
-    await assert.rejects(send({ ...legacy, ...challengeV2 }), { code: 'invalid-argument' });
-    const saved = await send(challengeV2);
-    assert.deepEqual(saved.sessions[key].survey, challengeV2);
-    const { challengeImprovement, ...quantitative } = challengeV2;
+    await assert.rejects(send({ ...challengeV3, challengeFrequency }), { code: 'invalid-argument' });
+    await assert.rejects(send({ ...legacy, ...challengeV3 }), { code: 'invalid-argument' });
+    const saved = await send(challengeV3);
+    assert.deepEqual(saved.sessions[key].survey, challengeV3);
+    const { challengeImprovement, ...quantitative } = challengeV3;
     assert.deepEqual(doc.sessionAnalysis[key].survey, quantitative);
-    await send(challengeV2);
-    await assert.rejects(send(answers), { code: 'failed-precondition' });
-    await assert.rejects(send({ ...challengeV2, actionFit: 1 }), { code: 'failed-precondition' });
+    await send(challengeV3);
+    await assert.rejects(send(challengeV2), { code: 'failed-precondition' });
+    await assert.rejects(send({ ...challengeV3, actionFit: 1 }), { code: 'failed-precondition' });
   });
 
   test(`${key} accepts earlier clients but prevents downgrading edited preview surveys`, async t => {
@@ -101,12 +104,16 @@ for (const key of ['challenge_baseline', 'challenge_active']) {
     assert.deepEqual(doc.surveys.postIntervention[key].answers, answers);
     await assert.rejects(send(legacy), { code: 'failed-precondition' });
     await send(challengeV2);
-    await studyAdminSkipStep.run({ auth: preview, data: { step: 'session', key } });
-    assert.deepEqual(doc.sessions[key].survey, challengeV2);
-    assert.equal(doc.sessionAnalysis[key].survey.actionPleasantness, 1);
-    assert.equal('challengeImprovement' in doc.sessionAnalysis[key].survey, false);
     await assert.rejects(send(answers), { code: 'failed-precondition' });
-    await assert.rejects(send(legacy), { code: 'failed-precondition' });
+    await send(challengeV3);
+    await studyAdminSkipStep.run({ auth: preview, data: { step: 'session', key } });
+    assert.deepEqual(doc.sessions[key].survey, challengeV3);
+    assert.equal(doc.sessionAnalysis[key].survey.actionPleasantness, 1);
+    assert.equal('challengeFrequency' in doc.sessionAnalysis[key].survey, false);
+    assert.equal('challengeImprovement' in doc.sessionAnalysis[key].survey, false);
+    for (const previous of [challengeV2, answers, legacy]) {
+      await assert.rejects(send(previous), { code: 'failed-precondition' });
+    }
   });
 }
 

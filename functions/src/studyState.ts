@@ -5,7 +5,7 @@ import { CallableRequest, HttpsError, onCall } from 'firebase-functions/v2/https
 import {
   COMPARATIVE_INSTRUMENT, parseComparativeAnswers, type ComparativeAnswers, type ComparativeAnswersV2,
 } from './comparativeFeedback';
-import { CHALLENGE_EXIT_INSTRUMENT, validateExitSurvey, type SurveyAnswers } from './exitSurvey';
+import { isOlderExitSurvey, validateExitSurvey, type SurveyAnswers } from './exitSurvey';
 import {
   EXERCISES, PROTOCOL, SESSION_ORDER,
   buildProtocol, protocolForStorage, sessionCompleteForProgress, summarizeSession,
@@ -2721,9 +2721,7 @@ export const studySaveSurvey = onCall({ region: REGION }, async (request) => {
     if (previous) {
       if (isDeepStrictEqual(previous.answers, answers)) return state;
       if (!editableAdmin) throw new HttpsError('failed-precondition', 'Survey already submitted.');
-      if ((previous.answers.instrument && !answers.instrument) ||
-          (previous.answers.instrument === CHALLENGE_EXIT_INSTRUMENT &&
-            answers.instrument !== CHALLENGE_EXIT_INSTRUMENT)) {
+      if (isOlderExitSurvey(answers.instrument, previous.answers.instrument)) {
         throw new HttpsError('failed-precondition', 'Reload the study to edit this exit survey.');
       }
     }

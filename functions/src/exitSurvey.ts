@@ -8,11 +8,19 @@ export interface SurveyItem {
   label: string;
   type: Scale | 'frequency' | 'text';
   optional?: boolean;
-  since?: typeof CHALLENGE_EXIT_INSTRUMENT;
+  since?: typeof CHALLENGE_EXIT_V2;
 }
 
 export const EXIT_INSTRUMENT = 'exit-v1';
-export const CHALLENGE_EXIT_INSTRUMENT = 'exit-v2';
+export const CHALLENGE_EXIT_V2 = 'exit-v2';
+export const CHALLENGE_EXIT_INSTRUMENT = 'exit-v3';
+const revisions: readonly unknown[] = [EXIT_INSTRUMENT, CHALLENGE_EXIT_V2, CHALLENGE_EXIT_INSTRUMENT];
+
+// An older tab or draft must not replace a more recent saved questionnaire.
+export function isOlderExitSurvey(candidate: unknown, saved: unknown) {
+  return revisions.indexOf(candidate) < revisions.indexOf(saved);
+}
+
 export const TEXT_LIMIT = 1000;
 export const { frequencyOptions } = definition;
 export const scales: Record<Scale, { max: number; low: string; middle?: string; high: string }> = definition.scales;
@@ -22,12 +30,16 @@ export function exitInstrument(exercise: Exercise) {
   return exercise === 'challenge' ? CHALLENGE_EXIT_INSTRUMENT : EXIT_INSTRUMENT;
 }
 
-// Older Challenge tabs and saved responses use only the original six items.
+// Accept frequency only from the two previous Challenge forms, including tabs still open.
+const previousChallengeItems = [...exitSurveys.challenge, ...definition.retiredChallengeItems as SurveyItem[]];
+
 function surveyVersion(exercise: Exercise, instrument: unknown) {
   const current = exitInstrument(exercise);
   if (instrument === current) return { instrument: current, items: exitSurveys[exercise] };
+  if (exercise !== 'challenge') return undefined;
+  if (instrument === CHALLENGE_EXIT_V2) return { instrument, items: previousChallengeItems };
   if (instrument === EXIT_INSTRUMENT) {
-    return { instrument: EXIT_INSTRUMENT, items: exitSurveys[exercise].filter(item => !item.since) };
+    return { instrument, items: previousChallengeItems.filter(item => !item.since) };
   }
   return undefined;
 }

@@ -14,12 +14,16 @@ export const SESSION_ORDER = [
 const EXERCISES = ['reflection', 'philosophy', 'challenge'];
 const exitSurveys = createRequire(import.meta.url)('../functions/src/exitSurveys.json');
 const EXIT_FREQUENCIES = new Set(exitSurveys.frequencyOptions);
-const EXIT_ITEMS = EXERCISES.flatMap((exercise) => exitSurveys.exercises[exercise]
+// Keep retired columns in historical exports without adding them to current responses.
+const EXIT_ITEMS = EXERCISES.flatMap((exercise) => [
+  ...exitSurveys.exercises[exercise],
+  ...(exercise === 'challenge' ? exitSurveys.retiredChallengeItems.map(item => ({ ...item, retired: true })) : []),
+]
   .filter(({ type }) => type === 'frequency' || Object.hasOwn(exitSurveys.scales, type))
-  .map(({ key, type, since = 'exit-v1' }) => {
+  .map(({ key, type, since = 'exit-v1', retired = false }) => {
     const name = columnName(key);
     const column = name.startsWith(`${exercise}_`) ? `exit_${name}` : `exit_${exercise}_${name}`;
-    return { exercise, key, type, since, column };
+    return { exercise, key, type, since, retired, column };
   }));
 const GAP_DOMAINS = [
   'Work & Learning', 'Leisure & Enjoyment', 'Relationships', 'Growth & Well-being',
@@ -197,12 +201,13 @@ function surveyFields(survey, intervention) {
     clarity: rating(legacy.clarity),
     motivation: rating(legacy.motivation),
   };
-  const isExit = survey.instrument === 'exit-v1' ||
+  const isV3 = intervention === 'challenge' && survey.instrument === 'exit-v3';
+  const isExit = isV3 || survey.instrument === 'exit-v1' ||
     (intervention === 'challenge' && survey.instrument === 'exit-v2');
   fields.survey_instrument = isExit ? survey.instrument : Object.values(fields).some(Boolean) ? 'legacy' : '';
-  for (const { exercise, key, type, since, column } of EXIT_ITEMS) {
-    const included = isExit && exercise === intervention && (since === 'exit-v1' || since === survey.instrument);
-    const value = included ? survey[key] : undefined;
+  for (const { exercise, key, type, since, retired, column } of EXIT_ITEMS) {
+    const included = isV3 ? !retired : since === 'exit-v1' || since === survey.instrument;
+    const value = isExit && exercise === intervention && included ? survey[key] : undefined;
     fields[column] = type === 'frequency' ? allowed(value, EXIT_FREQUENCIES)
       : rating(value, exitSurveys.scales[type].max);
   }
